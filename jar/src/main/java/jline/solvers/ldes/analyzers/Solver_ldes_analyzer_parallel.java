@@ -7,11 +7,16 @@ package jline.solvers.ldes.analyzers;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.commons.math3.distribution.TDistribution;
 
@@ -21,6 +26,8 @@ import jline.solvers.ldes.LDESResult;
 import jline.solvers.ldes.SolverLDES;
 import jline.solvers.ldes.handlers.Solver_ssj;
 import jline.util.matrix.Matrix;
+
+import static jline.io.InputOutput.line_warning_always;
 
 /**
  * Parallel replication analyzer for LDES solver.
@@ -68,6 +75,12 @@ public final class Solver_ldes_analyzer_parallel {
         final ConcurrentHashMap<Integer, Matrix> avgOrbitSizes = new ConcurrentHashMap<Integer, Matrix>();
         // Fork-Join quorum sibling-drop rate (station-indexed)
         final ConcurrentHashMap<Integer, Matrix> dropRateJoins = new ConcurrentHashMap<Integer, Matrix>();
+        // Fork-join section metrics per replication
+        final ConcurrentHashMap<Integer, jline.solvers.FJResult> fjResults =
+                new ConcurrentHashMap<Integer, jline.solvers.FJResult>();
+        // Per-job response time samples per replication, kept apart for FIRQUEST
+        final ConcurrentHashMap<Integer, List<Double>[][]> respSamples =
+                new ConcurrentHashMap<Integer, List<Double>[][]>();
 
         // Divide samples across replications
         final int samplesPerReplication = Math.max(1000, (options.samples + numReplications - 1) / numReplications);
@@ -76,12 +89,33 @@ public final class Solver_ldes_analyzer_parallel {
         final LDESOptions optionsFinal = options;
         final SolverLDES solverLDESFinal = solverLDES;
 
+        final AtomicBoolean poolExpired = new AtomicBoolean(false);
+        // Worker threads do not inherit the per-thread deadline stack: each
+        // replication arms the submitter's deadline, and reports back whether it
+        // stopped on a wall-clock limit (the budget or an explicit maxTime).
+        final jline.util.LineTimeout.Deadline deadline = jline.util.LineTimeout.current();
+        final AtomicBoolean anyMaxTime = new AtomicBoolean(false);
+        final AtomicBoolean workerTripped = new AtomicBoolean(false);
+        final Set<Integer> completed = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
         final List<Future<?>> futures = new ArrayList<Future<?>>();
         for (int repIdx = 0; repIdx < numReplications; repIdx++) {
             final int replicationIndex = repIdx;
             futures.add(solverLDES.threadPool.submit(new Runnable() {
                 @Override
                 public void run() {
+                    try (jline.util.LineTimeout.Scope wtmo = jline.util.LineTimeout.arm(deadline)) {
+                        runReplication();
+                        if (wtmo.tripped()) {
+                            workerTripped.set(true);
+                        }
+                    }
+                }
+
+                private void runReplication() {
+                    // Past the pool deadline a replication still queued does not start.
+                    if (poolExpired.get()) {
+                        return;
+                    }
                     // Reproducibility comes from repOptions.seed below, which is
                     // derived from the master seed and the replication index.
 
@@ -97,6 +131,9 @@ public final class Solver_ldes_analyzer_parallel {
                         tranResults.put(replicationIndex, repResult);
                     } else {
                         repResult = Solver_ssj.solver_ssj(snFinal, repOptions, null);
+                    }
+                    if ("max_time".equals(repResult.stoppingReason)) {
+                        anyMaxTime.set(true);
                     }
 
                     QNs.put(replicationIndex, repResult.QN);
@@ -138,62 +175,109 @@ public final class Solver_ldes_analyzer_parallel {
                     if (repResult.DropRateJoin != null) {
                         dropRateJoins.put(replicationIndex, repResult.DropRateJoin);
                     }
+                    if (repResult.fj != null) {
+                        fjResults.put(replicationIndex, repResult.fj);
+                    }
+                    if (!isTransient && repResult.respTimeSamples != null) {
+                        respSamples.put(replicationIndex, repResult.respTimeSamples);
+                    }
+                    // Last: marks every put above as visible and complete.
+                    completed.add(replicationIndex);
                 }
             }));
         }
 
+        // Bound on the whole pool: what is LEFT of the armed wall-clock budget, or
+        // an explicit maxTime when tighter; with neither the pool is waited on
+        // without a deadline, since no limit was asked for.
+        double poolTimeout = jline.util.LineTimeout.remaining();
+        if (Double.isFinite(options.maxTime) && options.maxTime > 0) {
+            poolTimeout = Math.min(poolTimeout, options.maxTime);
+        }
+        poolTimeout = Math.max(poolTimeout, 0.0);
         solverLDES.threadPool.shutdown();
         try {
-            if (!solverLDES.threadPool.awaitTermination(600, TimeUnit.SECONDS)) {
-                solverLDES.threadPool.shutdownNow();
-                throw new RuntimeException(
-                        "Parallel LDES execution timed out after 600s with "
-                                + QNs.size() + " of " + numReplications + " replications complete");
+            boolean finished = Double.isInfinite(poolTimeout)
+                    ? solverLDES.threadPool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+                    : solverLDES.threadPool.awaitTermination(toMillis(poolTimeout), TimeUnit.MILLISECONDS);
+            if (!finished) {
+                // Queued replications are dropped; running ones stop cooperatively at
+                // maxTime and get a grace period to hand back what they simulated.
+                poolExpired.set(true);
+                double grace = poolGraceSeconds(poolTimeout);
+                line_warning_always("solver_ldes_analyzer_parallel",
+                        "Parallel LDES reached its %.6gs timeout with %d of %d replications complete; "
+                                + "waiting up to %.6gs more for the running ones, queued ones are skipped.",
+                        poolTimeout, completed.size(), numReplications, grace);
+                if (!solverLDES.threadPool.awaitTermination(toMillis(grace), TimeUnit.MILLISECONDS)) {
+                    solverLDES.threadPool.shutdownNow();
+                }
             }
         } catch (InterruptedException e) {
             solverLDES.threadPool.shutdownNow();
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Parallel LDES execution interrupted", e);
+            throw new jline.io.LineExternalException(jline.io.ErrorId.external("Interrupted"),
+                        "Parallel LDES execution interrupted", e);
         }
+        // Snapshot: a replication abandoned after the grace period may still write later.
+        final List<Integer> done = new ArrayList<Integer>(completed);
+        Collections.sort(done);
+        final int nDone = done.size();
 
         // see _kb/09-ldes-and-cache.md (Ensemble transient section (replication failure surfacing))
         for (Future<?> f : futures) {
+            if (!f.isDone()) {
+                continue;  // abandoned after the grace period
+            }
             try {
                 f.get();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new RuntimeException("Parallel LDES execution interrupted", e);
+                throw new jline.io.LineExternalException(jline.io.ErrorId.external("Interrupted"),
+                        "Parallel LDES execution interrupted", e);
+            } catch (CancellationException e) {
+                continue;  // interrupted by shutdownNow
             } catch (ExecutionException e) {
-                throw new RuntimeException("LDES replication failed: " + e.getCause(), e.getCause());
+                throw jline.io.LineException.propagate(e.getCause());
             }
         }
-        if (QNs.size() != numReplications) {
-            throw new RuntimeException("LDES produced " + QNs.size() + " of "
-                    + numReplications + " replications");
+        if (workerTripped.get()) {
+            jline.util.LineTimeout.trip();
+        }
+        if (nDone == 0) {
+            // No replication handed anything back: there is no interim answer to return.
+            throw jline.util.LineTimeout.timeoutError("Parallel LDES completed none of " + numReplications
+                    + " replications within its " + poolTimeout + "s wall-clock limit and grace period");
+        }
+        String timeoutWarning = null;
+        if (nDone != numReplications) {
+            timeoutWarning = String.format("Parallel LDES hit its %.6gs timeout: results average "
+                    + "%d of %d replications.", poolTimeout, nDone, numReplications);
+            line_warning_always("solver_ldes_analyzer_parallel", "%s", timeoutWarning);
         }
 
-        Matrix QN = averageMatrices(QNs.values(), numReplications);
-        Matrix UN = averageMatrices(UNs.values(), numReplications);
-        Matrix RN = averageMatrices(RNs.values(), numReplications);
-        Matrix TN = averageMatrices(TNs.values(), numReplications);
-        Matrix AN = averageMatrices(ANs.values(), numReplications);
-        Matrix CN = averageMatrices(CNs.values(), numReplications);
-        Matrix XN = averageMatrices(XNs.values(), numReplications);
+        Matrix QN = averageMatrices(pick(QNs, done), nDone);
+        Matrix UN = averageMatrices(pick(UNs, done), nDone);
+        Matrix RN = averageMatrices(pick(RNs, done), nDone);
+        Matrix TN = averageMatrices(pick(TNs, done), nDone);
+        Matrix AN = averageMatrices(pick(ANs, done), nDone);
+        Matrix CN = averageMatrices(pick(CNs, done), nDone);
+        Matrix XN = averageMatrices(pick(XNs, done), nDone);
 
         double alpha = 1.0 - options.confint;
         double tCrit;
-        if (numReplications > 1) {
-            TDistribution tDist = new TDistribution((double) (numReplications - 1));
+        if (nDone > 1) {
+            TDistribution tDist = new TDistribution((double) (nDone - 1));
             tCrit = tDist.inverseCumulativeProbability(1.0 - alpha / 2.0);
         } else {
             tCrit = 0.0;
         }
 
-        Matrix QNCI = computeCrossReplicationCI(new ArrayList<Matrix>(QNs.values()), QN, tCrit, numReplications);
-        Matrix UNCI = computeCrossReplicationCI(new ArrayList<Matrix>(UNs.values()), UN, tCrit, numReplications);
-        Matrix RNCI = computeCrossReplicationCI(new ArrayList<Matrix>(RNs.values()), RN, tCrit, numReplications);
-        Matrix TNCI = computeCrossReplicationCI(new ArrayList<Matrix>(TNs.values()), TN, tCrit, numReplications);
-        Matrix ANCI = computeCrossReplicationCI(new ArrayList<Matrix>(ANs.values()), AN, tCrit, numReplications);
+        Matrix QNCI = computeCrossReplicationCI(pick(QNs, done), QN, tCrit, nDone);
+        Matrix UNCI = computeCrossReplicationCI(pick(UNs, done), UN, tCrit, nDone);
+        Matrix RNCI = computeCrossReplicationCI(pick(RNs, done), RN, tCrit, nDone);
+        Matrix TNCI = computeCrossReplicationCI(pick(TNs, done), TN, tCrit, nDone);
+        Matrix ANCI = computeCrossReplicationCI(pick(ANs, done), AN, tCrit, nDone);
         Matrix WNCI = RNCI.copy();
 
         Matrix QNRelPrec = computeRelativePrecision(QNCI, QN);
@@ -226,14 +310,20 @@ public final class Solver_ldes_analyzer_parallel {
 
         result.converged = checkConvergence(QNRelPrec, UNRelPrec, RNRelPrec, TNRelPrec, options.cnvgtol);
         result.stoppingReason = result.converged ? "convergence" : "max_replications";
-        result.convergenceBatches = numReplications;
+        result.convergenceBatches = nDone;
+        // A replication cut short on a wall-clock limit is interim, whatever the
+        // cross-replication precision says: do not report it as converged.
+        if (anyMaxTime.get() && !"max_time".equals(result.stoppingReason)) {
+            result.stoppingReason = "max_time";
+        }
+        if (timeoutWarning != null) {
+            result.stoppingReason = "max_time";
+            result.warnings.add(timeoutWarning);
+        }
 
         // Transient ensemble: average the per-bucket series across replications.
-        if (isTransient && tranResults.size() == numReplications) {
-            List<LDESResult> ordered = new ArrayList<LDESResult>();
-            for (int r = 0; r < numReplications; r++) {
-                ordered.add(tranResults.get(r));
-            }
+        if (isTransient) {
+            List<LDESResult> ordered = pick(tranResults, done);
             LDESResult avg = Solver_ssj.averageTransientResults(ordered);
             result.t = avg.t;
             result.QNt = avg.QNt;
@@ -241,35 +331,88 @@ public final class Solver_ldes_analyzer_parallel {
             result.TNt = avg.TNt;
         }
 
-        if (!renegedCounts.isEmpty()) {
-            result.renegedCustomers = averageMatrices(renegedCounts.values(), numReplications);
+        if (!pick(renegedCounts, done).isEmpty()) {
+            result.renegedCustomers = averageMatrices(pick(renegedCounts, done), nDone);
         }
-        if (!avgRenegingWaits.isEmpty()) {
-            result.avgRenegingWaitTime = averageMatrices(avgRenegingWaits.values(), numReplications);
+        if (!pick(avgRenegingWaits, done).isEmpty()) {
+            result.avgRenegingWaitTime = averageMatrices(pick(avgRenegingWaits, done), nDone);
         }
-        if (!renegingRates.isEmpty()) {
-            result.renegingRate = averageMatrices(renegingRates.values(), numReplications);
+        if (!pick(renegingRates, done).isEmpty()) {
+            result.renegingRate = averageMatrices(pick(renegingRates, done), nDone);
         }
-        if (!balkedCounts.isEmpty()) {
-            result.balkedCustomers = averageMatrices(balkedCounts.values(), numReplications);
+        if (!pick(balkedCounts, done).isEmpty()) {
+            result.balkedCustomers = averageMatrices(pick(balkedCounts, done), nDone);
         }
-        if (!balkingProbs.isEmpty()) {
-            result.balkingProbability = averageMatrices(balkingProbs.values(), numReplications);
+        if (!pick(balkingProbs, done).isEmpty()) {
+            result.balkingProbability = averageMatrices(pick(balkingProbs, done), nDone);
         }
-        if (!retriedCounts.isEmpty()) {
-            result.retriedCustomers = averageMatrices(retriedCounts.values(), numReplications);
+        if (!pick(retriedCounts, done).isEmpty()) {
+            result.retriedCustomers = averageMatrices(pick(retriedCounts, done), nDone);
         }
-        if (!retrialDroppedCounts.isEmpty()) {
-            result.retrialDropped = averageMatrices(retrialDroppedCounts.values(), numReplications);
+        if (!pick(retrialDroppedCounts, done).isEmpty()) {
+            result.retrialDropped = averageMatrices(pick(retrialDroppedCounts, done), nDone);
         }
-        if (!avgOrbitSizes.isEmpty()) {
-            result.avgOrbitSize = averageMatrices(avgOrbitSizes.values(), numReplications);
+        if (!pick(avgOrbitSizes, done).isEmpty()) {
+            result.avgOrbitSize = averageMatrices(pick(avgOrbitSizes, done), nDone);
         }
-        if (!dropRateJoins.isEmpty()) {
-            result.DropRateJoin = averageMatrices(dropRateJoins.values(), numReplications);
+        if (!pick(dropRateJoins, done).isEmpty()) {
+            result.DropRateJoin = averageMatrices(pick(dropRateJoins, done), nDone);
+        }
+        List<jline.solvers.FJResult> fjDone = pick(fjResults, done);
+        if (!fjDone.isEmpty()) {
+            // FJRespT and FJTput are averaged over the replications and FJQLen re-derived by Little's law
+            jline.solvers.FJResult fj = fjDone.get(0).deepCopy();
+            List<Matrix> tputs = new ArrayList<Matrix>();
+            List<Matrix> resps = new ArrayList<Matrix>();
+            for (jline.solvers.FJResult f : fjDone) {
+                tputs.add(f.Tput);
+                resps.add(f.RespT);
+            }
+            fj.Tput = averageMatrices(tputs, fjDone.size());
+            fj.RespT = averageMatrices(resps, fjDone.size());
+            fj.QLen = fj.Tput.elementMult(fj.RespT, null);
+            result.fj = fj;
+        }
+        // The per-job response times: kept per replication (FIRQUEST pools statistics
+        // across independent paths) and concatenated in replication order for the
+        // empirical CDF. Before, a replicated run dropped them, so getCdfRespT failed.
+        List<List<Double>[][]> respDone = pick(respSamples, done);
+        if (!respDone.isEmpty()) {
+            result.respTimeSamplesRep = respDone;
+            result.initRespTimeSamples(M, K);
+            for (List<Double>[][] rep : respDone) {
+                for (int i = 0; i < M && i < rep.length; i++) {
+                    for (int k = 0; k < K && k < rep[i].length; k++) {
+                        if (rep[i][k] != null) {
+                            result.respTimeSamples[i][k].addAll(rep[i][k]);
+                        }
+                    }
+                }
+            }
         }
 
         return result;
+    }
+
+    /** Extra wait after the pool timeout: 10% of it, at least 10s and at most 300s. */
+    static double poolGraceSeconds(double poolTimeout) {
+        return Math.min(300.0, Math.max(10.0, 0.1 * poolTimeout));
+    }
+
+    private static long toMillis(double seconds) {
+        return (long) Math.ceil(seconds * 1000.0);
+    }
+
+    /** The entries of the completed replications, in replication order; absent entries are skipped. */
+    private static <V> List<V> pick(Map<Integer, V> byReplication, List<Integer> done) {
+        List<V> out = new ArrayList<V>(done.size());
+        for (Integer r : done) {
+            V v = byReplication.get(r);
+            if (v != null) {
+                out.add(v);
+            }
+        }
+        return out;
     }
 
     /**

@@ -37,7 +37,6 @@ public class BenchOQNTemplate {
     /**
      * Run a single-class OQN benchmark
      *
-     * @param benchmarkName Name of the benchmark
      * @param iteration     Iteration number for reproducibility
      * @param arrivalRate   Arrival rate (lambda) - controls load level
      * @param sched         Scheduling strategy (PS or FCFS)
@@ -80,7 +79,6 @@ public class BenchOQNTemplate {
     /**
      * Run a multiclass OQN benchmark
      *
-     * @param benchmarkName Name of the benchmark
      * @param iteration     Iteration number
      * @param arrivalRate1  Arrival rate for class 1
      * @param arrivalRate2  Arrival rate for class 2
@@ -134,9 +132,7 @@ public class BenchOQNTemplate {
     /**
      * Run a tandem OQN benchmark (longer chain)
      *
-     * @param benchmarkName Name of the benchmark
      * @param iteration     Iteration number
-     * @param arrivalRate   Arrival rate
      * @param sched         Scheduling strategy
      * @return Map containing error metrics
      */

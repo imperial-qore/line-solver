@@ -15,7 +15,7 @@ import java.util.HashMap;
  */
 public class CQNResultsFormatter {
     
-    private static final String[] SOLVER_ORDER = {"Fluid", "MVA", "NC", "Auto", "QNS", "MAM"};
+    private static final String[] SOLVER_ORDER = {"Fluid", "MVA", "NC", "Auto", "LQNS", "MAM"};
     private static final int BENCHMARK_NAME_WIDTH = 40;
     
     /**
@@ -163,7 +163,7 @@ public class CQNResultsFormatter {
                 case "MVA": return "SolverMVA";
                 case "NC": return "SolverNC";
                 case "Auto": return "SolverAUTO";
-                case "QNS": return "SolverJMT"; // QNS maps to JMT simulation
+                case "LQNS": return "SolverJMT"; // LQNS maps to JMT simulation
                 case "MAM": return "SolverMAM";
                 default: return displayName;
             }
@@ -258,7 +258,7 @@ public class CQNResultsFormatter {
         }
 
         private void printLegend() {
-            System.out.println("\nLegend: Fluid, MVA, NC, Auto, QNS, MAM");
+            System.out.println("\nLegend: Fluid, MVA, NC, Auto, LQNS, MAM");
         }
     }
 

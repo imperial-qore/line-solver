@@ -4,6 +4,8 @@
  */
 package jline.solvers.ldes.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -41,7 +43,7 @@ public final class Solver_ldes_analyzer {
 
         boolean isValidJackson = validateJacksonNetwork(sn);
         if (!isValidJackson) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), 
                     "solver_ldes_analyzer: Currently only Jackson queueing networks (possibly multiclass) are supported. "
                             + "The model must have: Source, one or more Queues with FCFS and exponential service, Sink, "
                             + "and probabilistic routing.");
@@ -72,7 +74,7 @@ public final class Solver_ldes_analyzer {
                 res = Solver_ssj.solver_ssj(sn, options, stream);
             }
         } else {
-            throw new RuntimeException("solver_ldes_analyzer:UnknownMethod - Unknown analysis method: "
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "solver_ldes_analyzer:UnknownMethod - Unknown analysis method: "
                     + options.method);
         }
 
@@ -106,9 +108,27 @@ public final class Solver_ldes_analyzer {
                 return null;
             }
             int nodeIdx = (int) sn.stationToNode.get(i);
-            jline.lang.state.State.StateMarginalStatistics marg =
-                    jline.lang.state.ToMarginal.toMarginal(sn, nodeIdx, nodeState, null, null, null, null, null);
-            jline.util.matrix.Matrix nir = marg.nir;
+            jline.util.matrix.Matrix nir = stationClassCounts(sn, nodeIdx, nodeState);
+            // A prior over several states starts a run from a random one, which a single
+            // placement cannot express unless every weighed state holds the same counts.
+            jline.util.matrix.Matrix space = sn.space == null ? null
+                    : sn.space.get((jline.lang.nodes.StatefulNode) station);
+            jline.util.matrix.Matrix prior = sn.stateprior == null ? null
+                    : sn.stateprior.get((jline.lang.nodes.StatefulNode) station);
+            if (space != null && prior != null && space.getNumRows() > 1
+                    && prior.getNumElements() == space.getNumRows()) {
+                jline.util.matrix.Matrix spaceNir = stationClassCounts(sn, nodeIdx, space);
+                for (int k = 0; k < space.getNumRows(); k++) {
+                    if (!(prior.get(k) > 0)) continue;
+                    for (int r = 0; r < R; r++) {
+                        if (spaceNir.get(k, r) != nir.get(0, r)) {
+                            throw new LineUnsupportedException(ErrorId.unsupported("StatePrior"), "SolverLDES: the initial state of station '"
+                                    + station.getName() + "' is a distribution over different job counts; "
+                                    + "LDES starts every run from one placement.");
+                        }
+                    }
+                }
+            }
             for (int r = 0; r < R; r++) {
                 double v = (nir != null && r < nir.length()) ? nir.get(r) : 0.0;
                 initSol.set(0, i * R + r, v);
@@ -123,6 +143,21 @@ public final class Solver_ldes_analyzer {
             }
         }
         return initSol;
+    }
+
+    /**
+     * Per-class job counts held by a station in each row of {@code state}. A Place stores its
+     * marking in the token layout, not in a queue's buffer/server layout, so it is decoded by
+     * toMarginalAggr's Place branch (MATLAB toMarginalAggr.m); toMarginal would read it by the
+     * place's scheduling discipline and index buffer columns a marking does not have (a SIRO
+     * place threw "Outside of matrix bounds" before 2026-11-14).
+     */
+    private static jline.util.matrix.Matrix stationClassCounts(NetworkStruct sn, int nodeIdx,
+                                                               jline.util.matrix.Matrix state) {
+        if (sn.nodetype.get(nodeIdx) == NodeType.Place) {
+            return jline.lang.state.ToMarginal.toMarginalAggr(sn, nodeIdx, state, null, null, null, null, null).nir;
+        }
+        return jline.lang.state.ToMarginal.toMarginal(sn, nodeIdx, state, null, null, null, null, null).nir;
     }
 
     private static boolean validateJacksonNetwork(NetworkStruct sn) {
@@ -178,6 +213,7 @@ public final class Solver_ldes_analyzer {
                 SchedStrategy.FSP,
                 SchedStrategy.POLLING,
                 SchedStrategy.PAS, SchedStrategy.OI,
+                SchedStrategy.RR,
                 SchedStrategy.EDD, SchedStrategy.EDF, SchedStrategy.SETF
         ));
 
@@ -209,6 +245,7 @@ public final class Solver_ldes_analyzer {
                 ProcessType.MAP,
                 ProcessType.DMAP,
                 ProcessType.GEOMETRIC,
+                ProcessType.DUNIFORM,
                 ProcessType.BERNOULLI,
                 ProcessType.BINOMIAL,
                 ProcessType.POISSON,
@@ -224,8 +261,17 @@ public final class Solver_ldes_analyzer {
                 ProcessType.GAMMA,
                 ProcessType.PARETO,
                 ProcessType.WEIBULL,
+                ProcessType.LOGLOGISTIC,
+                ProcessType.MASSATORIGIN,
                 ProcessType.LOGNORMAL,
-                ProcessType.NHPP
+                ProcessType.NHPP,
+                ProcessType.NNPP,
+                ProcessType.MAPT,
+                ProcessType.PHT,
+                ProcessType.MPH,
+                ProcessType.MMAPT,
+                ProcessType.MPHT,
+                ProcessType.BMMAPT
         ));
         for (Map.Entry<Station, Map<JobClass, ProcessType>> entry : sn.procid.entrySet()) {
             for (Map.Entry<JobClass, ProcessType> inner : entry.getValue().entrySet()) {
@@ -248,7 +294,7 @@ public final class Solver_ldes_analyzer {
                 SchedStrategy sched = sn.sched.get(station);
 
                 if (psVariants.contains(sched)) {
-                    throw new RuntimeException(
+                    throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"),
                             "solver_ldes_analyzer: Setup/delayoff is incompatible with Processor Sharing (PS) scheduling. "
                                     + "Station '" + station.getName() + "' uses " + sched
                                     + " which does not support server on/off transitions.");

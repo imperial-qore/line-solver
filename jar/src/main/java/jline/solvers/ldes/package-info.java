@@ -4,7 +4,7 @@
  */
 
 /**
- * LINE Discrete Event Simulator (LDES) solver using SSJ library.
+ * LDES solver using SSJ library.
  *
  * <p>This package contains the LDES solver implementation that uses the
  * SSJ (Stochastic Simulation in Java) library for discrete-event simulation

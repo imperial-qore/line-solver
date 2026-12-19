@@ -6,10 +6,11 @@
 package jline.solvers.ldes;
 
 import jline.lang.Network;
+import jline.lang.layered.LayeredNetwork;
 import jline.solvers.SolverOptions;
 
 /**
- * LDES is an alias for SolverLDES (Discrete Event Simulation solver).
+ * LDES is an alias for SolverLDES.
  */
 public class LDES extends SolverLDES {
 
@@ -27,5 +28,17 @@ public class LDES extends SolverLDES {
 
     public LDES(Network model) {
         super(model);
+    }
+
+    public LDES(LayeredNetwork model) {
+        super(model);
+    }
+
+    public LDES(LayeredNetwork model, SolverOptions options) {
+        super(model, options);
+    }
+
+    public LDES(LayeredNetwork model, Object... varargin) {
+        super(model, varargin);
     }
 }

@@ -40,7 +40,6 @@ public class BenchMQNTemplate {
     /**
      * Run a standard MQN benchmark (1 open + 1 closed class)
      *
-     * @param benchmarkName  Name of the benchmark
      * @param iteration      Iteration number
      * @param openArrival    Arrival rate for open class
      * @param closedPop      Population for closed class

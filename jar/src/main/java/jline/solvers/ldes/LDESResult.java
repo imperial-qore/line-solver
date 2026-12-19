@@ -9,10 +9,12 @@ import jline.lang.NetworkStruct;
 import jline.solvers.SolverResult;
 import jline.util.matrix.Matrix;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
- * @brief Result container for LINE Discrete Event Simulator (LDES) solver computations.
+ * @brief Result container for LDES solver computations.
  *
  * @details LDESResult extends the base SolverResult to include LDES-specific simulation
  * results using the SSJ library. LDES uses discrete event simulation to generate
@@ -52,6 +54,51 @@ public class LDESResult extends SolverResult {
     /** Transient synchronization matrix for multi-class coordination */
     public Matrix tranSync;
 
+    /**
+     * Job-level state at the end of the run, one row per job in the layout of
+     * {@code SolverOptions.init_jobs}, so it can seed the next run. Set when
+     * {@code options.track_jobs} is true or {@code options.init_jobs} is given.
+     */
+    public Matrix finalJobs;
+
+    /**
+     * Departures of tagged jobs from the station they were injected at or
+     * tracked in, one row per departure: [id, station, class, time].
+     */
+    public Matrix jobDepartures;
+
+    /**
+     * Exact sample path of the run, set when {@code LDESOptions.samplePathEvents}
+     * is positive (CLI {@code --sample-path N}); null otherwise.
+     */
+    public SamplePath samplePath;
+
+    /**
+     * Exact LDES sample path in the SolverSSA row convention: row {@code k} is
+     * the state occupied UNTIL {@code t[k]}, and the events tagged with step
+     * {@code k} happen at {@code t[k]}.
+     */
+    public static final class SamplePath {
+        /** Row epochs, N x 1. */
+        public Matrix t;
+        /** Events, one per row: [step, t, type, node, class, jobId, phase], 0-based node/class, 1-based phase (0 = n/a). */
+        public Matrix events;
+        /** Per stateful node, its LINE State rows (N x width), or null where detailed rows are refused. */
+        public Matrix[] state;
+        /** Per stateful node, its per-class job counts (N x R). */
+        public Matrix[] aggr;
+        /** Node index (0-based) of each stateful node, in stateful order. */
+        public int[] statefulNodes;
+        /** Per stateful node, null or the reason its detailed rows are refused. */
+        public String[] refusals;
+        /** Phases LDES reports per (station, class); may differ from sn.phases. */
+        public Matrix phases;
+        /** Service or interarrival phase scripts that could not be bound to a job. */
+        public int unboundScripts;
+        /** Simulation clock when the run stopped. */
+        public double simTime;
+    }
+
     /** Network structure used for the analysis */
     public NetworkStruct sn;
 
@@ -73,16 +120,6 @@ public class LDESResult extends SolverResult {
     /** Confidence interval half-widths for residence times [stations x classes] */
     public Matrix WNCI;
 
-    /**
-     * Variance reduction method used during simulation.
-     * Values: "none" (default), "antithetic", "control", "both"
-     * - "none": Standard simulation without variance reduction
-     * - "antithetic": Antithetic variates using synchronized 1-U method
-     * - "control": Control variates using mean-based correction
-     * - "both": Combined antithetic and control variates
-     */
-    public String varianceReductionMethod;
-
     /** Flag indicating whether the simulation converged before reaching max events/time */
     public boolean converged = false;
 
@@ -92,6 +129,13 @@ public class LDESResult extends SolverResult {
      * LDESOptions.maxSimEvents, reached), or "max_time" (wall-clock budget).
      */
     public String stoppingReason = "";
+
+    /**
+     * Warnings the run raised that a subprocess client must re-raise, since it
+     * does not see the engine's console (e.g. a parallel pool that timed out and
+     * averaged fewer replications than requested). JSON key "warnings".
+     */
+    public List<String> warnings = new ArrayList<String>();
 
     /** Number of batches used for final confidence interval estimation */
     public int convergenceBatches = 0;
@@ -156,6 +200,14 @@ public class LDESResult extends SolverResult {
      * Each element is a list of individual response time observations.
      */
     public java.util.List<Double>[][] respTimeSamples;
+
+    /**
+     * Per-replication response time samples [replication][stations][classes], each list
+     * in departure order. Filled only by a replicated run (replications &gt;= 2), where
+     * {@link #respTimeSamples} is their concatenation; null otherwise. FIRQUEST needs
+     * the replications kept apart, since it pools statistics across independent paths.
+     */
+    public java.util.List<java.util.List<Double>[][]> respTimeSamplesRep;
 
     /**
      * Passage time samples for empirical CDF computation [stations][classes].
@@ -239,6 +291,32 @@ public class LDESResult extends SolverResult {
      */
     public Matrix stateTrajectoryTime;
 
+    // ==================== Busy Period Measurement ====================
+
+    /**
+     * Mean busy period duration per target (rows) and order (columns), populated
+     * when {@code LDESOptions.busyPeriodOrders} is positive. A busy period of
+     * order n runs from the instant an arrival raises the jobs held by the target
+     * to n up to the instant the target falls back below n. Row t column n-1 is
+     * zero when no period of that order completed.
+     */
+    public Matrix busyPeriodMean;
+
+    /** Number of completed busy periods per target (rows) and order (columns). */
+    public Matrix busyPeriodCount;
+
+    /**
+     * Target names, one per row of {@link #busyPeriodMean}: the station name for
+     * an aggregate target and "station:class" for a per-class one.
+     */
+    public java.util.List<String> busyPeriodNames;
+
+    /** Station indexes forming each target, one entry per row. */
+    public java.util.List<int[]> busyPeriodStations;
+
+    /** Class of each target, -1 when the target aggregates every class. */
+    public int[] busyPeriodClass;
+
     /**
      * Initializes the respTimeSamples array with empty lists for each (station, class) pair.
      *
@@ -259,7 +337,6 @@ public class LDESResult extends SolverResult {
      * Constructs an empty LDESResult to allow field population from different sources.
      */
     public LDESResult() {
-        this.varianceReductionMethod = "none";
     }
 
     /**

@@ -67,8 +67,8 @@ public class AllBench {
         // Run LQN benchmarks
         runLQNBenchmarks();
 
-        // Run Random model benchmarks - temporarily disabled due to compilation issues
-        // runRandomBenchmarks();
+        // Run Random model benchmarks
+        runRandomBenchmarks();
 
         System.out.println("\n=== All Benchmarks Complete ===");
     }
@@ -216,8 +216,7 @@ public class AllBench {
     
     private static void runRandomBenchmarks() {
         System.out.println("\n--- Running Random Model Benchmarks ---");
-        System.out.println(">> Random benchmarks temporarily disabled due to compilation issues <<");
-        // System.out.println("\n>> Random Model Generation and Testing <<");
-        // BenchRand.runAll();
+        System.out.println("\n>> Random Model Generation and Testing <<");
+        BenchRand.runAll();
     }
 }

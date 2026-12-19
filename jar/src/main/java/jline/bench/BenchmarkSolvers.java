@@ -15,7 +15,7 @@ import jline.solvers.wrappers.jmt.SolverJMT;
 import jline.solvers.mam.SolverMAM;
 import jline.solvers.mva.SolverMVA;
 import jline.solvers.nc.SolverNC;
-import jline.solvers.wrappers.qns.SolverQNS;
+import jline.solvers.wrappers.lqns.SolverLQNS;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +36,7 @@ public class BenchmarkSolvers {
         solvers.add(new SolverMVA(model, options));
         solvers.add(new SolverNC(model, options));
         solvers.add(new SolverAUTO(model, options));
-        solvers.add(new SolverQNS(model, options));
+        solvers.add(new SolverLQNS(model, options));
         solvers.add(new SolverMAM(model, options));
 
         return solvers;

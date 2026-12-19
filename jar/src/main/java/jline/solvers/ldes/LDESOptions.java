@@ -10,7 +10,7 @@ import jline.lang.constant.SolverType;
 import jline.solvers.SolverOptions;
 
 /**
- * Configuration options for LINE Discrete Event Simulator (LDES) solver.
+ * Configuration options for the LDES solver.
  *
  * <p>LDESOptions extends the base solver options to provide LDES-specific
  * configuration parameters. LDES uses the SSJ library for discrete-event simulation
@@ -113,6 +113,18 @@ public class LDESOptions extends SolverOptions {
      */
     public double warmupfrac = DEFAULT_WARMUP_FRAC;
 
+    /** Default number of transient observation points (see {@link #tranobs}). */
+    public static final int DEFAULT_TRAN_OBS = 1000;
+
+    /**
+     * Number of equally spaced observation points of a transient trajectory
+     * (analysis over options.timespan). The horizon is split into tranobs
+     * intervals of equal length and the state is recorded at each boundary.
+     * It fixes the time grid only: the simulated event budget is unaffected.
+     * Default: 1000, the native C++ engine's value
+     */
+    public int tranobs = DEFAULT_TRAN_OBS;
+
     // ==================== Confidence Interval Options ====================
 
     /** Default OBM overlap fraction (50% overlap) */
@@ -179,6 +191,57 @@ public class LDESOptions extends SolverOptions {
      * Default: false
      */
     public boolean exportStateHistogram = false;
+
+    /**
+     * Number of events of the exact sample path to record, 0 to record none.
+     * When positive the simulator runs a single replication without warmup
+     * removal and stops after this many path events, logging every arrival,
+     * service start, departure, drop and phase change with its time, node,
+     * class, job id and phase, together with the LINE state of every stateful
+     * node before each event. Recording consumes no random draw from any
+     * simulation stream, so the path is the one the run would take anyway.
+     * Default: 0
+     */
+    public int samplePathEvents = 0;
+
+    /**
+     * Highest busy period order measured along the sample path. A busy period of
+     * order n for a set of stations runs from the instant an arrival raises the
+     * jobs held by the set to n up to the instant the set falls back below n
+     * (H. Daduna, J. ACM 35(3), 1988). When positive, the simulator measures the
+     * orders 1..busyPeriodOrders for every station, for every station-class pair,
+     * and for every set declared in {@link #busyPeriodSubnets}.
+     * Default: 0 (no busy period measurement)
+     */
+    public int busyPeriodOrders = 0;
+
+    /**
+     * Station sets whose joint busy periods are measured, each given as station
+     * indexes. Empty unless the caller declares a subnetwork; the per-station and
+     * per-class busy periods are always measured when {@link #busyPeriodOrders}
+     * is positive.
+     */
+    public java.util.List<int[]> busyPeriodSubnets = new java.util.ArrayList<int[]>();
+
+    /**
+     * Measures the busy periods of orders 1..orders.
+     * @param orders highest order measured, 0 disables the measurement
+     * @return this options object
+     */
+    public LDESOptions busyPeriods(int orders) {
+        this.busyPeriodOrders = orders;
+        return this;
+    }
+
+    /**
+     * Adds a station set whose joint busy period is measured.
+     * @param stations station indexes forming the subnetwork
+     * @return this options object
+     */
+    public LDESOptions busyPeriodSubnet(int... stations) {
+        this.busyPeriodSubnets.add(stations.clone());
+        return this;
+    }
 
     // ==================== Event Limit Options ====================
 
@@ -247,7 +310,7 @@ public class LDESOptions extends SolverOptions {
     public int numThreads = (int) Math.ceil(Runtime.getRuntime().availableProcessors() / 2.0);
 
     /**
-     * Base URL of an LDES REST server, e.g. "http://localhost:8080" (the
+     * Base URL of an LDES REST server, e.g. "http://localhost:29203" (the
      * imperialqore/ldes container). When set, the model is serialized to
      * model.json and POSTed to &lt;url&gt;/api/v1/solve instead of being simulated
      * in this JVM; the returned ldes-result document is deserialized into an
@@ -269,7 +332,7 @@ public class LDESOptions extends SolverOptions {
 
     /**
      * Sets the LDES REST server that will run the simulation.
-     * @param url base URL, e.g. "http://localhost:8080"; null or empty solves locally
+     * @param url base URL, e.g. "http://localhost:29203"; null or empty solves locally
      * @return this options instance for method chaining
      */
     public LDESOptions setRestUrl(String url) {
@@ -330,6 +393,20 @@ public class LDESOptions extends SolverOptions {
             throw new IllegalArgumentException("tranfilter must be 'mser5', 'fixed', or 'none'");
         }
         this.tranfilter = method;
+        return this;
+    }
+
+    /**
+     * Sets the number of equally spaced transient observation points.
+     * @param n the number of observation intervals over the timespan (positive)
+     * @return this options instance for method chaining
+     * @throws IllegalArgumentException if n is not positive
+     */
+    public LDESOptions setTranobs(int n) {
+        if (n <= 0) {
+            throw new IllegalArgumentException("tranobs must be positive");
+        }
+        this.tranobs = n;
         return this;
     }
 
@@ -520,24 +597,14 @@ public class LDESOptions extends SolverOptions {
         cloned.cutoff = this.cutoff != null ? this.cutoff.copy() : null;
 
         if (this.config != null) {
-            cloned.config = new Config();
-            cloned.config.highvar = this.config.highvar;
-            cloned.config.multiserver = this.config.multiserver;
-            cloned.config.np_priority = this.config.np_priority;
-            cloned.config.pstar = this.config.pstar != null ? new java.util.ArrayList<>(this.config.pstar) : null;
-            cloned.config.fork_join = this.config.fork_join;
-            cloned.config.merge = this.config.merge;
-            cloned.config.compress = this.config.compress;
-            cloned.config.space_max = this.config.space_max;
-            cloned.config.interlocking = this.config.interlocking;
-            cloned.config.eventcache = this.config.eventcache;
-            cloned.config.hide_immediate = this.config.hide_immediate;
-            cloned.config.state_space_gen = this.config.state_space_gen;
+            cloned.config = this.config.copy();
         }
 
         cloned.force = this.force;
         cloned.hide_immediate = this.hide_immediate;
         cloned.init_sol = this.init_sol != null ? this.init_sol : new jline.util.matrix.Matrix(0, 0);
+        cloned.init_jobs = this.init_jobs != null ? this.init_jobs : new jline.util.matrix.Matrix(0, 0);
+        cloned.track_jobs = this.track_jobs;
         cloned.iter_max = this.iter_max;
         cloned.iter_tol = this.iter_tol;
         cloned.tol = this.tol;
@@ -559,6 +626,12 @@ public class LDESOptions extends SolverOptions {
 
         cloned.samples = this.samples;
         cloned.exportStateHistogram = this.exportStateHistogram;
+        cloned.samplePathEvents = this.samplePathEvents;
+        cloned.busyPeriodOrders = this.busyPeriodOrders;
+        cloned.busyPeriodSubnets = new java.util.ArrayList<int[]>();
+        for (int[] subnet : this.busyPeriodSubnets) {
+            cloned.busyPeriodSubnets.add(subnet.clone());
+        }
         cloned.seed = this.seed;
         cloned.stiff = this.stiff;
         cloned.timespan = this.timespan != null ? this.timespan.clone() : new double[]{Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
@@ -566,6 +639,7 @@ public class LDESOptions extends SolverOptions {
         cloned.verbose = this.verbose;
         cloned.confint = this.confint;
         cloned.timeout = this.timeout;
+        cloned.ctmc_max_states = this.ctmc_max_states;
 
         // Copy LDES-specific fields
         cloned.cnvgon = this.cnvgon;
@@ -577,6 +651,7 @@ public class LDESOptions extends SolverOptions {
         cloned.tranfilter = this.tranfilter;
         cloned.mserbatch = this.mserbatch;
         cloned.warmupfrac = this.warmupfrac;
+        cloned.tranobs = this.tranobs;
 
         // Copy confidence interval options
         cloned.cimethod = this.cimethod;

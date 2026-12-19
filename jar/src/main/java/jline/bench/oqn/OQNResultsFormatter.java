@@ -15,7 +15,7 @@ import java.util.HashMap;
  */
 public class OQNResultsFormatter {
 
-    private static final String[] SOLVER_ORDER = {"Fluid", "MVA", "NC", "Auto", "QNS", "MAM"};
+    private static final String[] SOLVER_ORDER = {"Fluid", "MVA", "NC", "Auto", "LQNS", "MAM"};
     private static final int BENCHMARK_NAME_WIDTH = 45;
 
     /**
@@ -156,7 +156,7 @@ public class OQNResultsFormatter {
                 case "MVA": return "SolverMVA";
                 case "NC": return "SolverNC";
                 case "Auto": return "SolverAUTO";
-                case "QNS": return "SolverQNS";
+                case "LQNS": return "SolverLQNS";
                 case "MAM": return "SolverMAM";
                 default: return displayName;
             }
@@ -251,7 +251,7 @@ public class OQNResultsFormatter {
         }
 
         private void printLegend() {
-            System.out.println("\nLegend: Fluid, MVA, NC, Auto, QNS, MAM");
+            System.out.println("\nLegend: Fluid, MVA, NC, Auto, LQNS, MAM");
         }
     }
 

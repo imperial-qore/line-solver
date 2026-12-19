@@ -7,19 +7,26 @@
  * @file Solver_ssj.java
  * @brief SSJ-based discrete event simulation engine for queueing networks and Petri nets.
  *
- * Java port of Solver_ssj.kt. See the original Kotlin file for full documentation.
+ * Java port of the Solver_ssj simulator.
  */
 package jline.solvers.ldes.handlers;
 
+import jline.io.LineInputException;
+import jline.io.LineInternalException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.api.mam.Map_sample;
+import jline.api.mam.PhaseTrace;
 import jline.api.mam.Me_sample;
 import jline.api.mam.Rap_sample;
 import jline.api.mam.Mmap_sample;
 import jline.api.mam.Dmap_sample;
 import static jline.io.SysUtils.lineTempName;
+import static jline.io.InputOutput.line_error;
 import static jline.io.InputOutput.line_warning;
+import static jline.io.InputOutput.mfilename;
 import jline.lang.NodeParam;
 import java.io.FileWriter;
 import jline.lang.NetworkStruct;
@@ -27,6 +34,8 @@ import jline.lang.constant.DropStrategy;
 import jline.lang.constant.HeteroSchedPolicy;
 import jline.lang.constant.JoinStrategy;
 import jline.lang.constant.NodeType;
+import jline.lang.constant.PollingOrder;
+import jline.lang.constant.PollingTimer;
 import jline.lang.constant.PollingType;
 import jline.lang.constant.RemovalPolicy;
 import jline.lang.constant.ProcessType;
@@ -52,6 +61,8 @@ import jline.streaming.Collector;
 import jline.util.SerializableFunction;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
+import org.apache.commons.math3.distribution.NormalDistribution;
+import org.apache.commons.math3.distribution.TDistribution;
 import org.apache.commons.math3.util.FastMath;
 import umontreal.ssj.randvar.RandomVariateGen;
 import umontreal.ssj.rng.MRG32k3a;
@@ -93,6 +104,43 @@ public final class Solver_ssj {
     }
 
     /**
+     * Samples a declared {@link jline.lang.processes.Distribution} off an SSJ stream.
+     *
+     * <p>For laws whose sn.proc carries an Erlang placeholder and whose two moments
+     * do not determine them (LogLogistic with infinite variance, MassAtOrigin with
+     * any inner law), the declared object is the only exact source. Its
+     * {@code sample(n, Random)} is driven by a {@link java.util.Random} that draws
+     * every bit from the stream, so the run stays seeded and reproducible.
+     */
+    public static class DistributionGen extends RandomVariateGen {
+        private final jline.lang.processes.Distribution dist;
+        private final java.util.Random random;
+
+        public DistributionGen(final RandomStream stream, jline.lang.processes.Distribution dist) {
+            super(stream, null);
+            this.dist = dist;
+            this.random = new java.util.Random(0L) {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected int next(int bits) {
+                    return (int) (long) (stream.nextDouble() * (double) (1L << bits));
+                }
+
+                @Override
+                public double nextDouble() {
+                    return stream.nextDouble();
+                }
+            };
+        }
+
+        @Override
+        public double nextDouble() {
+            return dist.sample(1, random)[0];
+        }
+    }
+
+    /**
      * Custom random variate generator for deterministic (constant) values.
      * Used when simulating deterministic distributions in SSJ.
      */
@@ -108,6 +156,26 @@ public final class Solver_ssj {
         public double nextDouble() {
             return value;
         }
+    }
+
+    /**
+     * Builds the Erlang generator every LDES service, arrival, setup and
+     * impatience path uses: SSJ's {@code ErlangConvolutionGen}, which sums k
+     * exponentials off the stream, one uniform per phase.
+     *
+     * <p>SSJ's default {@code ErlangGen} inverts the Gamma cdf instead, and
+     * that inversion is an iterative routine built on {@code Math.log} /
+     * {@code Math.exp} intrinsics whose last bits move between JVM releases:
+     * the same jar, model and seed gave RespT 3.60279 under JRE 1.8.0_202 and
+     * 3.60525 under JDK 21.0.2 on cqn_twoclass_erl, a gap wider than the
+     * example tolerance, so no seeded golden was portable. The convolution
+     * calls only {@code ExponentialDist.inverseF}, which is bit-stable across
+     * JVMs, and is the draw sequence the native C++ engine samples too, so the
+     * two engines agree on an Erlang model.</p>
+     */
+    private static umontreal.ssj.randvar.ErlangGen erlangGen(RandomStream stream,
+                                                             int k, double lambda) {
+        return new umontreal.ssj.randvar.ErlangConvolutionGen(stream, k, lambda);
     }
 
     /**
@@ -146,6 +214,72 @@ public final class Solver_ssj {
     }
 
     /**
+     * Random variate generator for {@link jline.lang.processes.DiscreteUniform},
+     * the uniform law on the {@code w = max - min + 1} points
+     * {@code min, min+1, ..., max}.
+     *
+     * <p>The struct carries the law as the moment pair {mean, SCV} rather than as
+     * its bounds, exactly as it carries a Geometric, so the bounds are recovered
+     * here: {@code var = SCV*mean^2} and {@code var = (w^2-1)/12} give the integral
+     * width {@code w = sqrt(12*var+1)}, and {@code mean = (min+max)/2} then places
+     * it, which is exact and leaves a non-integral lower bound (a lattice shifted
+     * off the integers) where the user put it.
+     *
+     * <p>The draw is SSJ's {@code UniformIntDist.inverseF}, {@code min + (int)(u*w)},
+     * so it costs ONE uniform and the native C++ engine reproduces the same point.
+     */
+    public static class DiscreteUniformGen extends RandomVariateGen {
+        private final double min;
+        private final double width;
+
+        public DiscreteUniformGen(RandomStream stream, double min, double width) {
+            super(stream, null);
+            if (!(width >= 1.0)) {
+                throw new IllegalArgumentException("DiscreteUniform width w=" + width
+                        + " must be at least 1");
+            }
+            this.min = min;
+            this.width = width;
+        }
+
+        @Override
+        public double nextDouble() {
+            double u = this.stream.nextDouble();
+            if (u <= 0.0) {
+                return min;
+            }
+            if (u >= 1.0) {
+                return min + width - 1.0;
+            }
+            return min + FastMath.floor(u * width);
+        }
+    }
+
+    /**
+     * Recovers the {min, width} pair of a {@link jline.lang.processes.DiscreteUniform}
+     * from the {mean, SCV} pair the struct stores for it.
+     *
+     * @param mean the distribution mean
+     * @param scv  the distribution squared coefficient of variation
+     * @param where description of the station and class, used in the error message
+     * @return {@code {min, width}}, the width rounded to the integer the law requires
+     */
+    private static double[] duniformBounds(double mean, double scv, String where) {
+        double var = scv * mean * mean;
+        double width = FastMath.rint(FastMath.sqrt(12.0 * var + 1.0));
+        if (!(width >= 1.0) || !Double.isFinite(width)) {
+            throw new RuntimeException("The DiscreteUniform at " + where + " has moments "
+                    + "(mean " + mean + ", SCV " + scv + ") that no (min,max) pair realises.");
+        }
+        double min = mean - (width - 1.0) / 2.0;
+        if (min < 0.0) {
+            throw new RuntimeException("The DiscreteUniform at " + where + " reaches "
+                    + min + ", so it would return a negative interval.");
+        }
+        return new double[] { min, width };
+    }
+
+    /**
      * Steady-state queueing network simulation using the SSJ library.
      */
     public static LDESResult solver_ssj(NetworkStruct sn, SolverOptions options, Collector stream) {
@@ -154,7 +288,10 @@ public final class Solver_ssj {
         SSJSimulator simulator = new SSJSimulator(sn, options, initSol, stream);
         double maxEvents = (double) options.samples;
         simulator.simulate(maxEvents);
-        return simulator.getLDESResult();
+        LDESResult res = simulator.getLDESResult();
+        simulator.attachJobState(res);
+        simulator.attachSamplePath(res);
+        return res;
     }
 
     /**
@@ -177,16 +314,26 @@ public final class Solver_ssj {
                 : sn.procid.entrySet()) {
             jline.lang.nodes.Station station = entry.getKey();
             for (Map.Entry<jline.lang.JobClass, ProcessType> inner : entry.getValue().entrySet()) {
-                if (inner.getValue() != ProcessType.NHPP) {
+                ProcessType pt = inner.getValue();
+                if (pt != ProcessType.NHPP && pt != ProcessType.MAPT && pt != ProcessType.NNPP) {
                     continue;
                 }
                 Map<jline.lang.JobClass, MatrixCell> procRow =
                         (sn.proc != null) ? sn.proc.get(station) : null;
                 MatrixCell proc = (procRow != null) ? procRow.get(inner.getKey()) : null;
-                if (proc != null && proc.get(2) != null && proc.get(2).get(0, 0) == 0.0) {
+                // the cyclic flag is the LAST cell in both layouts: index 2 for the
+                // scalar NHPP schedule, index 2n+1 for the MAPt matrix schedule.
+                // The NNPP cell {majBreakpoints, majRates, cyclic, dispersion, kind,
+                // params, horizon} keeps it at index 2.
+                int flagIdx = (pt == ProcessType.NNPP) ? 2
+                        : ((proc != null) ? proc.size() - 1 : -1);
+                Matrix flag = (proc != null && proc.size() > flagIdx && flagIdx >= 0)
+                        ? proc.get(flagIdx) : null;
+                if (flag != null && flag.get(0, 0) == 0.0) {
                     throw new RuntimeException(
                             "LDES: station '" + station.getName() + "' class '"
-                            + inner.getKey().getName() + "' carries a non-cyclic NHPP,"
+                            + inner.getKey().getName() + "' carries a non-cyclic "
+                            + ProcessType.toText(pt) + ","
                             + " whose intensity is zero past its horizon, so the steady"
                             + " state is the empty system and a steady-state run is not"
                             + " meaningful. Use transient analysis (getTranAvg with"
@@ -211,7 +358,10 @@ public final class Solver_ssj {
         if (timespan != null && timespan.length >= 2) {
             simulator.simulateTransient(timespan[1]);
         }
-        return simulator.getTransientLDESResult();
+        LDESResult res = simulator.getTransientLDESResult();
+        simulator.attachJobState(res);
+        simulator.attachSamplePath(res);
+        return res;
     }
 
     /**
@@ -270,13 +420,13 @@ public final class Solver_ssj {
     }
 
     // =========================================================================
-    // SSJSimulator - Java port of the Kotlin internal class.
+    // SSJSimulator - the internal simulator class.
     // =========================================================================
 
     /**
      * Core discrete event simulation engine using SSJ library.
      *
-     * <p>Java port of the Kotlin {@code internal class SSJSimulator}.
+     * <p>Port of the internal {@code SSJSimulator} class.
      */
     static final class SSJSimulator {
 
@@ -284,7 +434,28 @@ public final class Solver_ssj {
         // static Sim facade, whose default Simulator is shared JVM-wide: parallel
         // replications would otherwise interleave on one event list and one clock.
         // Every event is bound to this instance through SimEvent below.
-        private final Simulator ssjSim = new Simulator();
+        // A global (Whittle) dependence couples the stations: a job moving anywhere
+        // changes every station's rate at once, so the completions in flight have to
+        // be re-timed. The override flushes that re-timing at the event boundary,
+        // BEFORE the next event is pulled and while the clock still reads the epoch
+        // of the event that just ran, so a re-timed completion can still turn out to
+        // be the earliest one. A model without a global dependence never enters it.
+        private final Simulator ssjSim = new Simulator() {
+            @Override
+            protected Event removeFirstEvent() {
+                flushGdRetiming();
+                // Sample-path export: record what the event that just ran changed,
+                // and the phase changes due before the next one, while the clock
+                // still reads the epoch of the event that just ran.
+                if (spRec != null && !spDone) {
+                    Event first = stopped ? null : eventList.getFirst();
+                    if (spBoundary(stopped, first == null ? Double.POSITIVE_INFINITY : first.time())) {
+                        return null;
+                    }
+                }
+                return super.removeFirstEvent();
+            }
+        };
 
         /**
          * Base class of every event scheduled by this simulator, binding the event
@@ -315,6 +486,47 @@ public final class Solver_ssj {
             }
         }
 
+        /**
+         * A completion whose clock is the station's server: the job (or batch, or
+         * polling round) it ends only advances while that server is working.
+         *
+         * <p>Extending this rather than {@link SimEvent} puts the event on the
+         * server-breakdown path. While the server is down the completion is either
+         * parked, when the station does not serve at all while down, or stretched
+         * by the degraded-service factor, and it is restored on repair. At a
+         * station without breakdowns {@link #schedule} is the inherited SSJ
+         * behaviour, so this costs one boolean test per scheduling.</p>
+         */
+        private abstract class ServiceCompletionEvent extends SimEvent {
+            /** Service node (queueIdx) whose server owns this completion. */
+            abstract int breakdownQueueIdx();
+
+            /**
+             * Class whose degraded down-server rate applies, or -1 when the
+             * completion is not attributable to one class: a PAS departure draws
+             * the completing position at firing time, and a polling switchover
+             * belongs to the server rather than to a job.
+             */
+            int breakdownClassId() {
+                return -1;
+            }
+
+            @Override
+            public void schedule(double delay) {
+                if (!parkOrStretchWhileDown(this, delay)) {
+                    super.schedule(delay);
+                }
+            }
+
+            /**
+             * Schedules without the breakdown interception, for the failure and
+             * repair handlers, which have already applied the status themselves.
+             */
+            void scheduleRaw(double delay) {
+                super.schedule(delay);
+            }
+        }
+
         /** Service completions and other departures resolve first within a slot. */
         static final double SLOT_PHASE_COMPLETION = 1.0;
         /** Internal movements triggered by a completion resolve next. */
@@ -329,6 +541,39 @@ public final class Solver_ssj {
         private final SolverOptions options;
         private final Matrix initSol;
         private final Collector stream;
+
+        // Job-level initial state (options.init_jobs) and end-of-run export
+        // (options.track_jobs). See initFromInitJobs and attachJobState.
+        private final Matrix initJobs;
+        private final boolean trackJobs;
+        /** Rows of the exact sample path to record (0 = off); see spInit. */
+        private final int spLimit;
+        /** trackedService is kept when job tracking OR the sample-path export needs it. */
+        private final boolean trackServiceStart;
+        /** In-service job of a FCFS queue or a Delay: its departure and service start. */
+        private final class TrackedService {
+            final int queueIdx;
+            final Event departure;
+            final double start;
+            /**
+             * Admission order, the last tie-break of the sample-path snapshot: jobs that start at one instant
+             * with equal arrival stamps (a closed population placed at a Delay at t = 0) are listed in the
+             * order they entered service, as the native engine's stable sort over {@code delay_live} and its
+             * server slots lists them. Without it they fell to the IdentityHashMap's iteration order, i.e.
+             * identity hashes, so job ids differed from run to run and from the native engine.
+             */
+            final long seq;
+            TrackedService(int queueIdx, Event departure, double start) {
+                this.queueIdx = queueIdx;
+                this.departure = departure;
+                this.start = start;
+                this.seq = trackedServiceSeq++;
+            }
+        }
+        private long trackedServiceSeq = 0L;
+        private final java.util.IdentityHashMap<Customer, TrackedService> trackedService =
+                new java.util.IdentityHashMap<>();
+        private final List<double[]> jobDepartureLog = new ArrayList<>();
 
         private final int numClasses;
         private final int numStations;
@@ -391,6 +636,14 @@ public final class Solver_ssj {
             Matrix[][] accost;                // [class][item] -> (h+1)x(h+1) list-access probabilities (row 0 = miss row)
             final int[] hitClass;
             final int[] missClass;
+            /**
+             * Per-item storage cost and per-list cost cap (ton21cache Sec. IX).
+             * BOTH null = unconstrained. A promotion or an insertion that would
+             * push a list above its cap is served without changing the cache
+             * state, which is the "serve but do not swap" rule of RR-C(m).
+             */
+            int[] itemSize;
+            int[] costCap;
             long[] totalHits;
             long[] totalMisses;
             long[][] hitsPerList;             // [accessClass][list] -> hit count in that list
@@ -458,8 +711,16 @@ public final class Solver_ssj {
         private double[][] totalPlaceBusyTime;
         /** Last time the busy-server integral was flushed, per place. */
         private double[] lastPlaceBusyUpdateTime;
-        /** FIFO waiting line of token classes not yet in service. */
+        /** Waiting line of token classes not yet in service, in arrival order (the discipline picks from it). */
         private java.util.ArrayDeque<Integer>[] placeWaiting;
+        /** Discipline of each queueing place's embedded queue: FCFS, LCFS, SIRO or INF (null for an ordinary place). */
+        private SchedStrategy[] placeSched;
+        /**
+         * The SIRO pick of a queueing place's embedded queue, on a band of its own (offset 5001, the native
+         * engine's {@code g_qplace}): a place that serves FCFS, LCFS or INF never draws from it, so honouring
+         * SIRO moves no other model's draws.
+         */
+        private MRG32k3a placeSiroRng;
         /** Embedded-queue service process type per class. */
         private ProcessType[][] placeSvcType;
         /** Embedded-queue service generators (EXP/DET) per class. */
@@ -512,6 +773,10 @@ public final class Solver_ssj {
         // Tokens currently being processed by transitions (for multi-server)
         private int[][] transitionInService;
 
+        // The in-flight firing clocks of each [transListIdx][modeIdx], so that a mode whose enabling
+        // degree fell can stop the excess ones; transitionInService holds their count.
+        private List<TransitionFiring>[][] transitionClocks;
+
         // In-flight firing clocks of marking-dependent (dependent) modes. Their
         // rate changes with the marking, so on every marking change they are
         // canceled and resampled at the new rate (exact for exponential firing).
@@ -536,10 +801,13 @@ public final class Solver_ssj {
             final long parentJobId;
             final int parentClassId;
             final double parentSystemArrivalTime;
+            int parentEntryClass = -1;  // Customer.entryClass of the parent
             final int forkNodeIdx;
             final int totalTasks;
             int completedTasks;
             double firstJoinArrivalTime;
+            /** Clock at which the parent ARRIVED at the Fork (FJRespT origin). */
+            double forkArrivalTime;
             final List<Double> forkedJobJoinArrivalTimes;
             final List<Integer> forkedJobJoinClasses;
 
@@ -564,6 +832,7 @@ public final class Solver_ssj {
             final int classId;
             final int priority;
             final double systemArrivalTime;
+            int entryClass = -1;  // Customer.entryClass of the forked parent
             final double queueArrivalTime;
             final double randomRank;
 
@@ -585,8 +854,42 @@ public final class Solver_ssj {
         // Maps forked job ID to parent job ID
         private final Map<Long, Long> forkedJobParentMap = new HashMap<Long, Long>();
 
+        // NESTED FORK-JOIN. A sibling that reaches a Fork of its own becomes the
+        // parent of an inner section while it is still a sibling of the outer one.
+        // This map keeps that outer identity, keyed by the inner parent id, so the
+        // inner Join hands back the SAME sibling and the outer Join can count it.
+        // Without it the inner parent left its Join as an ordinary job and passed
+        // straight through the outer Join, which then never synchronized.
+        private final Map<Long, ForkedJob> outerForkedJobMap = new HashMap<Long, ForkedJob>();
+
+        // The sibling arriving at a Fork, set by the caller immediately before
+        // handleForkArrival and consumed there; null for an ordinary job.
+        private ForkedJob pendingOuterForkedJob = null;
+
         // Fork parameters
         private int[] forkFanOut;
+        /**
+         * Variable forking levels, per fork in {@code forkNodes} order.
+         *
+         * {@code forkFanOutLink[f][destNode][classId]} is the tasks emitted on
+         * that link, {@code forkFanOutProb[f][destNode][classId]} the branch
+         * activation probability and {@code forkFanOutDist[f][destNode][classId]}
+         * the jobs-per-link distribution (null = degenerate at the link value).
+         * All three are null on a fork that declares no override, which is how
+         * {@code handleForkArrival} tells the classic case from the variable one
+         * without a per-branch test on every firing.
+         */
+        private double[][][] forkFanOutLink;
+        private double[][][] forkFanOutProb;
+        private jline.lang.processes.DiscreteSampler[][][] forkFanOutDist;
+        /**
+         * Stream for the fork degree and branch activation draws.
+         *
+         * ON ITS OWN SEED, and drawn from ONLY by a fork that declares an
+         * override. A plain fork must consume nothing here, or every seeded
+         * golden and the bit-exact agreement with the C++ engine would move.
+         */
+        private Random forkDegreeRng;
 
         // Join parameters
         private int[] joinToForkMap;
@@ -608,6 +911,35 @@ public final class Solver_ssj {
         // Siblings discarded at a quorum/PARTIAL Join: a task arriving after the
         // quorum already fired finds its parent record removed and is dropped.
         private int[][] droppedByJoin;
+        // Fork-join section metrics per Fork/Join pair (nonzeros of sn.fj, fork-then-join order) and parent class.
+        // Null when the model has no pair.
+        private int[] fjPairFork;
+        private int[] fjPairJoin;
+        /** [pair][class] sojourn from the parent's arrival at the Fork to its release by the Join. */
+        private Tally[][] fjRespTally;
+        /** [pair][class] post-warmup releases of a parent by the Join. */
+        private int[][] fjReleases;
+        /** [pair][class] cumulative releases at each MSER observation. */
+        private List<Integer>[][] fjReleaseObservations;
+
+        /**
+         * MSER-5 series of systemCompletedCustomers per class, so an open class's
+         * system XN takes its numerator over the same post-truncation window as its
+         * denominator (mserWindowRate) rather than counting the warmup in one only.
+         */
+        private List<Integer>[] systemCompletionObservations;
+
+        /**
+         * True from the MSER observation taken inside a completion's
+         * checkEventCountStop until the next completion starts. The observation is
+         * taken before the completing job is routed, so a sink departure made later
+         * in that same event is folded into it by countSystemCompletion. The
+         * snapshot then counts the departures up to and including the observation
+         * event, as the per-station departure series does and as the C++ engine's
+         * end-of-event observation does, so the post-truncation window counts
+         * (t_idx, end] for system XN exactly as it does for TN.
+         */
+        private boolean systemObservationOpen = false;
 
         // Counter for generating unique forked job IDs
         private long nextForkedJobId = 0L;
@@ -622,6 +954,10 @@ public final class Solver_ssj {
         private int[][][] rroutlinks;
         private int sqD = 2;
         private int[][] sqDByNodeClass;
+        // Krzesinski (1987) SDR: derived coefficients per (entry node, class),
+        // cached because pfqn_sdrcoeff validates the declaration and its
+        // population bounds, which must not be repeated at every departure.
+        private jline.api.pfqn.Pfqn_sdr.Coeff[][] sdrCoeffByNodeClass;
 
         // Derived arrays
         private double[][] lambdas;
@@ -713,6 +1049,9 @@ public final class Solver_ssj {
 
         // Polling scheduling state
         private boolean[] isPollingStation;
+        // Round robin (SchedStrategy.RR): per-(station, class) time-slice samplers,
+        // null at a non-RR station (Haverkort 1998, Sect. 6.4)
+        private RandomVariateGen[][] rrQuantumGens;
         private PollingType[] pollingType;
         private int[] pollingK;
         private int[] pollingCurrentClass;
@@ -721,6 +1060,29 @@ public final class Solver_ssj {
         private boolean[] pollingInSwitchover;
         private LinkedList<Customer>[][] pollingQueues;
         private RandomVariateGen[][] pollingSwitchoverGens;
+
+        // Polling extensions (tables, load-dependent orders, visit timers), the
+        // event-driven counterpart of State.pollingInfo/pollingAdvance. A station
+        // with none of them keeps the classical cyclic walk above untouched.
+        private boolean[] pollingExt;
+        /** Ring of the server: buffer (class) visited at each position. */
+        private int[][] pollingRing;
+        /** Current position in the ring (equal to the class under an LD order). */
+        private int[] pollingPos;
+        /** Leg out of each position (table/cyclic) or out of each class (LD); null = zero time. */
+        private RandomVariateGen[][] pollingLegGens;
+        private PollingOrder[] pollingOrderOf;
+        private int[] pollingThrClass;
+        private int[] pollingThrL;
+        private PollingTimer[] pollingTimerOf;
+        private boolean[] pollingTimerPreemptOf;
+        private RandomVariateGen[][] pollingTimerGens;
+        private boolean[][] pollingPolled;
+        /** GLOBAL: absolute expiry time of the token rotation timer of each class. */
+        private double[][] pollingTrtExpiry;
+        private PollingVisitTimer[] pollingVisitTimerEvt;
+        private boolean[] pollingTimerExpired;
+        private PollingDeparture[] pollingInServiceDep;
 
         // Class type classification
         private boolean[] isOpenClass;
@@ -734,6 +1096,7 @@ public final class Solver_ssj {
         private boolean hasNegativeSignals = false;
         private DiscreteDistribution[] signalRemovalDist;
         private RemovalPolicy[] signalRemovalPolicy;
+        private int[] signalTargetClass;
         private boolean[] isCatastropheSignal;
         private boolean hasCatastropheSignals = false;
         // True when any signal class removes jobs (negative or catastrophe).
@@ -1071,10 +1434,17 @@ public final class Solver_ssj {
                 case LCFSPR:
                 case LCFSPI:
                     return lcfsComparator;
-                case HOL:
-                case FCFSPRIO:
                 case FCFSPR:
                 case FCFSPI:
+                case RR:
+                    // Plain FCFS-PR/PI declare NO priorities (they are outside the
+                    // model's priority-aware set and the user is warned that
+                    // "Priorities will be ignored"), so they queue in arrival order
+                    // exactly as FCFS does. Ordering them by priority here inferred
+                    // a policy the model never declared.
+                    return fcfsComparator;
+                case HOL:
+                case FCFSPRIO:
                 case FCFSPRPRIO:
                 case FCFSPIPRIO:
                 case PSPRIO:
@@ -1337,6 +1707,16 @@ public final class Solver_ssj {
         private RandomVariateGen[][] serviceGens;
         private RandomVariateGen[][] setupGens;
         private RandomVariateGen[][] delayoffGens;
+        /**
+         * Seed band of the routing stream. Every random stream family carves a
+         * band out of the user seed: arrivals take [0, 10*nsources*nclasses),
+         * services [1000, 1000 + 10*(nsources+nqueues)*nclasses), PAS 7000.
+         * A family that overlaps another does not merely correlate with it, it
+         * REPLAYS it, so the two draws are the same number. This band sits
+         * beyond every other one.
+         */
+        private static final long ROUTING_SEED_BASE = 900000L;
+
         private MRG32k3a routingRng;
         private Random siroRng;
 
@@ -1411,10 +1791,77 @@ public final class Solver_ssj {
         // Rate schedule per service-node/class in the same layout; null when none.
         private double[][][][] serviceSchedule;
 
+        // NNPP (thinning / SCIATA) arrival stream per source/class: the process
+        // rebuilt from its sn.proc cell plus one sampling state (u, first, tLast),
+        // which carries the renewal process across arrivals and cycles. Null when
+        // the class is not an NNPP.
+        private jline.lang.processes.NNPP.Stream[][] arrivalNNPP;
+
+        // MAPt arrival schedule per source/class: the per-segment (D0, D1) pairs
+        // and their breakpoints, plus the phase the sample path currently sits
+        // in. A MAPt cannot use the scalar arrivalSchedule above because its
+        // matrix entries vary independently and the next interval depends on the
+        // phase carried over from the previous arrival.
+        private MAPtSchedule[][] arrivalMAPt;
+        private int[][] arrivalMAPtPhase;
+
+        // PHt service schedule per service-node/class: the per-segment (alpha, S)
+        // pairs. Unlike an NHPP service rate this CANNOT use the operational-time
+        // transform, which presumes a scalar mu(t); the duration is instead walked
+        // out from the service start epoch, which is exact whenever service is
+        // delivered continuously (see assertMatrixScheduleServiceSupported).
+        private PHtSchedule[][] servicePHt;
+
+        // MAPt service schedule per service-node/class, with the phase the server
+        // currently sits in. Same walk as the PHt one above, but the phase is
+        // CARRIED ACROSS successive services rather than redrawn from an entry
+        // vector: that is what separates a MAP service process from the renewal
+        // PH with the same marginal, and the schedule makes it non-stationary too.
+        private MAPtSchedule[][] serviceMAPt;
+        private int[][] serviceMAPtPhase;
+
+        // MMAPt/MPHt arrival schedule per source/class, with the phase carried across
+        // arrivals and the mark of the arrival just scheduled. The mark is consumed by
+        // ExternalArrival to pick the class of the job, the same handshake the stationary
+        // MMAP uses through arrivalPendingMark.
+        private MMAPtSchedule[][] arrivalMMAPt;
+        private int[][] arrivalMMAPtPhase;
+
+        // MMAPt/MPHt service schedule. The walk is the same one; the mark is DISCARDED,
+        // because a marked completion drives no class switch (a marked SERVICE is sampled
+        // for its duration only, exactly as a stationary MMAP service is).
+        private MMAPtSchedule[][] serviceMMAPt;
+        private int[][] serviceMMAPtPhase;
+
+        // BMMAPt arrival schedule per source/class. The walk is the MMAPt one with the
+        // arrival arm split one axis further, so it yields a BATCH SIZE alongside the mark:
+        // the mark goes to arrivalPendingMark and the size to arrivalBatchSize, and
+        // ExternalArrival already consumes both. A BMMAPt carries its own sizes, so
+        // sn.arrivalbatch must not also be set on the same class.
+        private BMMAPtSchedule[][] arrivalBMMAPt;
+        private int[][] arrivalBMMAPtPhase;
+
+        // BMMAPt service schedule. Assigned as SERVICE a BMMAPt is a bulk server (BMSP):
+        // one firing completes a batch and the mark is DISCARDED, exactly as an MMAPt
+        // service discards its mark. Held in the batch-service state below rather than
+        // per (node, class), since a BMSP station is single-class by construction.
+        private BMMAPtSchedule[] batchServiceSchedule;
+        private int[] batchServiceSchedulePhase;
+
         // Service node state
         private PriorityQueue<Customer>[] waitQueues;
         private boolean[][] serverBusy;
         private int[] customersInService;
+
+        // Queue.setServerParallelism (ServiceNodeParam.serverparallelism): the number
+        // of servers a class-r job seizes for the whole of its service, 1 unless the
+        // model declares otherwise. The job waits until all n are simultaneously free
+        // and holds all n until it completes, so the station runs at most floor(c/n)
+        // such jobs at a time and occupies n servers while one of them is in service.
+        private int[][] serverParallelism;
+        private boolean hasServerParallelism = false;
+        /** Servers held beside the primary one, per station, keyed by the primary. */
+        private Map<Integer, int[]>[] parallelHeldServers;
 
         // Setup and delayoff state tracking
         private ServerState[][] serverState;
@@ -1456,11 +1903,14 @@ public final class Solver_ssj {
             final int queueIdx;
             final Customer customer;
             final Event departureEvent;
+            /** State-dependent rate factor the completion is timed at (see stateDepRate). */
+            final double rate;
 
-            DelayJob(int queueIdx, Customer customer, Event departureEvent) {
+            DelayJob(int queueIdx, Customer customer, Event departureEvent, double rate) {
                 this.queueIdx = queueIdx;
                 this.customer = customer;
                 this.departureEvent = departureEvent;
+                this.rate = rate;
             }
         }
 
@@ -1477,6 +1927,8 @@ public final class Solver_ssj {
         private RandomVariateGen[][][] heteroServiceGens;
         private double[][][] heteroMus;
         private ProcessType[][][] heteroServiceProcType;
+        // Whether a pool declares a law of its own for a class (setHeteroService).
+        private boolean[][][] heteroServiceDeclared;
         private MatrixCell[][][] heteroServiceProc;
         private Random[][][] heteroServiceRng;
         // Stateful phase-carrying samplers for correlated heterogeneous service.
@@ -1495,6 +1947,24 @@ public final class Solver_ssj {
         private double[][] totalQueueTime;
         private double[][] lastQueueUpdateTime;
         private int[][] currentQueueLength;
+
+        // ==================== Busy period measurement ====================
+        // A busy period of order n for a set of stations is the interval from the
+        // instant an arrival raises the jobs held by the set to n up to the instant
+        // the set falls back below n (Daduna, J. ACM 35(3), 1988). The measurement is
+        // off unless LDESOptions.busyPeriodOrders is positive.
+        private int bpOrders = 0;
+        private int[][] bpStations;          // service-node members of each target
+        private int[] bpClass;               // class filter, -1 aggregates every class
+        private String[] bpNames;
+        private int[][] bpStationTargets;    // service node -> targets holding it
+        private int[] bpJobs;                // live job count of each target
+        private double[][] bpEntryTime;      // entry time per target and order, NaN if unusable
+        private double[][] bpPendingExit;    // exit awaiting confirmation, NaN if none
+        private int[] bpPendingList;         // (target, order) pairs holding a pending exit
+        private int bpPendingCount = 0;
+        private double bpLastEventTime = Double.NEGATIVE_INFINITY;
+        private Tally[][] bpTally;
 
         // Markov reward accumulation (active only when the model defines rewards
         // via model.setReward). The reward integral is evaluated on the exact
@@ -1563,6 +2033,18 @@ public final class Solver_ssj {
         // ==================== Impatience Statistics ====================
         private int[][] renegedCustomers;
         private double[][] totalRenegingWaitTime;
+        // Jobs removed by a NEGATIVE or CATASTROPHE signal, post-warmup (see lostUnserved)
+        private int[][] signalRemovedCustomers;
+        // Service completions that did NOT release the job: its destination was
+        // full and the job was served again where it stood (RSRD, or a closed class
+        // with no blocking rule). Each one also put an attempt into the sojourn
+        // tally, which therefore no longer measures the visit (see lostUnserved).
+        private int[][] reServedCustomers;
+        // Per service node: true once ANY job was re-served there under RSRD (warmup
+        // included). Such a station reports Util by the utilization law T*E[S]/peak,
+        // as MATLAB SolverCTMC does, rather than the busy integral, which counts the
+        // re-serving server as busy (see getUtilization).
+        private boolean[] rsrdReserved;
         private int[][] balkedCustomers;
         private List<OrbitJob>[] orbitJobs;
         private int[][] retriedCustomers;
@@ -1578,6 +2060,12 @@ public final class Solver_ssj {
         private boolean[][] hasRetrialConfig;
         private RandomVariateGen[][] retrialGens;
         private int[][] retrialMaxAttemptsConfig;
+        // RetrialPolicy.CONSTANT: one clock retries for the whole (station, class) orbit
+        private boolean[][] retrialConstantPolicy;
+        private boolean[][] constantRetrialPending;
+        // Abandonment from the orbit (sn.orbitImpatience); null when the class does not abandon
+        private RandomVariateGen[][] orbitImpatienceGens;
+        private int[][] orbitAbandoned;
 
         /** Triple key for waiting impatient customers (queueIdx, sysArrivalBits, classId). */
         private static final class ImpatientKey {
@@ -1668,10 +2156,68 @@ public final class Solver_ssj {
         // (chain-independent) or a length-R vector of per-class RATES.
         private SerializableFunction<Matrix, Matrix>[] cdFunctions = null;
         private boolean hasCd = false;
+        /**
+         * Per service node, the DECLARED peak rate scaling that utilization at a
+         * class- or joint-dependent station is normalized by: the product of
+         * whichever of sn.cdscalingpeak / sn.jdscalingpeak are present, matching
+         * solver_ssa_serial and the native C++ engine. 0 where no dependence is
+         * declared.
+         */
+        private double[] cdPeaks;
+        /** Per-class declared peak: the largest entry within the class's chain, per family, multiplied (solver_nc_conv). */
+        private double[][] cdPeaksClass;
 
-        // State-dependent departure event tracking (class- and load-dependence)
+        // Global (Whittle) dependence support: Network.setGlobalDependence declares a
+        // SINGLE handle phi(n) read at the FULL (nstations x nclasses) population, so
+        // unlike beta_{i,r} it couples the stations: a job moving anywhere in the
+        // network changes the rate of every station at once.
+        private SerializableFunction<Matrix, Matrix> gdScaling = null;
+        private boolean hasGd = false;
+        /**
+         * phi(n) at the population in force, per service node and class. CACHED
+         * rather than recomputed at the point of use: the work delivered over an
+         * interval accrued at the scaling that held THROUGH it, so the population
+         * change flushes that interval first and only then refreshes this.
+         */
+        private double[][] gdFactors;
+        /** Declared (per service node, class) peak of phi, for U = T*E[S]/peak. */
+        private double[][] gdPeaks;
+        /**
+         * The population phi was last read at, per service node and class. The flush
+         * compares it against the live one and re-times only when they differ, which
+         * is what keeps a clock event or a routing decision from burning a draw per
+         * in-service job. Seeded to -1 so the first flush always fires.
+         */
+        private int[][] gdLastPopulation;
+        /** hasLld || hasCd || hasGd: the station rate is not a constant of the run. */
+        private boolean hasSd = false;
+        /** hasRemovalSignals || hasGd: the delay-node job registry is being kept. */
+        private boolean trackDelayJobs = false;
+
+        // State-dependent departure event tracking (class-, load- and global dependence)
         private Map<Integer, Event>[] sdDepartureEvents = null;
         private Map<Integer, Customer>[] sdInServiceCustomers = null;
+        /**
+         * The state-dependent rate factor each tracked completion is currently timed
+         * at, keyed like sdDepartureEvents. A re-timing scales the residual by
+         * old/new against this entry, so it must be refreshed whenever the
+         * completion is (re)scheduled.
+         */
+        private Map<Integer, Double>[] sdServiceRate = null;
+
+        // Server breakdown and repair (Queue.setBreakdown; sn.hasbreakdown,
+        // sn.breakdownMu, sn.repairMu, sn.downServiceRates). Indexed by service node.
+        private boolean hasAnyBreakdown = false;
+        private boolean[] hasBreakdownStation;
+        private boolean[] breakdownDown;          // true while the server is under repair
+        private double[] breakdownFailureRate;    // rate of the time to failure of an up server
+        private double[] breakdownRepairRate;     // rate of the repair time of a down server
+        /** Speed of the server while down, as a fraction of nominal, per class.
+         *  0 means the station does not serve at all while down, the usual model. */
+        private double[][] breakdownDownScale;
+        /** Completions parked by a failure, with the residual wall time they owe. */
+        private Map<ServiceCompletionEvent, Double>[] parkedCompletions;
+        private Random[] breakdownRng;
 
         // Finite capacity region state tracking
         private int[][] currentJobsInRegion;
@@ -1811,7 +2357,15 @@ public final class Solver_ssj {
         private static final class Customer {
             final int classId;
             final int priority;
-            final double systemArrivalTime;
+            // Not final: a closed-class job restarts its system clock each time it
+            // reaches its reference station (one cycle completed), see arriveAtQueue.
+            double systemArrivalTime;
+            // The class this passage STARTED in (the class the Source emitted), -1 when
+            // unset. A system completion is credited to it, not to the class the job
+            // leaves in: MATLAB defines a class's XN as its rate through its reference
+            // station, the Source for an open class, so a chain switching A -> B credits
+            // A. Copied wherever systemArrivalTime is.
+            int entryClass = -1;
             final double queueArrivalTime;
             final double randomRank;
             double serviceTime;
@@ -1825,6 +2379,11 @@ public final class Solver_ssj {
             // who join the destination buffer at their release instant (JMT
             // semantics: an admission-gate overtaker is served first)
             double orderTime;
+            // init_jobs: caller tag (-1 untagged), service already attained,
+            // and whether serviceTime is a residual to use instead of a draw
+            long extId = -1L;
+            double presetElapsed = 0.0;
+            boolean presetResidual = false;
 
             Customer(int classId, int priority, double systemArrivalTime,
                      double queueArrivalTime, double randomRank, double serviceTime,
@@ -1861,12 +2420,14 @@ public final class Solver_ssj {
             final int classId;
             final int priority;
             final double systemArrivalTime;
+            int entryClass = -1;  // Customer.entryClass
             final double queueArrivalTime;
             final double totalServiceRequirement;
             double remainingServiceWork;
             Event scheduledDepartureEvent;
             final ForkedJob forkedJob;
             int assignedServerType;
+            long extId = -1L;
 
             PSCustomer(int classId, int priority, double systemArrivalTime,
                        double queueArrivalTime, double totalServiceRequirement,
@@ -1897,6 +2458,7 @@ public final class Solver_ssj {
             final int classId;
             final int priority;
             final double systemArrivalTime;
+            int entryClass = -1;  // Customer.entryClass
             final double queueArrivalTime;
             final double randomRank;
             final double totalServiceRequirement;
@@ -1971,10 +2533,11 @@ public final class Solver_ssj {
         private static final class OrbitJob {
             final Customer customer;
             final double orbitEntryTime;
-            final int retrialAttempts;
+            int retrialAttempts;
             final int maxAttempts;
             final int sourceQueueIdx;
             Event retrialEvent;
+            Event abandonEvent;
 
             OrbitJob(Customer customer, double orbitEntryTime, int retrialAttempts,
                      int maxAttempts, int sourceQueueIdx, Event retrialEvent) {
@@ -2031,6 +2594,9 @@ public final class Solver_ssj {
         /** Throughput observations for MSER-5. */
         private List<Integer>[][] throughputObservations;
 
+        /** Cumulative arrival counts for MSER-5, differenced against the truncation point like throughput. */
+        private List<Integer>[][] arrivalObservations;
+
         /** Busy time observations for MSER-5. */
         private List<Double>[][] busyTimeObservations;
 
@@ -2043,6 +2609,14 @@ public final class Solver_ssj {
         /** Place completion observations for MSER-5. */
         private List<Integer>[][] placeCompletionObservations;
 
+        /** Place token-time integral (held plus in transit) at each MSER observation. */
+        private List<Double>[][] placeTokenTimeObservations;
+        /** Cumulative busy-server time of each queueing place's embedded queue at each MSER observation. */
+        private List<Double>[][] placeBusyObservations;
+
+        /** Join [queue-time integral, completions, arrivals, drops] at each MSER observation. */
+        private List<double[]>[][] joinObservations;
+
         /** Time stamps for observations. */
         private List<Double> observationTimes;
 
@@ -2051,6 +2625,20 @@ public final class Solver_ssj {
 
         /** Flag indicating if MSER-5 is enabled. */
         private boolean mserEnabled = true;
+
+        /** True only under `tranfilter fixed`, the one filter that reads warmupfrac. */
+        private boolean fixedWarmupEnabled = false;
+
+        /**
+         * True when the event-spaced observation series is collected although MSER
+         * is off: a steady-state run under `tranfilter none` or `fixed`. The series
+         * then feeds the batch-means confidence intervals (and the sample counts)
+         * only, never the point estimates, which stay the whole-window ones; under
+         * `fixed` it restarts at the warmup reset. The native engine collects the
+         * same series under every filter, and before 2026-11-14 this engine
+         * reported zero intervals under `none` and `fixed`.
+         */
+        private boolean observationsEnabled = false;
 
         // Event-count based stopping
         /** Total number of service completions (event count). */
@@ -2085,6 +2673,22 @@ public final class Solver_ssj {
         /** Event count threshold for warmup completion. */
         private long warmupEventThreshold = 0L;
 
+        /**
+         * Wall-clock instant (System.nanoTime) at which the warmup fraction of the
+         * run's wall-clock budget is spent, the budget being the smaller of maxTime
+         * and the armed LineTimeout. Under {@code --tranfilter fixed} warmup ends at
+         * the first completion at which EITHER the event budget OR the clock budget
+         * is that fraction spent, so a run its clock cuts short still measures the
+         * rest of what it simulated instead of keeping statistics from t = 0.
+         * hasWarmupDeadline is false when no wall-clock budget is set, which leaves
+         * the event rule alone. Same design as Solver_ssj_ln.
+         */
+        private boolean hasWarmupDeadline = false;
+        private long warmupDeadlineNanos = 0L;
+
+        /** totalEventCount at the fixed-warmup reset: completions after it are measured. */
+        private long warmupEventCount = 0L;
+
         /** Event count at last MSER sample. */
         private long lastMserEventCount = 0L;
 
@@ -2096,45 +2700,6 @@ public final class Solver_ssj {
 
         /** Last simulation time when streaming was pushed. */
         private double lastStreamTime = 0.0;
-
-        // ==================== Variance Reduction Support ====================
-
-        /** Flag indicating if antithetic variates are enabled. */
-        private boolean useAntitheticVariates = false;
-
-        /** Flag indicating if control variates are enabled. */
-        private boolean useControlVariates = false;
-
-        /** Antithetic arrival generators: [sourceIdx][classIdx]. */
-        private RandomVariateGen[][] antitheticArrivalGens;
-
-        /** Antithetic service generators: [svcIdx][classIdx]. */
-        private RandomVariateGen[][] antitheticServiceGens;
-
-        /** Antithetic RNG for PH/MAP arrivals. */
-        private Random[][] antitheticArrivalRng;
-
-        /** Antithetic RNG for PH/MAP services. */
-        private Random[][] antitheticServiceRng;
-
-        // Control variates tracking
-        /** Sum of sampled arrival times. */
-        private double[][] arrivalSampleSum;
-
-        /** Count of arrival samples. */
-        private long[][] arrivalSampleCount;
-
-        /** Expected mean arrival time. */
-        private double[][] arrivalExpectedMean;
-
-        /** Sum of sampled service times. */
-        private double[][] serviceSampleSum;
-
-        /** Count of service samples. */
-        private long[][] serviceSampleCount;
-
-        /** Expected mean service time. */
-        private double[][] serviceExpectedMean;
 
         // Convergence detection state
         /** Flag indicating if convergence checking is enabled. */
@@ -2216,7 +2781,7 @@ public final class Solver_ssj {
         private double[][] finalTNRelPrec;
 
         // =====================================================================
-        // Constructor — corresponds to the Kotlin `init {}` block in part.
+        // Constructor — corresponds to the constructor init block in part.
         // The full `init` block continues to translate node classification logic
         // in part 2.
         // =====================================================================
@@ -2226,6 +2791,12 @@ public final class Solver_ssj {
             this.options = options;
             this.initSol = initSol;
             this.stream = stream;
+            this.initJobs = (options.init_jobs != null && !options.init_jobs.isEmpty())
+                    ? options.init_jobs : null;
+            this.trackJobs = options.track_jobs || this.initJobs != null;
+            this.spLimit = (options instanceof LDESOptions)
+                    ? Math.max(0, ((LDESOptions) options).samplePathEvents) : 0;
+            this.trackServiceStart = this.trackJobs || this.spLimit > 0;
 
             this.numClasses = sn.nclasses;
             this.numStations = sn.nstations;
@@ -2235,14 +2806,10 @@ public final class Solver_ssj {
             // Discrete-time configuration. Read here rather than in simulateBody
             // because SimEvent assigns its slot phase at construction time and the
             // generators are validated against the lattice as they sample.
-            if (options instanceof LDESOptions) {
-                LDESOptions ldesOpts = (LDESOptions) options;
-                this.slotted = ldesOpts.slotted;
-                this.slotLength = ldesOpts.slotLength;
-            } else {
-                this.slotted = false;
-                this.slotLength = LDESOptions.DEFAULT_SLOT_LENGTH;
-            }
+            // config.slotted / timescale / slotlength are honoured here as well as
+            // LDESOptions.slotted, through the resolver NC and MAM share.
+            this.slotted = jline.solvers.SlottedRequest.ldesSlotted(options);
+            this.slotLength = jline.solvers.SlottedRequest.ldesSlotLength(options);
             if (this.slotted) {
                 assertSlottedModelIsSupported(sn);
             }
@@ -2291,8 +2858,8 @@ public final class Solver_ssj {
         }
 
         // =====================================================================
-        // Public surface methods (stubs to be filled in by subsequent chunks).
-        // The real implementations live in chunks 2-9.
+        // Public surface methods: thin entry points that delegate to the
+        // bodies defined further down in this file.
         // =====================================================================
 
         void simulate(double maxEvents) {
@@ -2372,17 +2939,21 @@ public final class Solver_ssj {
                 for (int k = 0; k < numClasses; k++) {
                     double elapsed = finalTime - lastQueueUpdateTime[qIdx][k];
                     if (elapsed > 0) {
+                        // The same occupancy updateQueueStats integrates. A job parked by a WAITQ
+                        // region is not at the station (JMT, and MATLAB solver_ctmc_fcr_waitq, count
+                        // it in no station's QLen), so fcrBlockedAtDest stays out of the final interval too.
                         double effectiveQueueLength = currentQueueLength[qIdx][k]
                                 + currentBlockedServers[qIdx][k]
                                 + basBlockedAtDest[qIdx][k]
-                                + bbsBlockedAtDest[qIdx][k]
-                                + fcrBlockedAtDest[qIdx][k];
+                                + bbsBlockedAtDest[qIdx][k];
                         totalQueueTime[qIdx][k] += effectiveQueueLength * elapsed;
                         lastQueueUpdateTime[qIdx][k] = finalTime;
                     }
                     double busyElapsed = finalTime - lastBusyUpdateTime[qIdx][k];
                     if (busyElapsed > 0) {
-                        totalBusyTime[qIdx][k] += currentBusyServers[qIdx][k] * busyElapsed;
+                        totalBusyTime[qIdx][k] += currentBusyServers[qIdx][k]
+                                * parallelismOf(qIdx, k) * busyElapsed
+                                * breakdownSpeed(qIdx, k);
                         lastBusyUpdateTime[qIdx][k] = finalTime;
                     }
                 }
@@ -2437,38 +3008,18 @@ public final class Solver_ssj {
                         }
                     }
                     for (int k = 0; k < numClasses; k++) {
-                        double qlen = (simTime > 0)
-                                ? (totalPlaceTokenTime[placeListIdx][k]
-                                   + placeTransitTokenTime[placeListIdx][k]) / simTime
-                                : 0.0;
+                        List<Double> ttObs = (placeTokenTimeObservations != null)
+                                ? placeTokenTimeObservations[placeListIdx][k] : null;
+                        int ttIdx = mserTruncationIndex(ttObs);
+                        double qlen = mserWindowRate(ttIdx >= 0 ? ttObs.get(ttIdx) : 0.0, ttIdx,
+                                totalPlaceTokenTime[placeListIdx][k] + placeTransitTokenTime[placeListIdx][k], simTime);
                         QN.set(placeStationIdx, k, qlen);
 
-                        double tput;
-                        if (mserEnabled && placeCompletionObservations != null
-                                && placeListIdx < placeCompletionObservations.length
-                                && k < placeCompletionObservations[placeListIdx].length
-                                && observationTimes != null) {
-                            List<Integer> compObs = placeCompletionObservations[placeListIdx][k];
-                            int truncationIdxLoc = mserTruncationBatch * effectiveMserBatchSize;
-                            if (truncationIdxLoc < compObs.size()
-                                    && truncationIdxLoc < observationTimes.size()) {
-                                int startCompletions = compObs.get(truncationIdxLoc);
-                                long endCompletions = placeCompletions[placeListIdx][k];
-                                double startTime = observationTimes.get(truncationIdxLoc);
-                                double endTime = ssjSim.time();
-                                double elapsed2 = endTime - startTime;
-                                tput = (elapsed2 > 0)
-                                        ? (endCompletions - startCompletions) / elapsed2 : 0.0;
-                            } else if (simTime > 0) {
-                                tput = (double) placeCompletions[placeListIdx][k] / simTime;
-                            } else {
-                                tput = 0.0;
-                            }
-                        } else if (simTime > 0) {
-                            tput = (double) placeCompletions[placeListIdx][k] / simTime;
-                        } else {
-                            tput = 0.0;
-                        }
+                        List<Integer> compObs = (placeCompletionObservations != null)
+                                ? placeCompletionObservations[placeListIdx][k] : null;
+                        int compIdx = mserTruncationIndex(compObs);
+                        double tput = mserWindowRate(compIdx >= 0 ? compObs.get(compIdx) : 0.0, compIdx,
+                                placeCompletions[placeListIdx][k], simTime);
                         TN.set(placeStationIdx, k, tput);
                         // Mean token sojourn time at the place via Little's law
                         // (E[N]/X), matching JMT's per-place response time.
@@ -2486,12 +3037,17 @@ public final class Solver_ssj {
                         int servers = placeNumServers[placeListIdx];
                         boolean infinite = (servers == Integer.MAX_VALUE);
                         for (int k = 0; k < numClasses; k++) {
-                            double util = 0.0;
-                            if (simTime > 0) {
-                                double denom = infinite ? simTime : (simTime * servers);
-                                util = totalPlaceBusyTime[placeListIdx][k] / denom;
-                            }
-                            UN.set(placeStationIdx, k, util);
+                            List<Double> busyObs = (placeBusyObservations != null)
+                                    ? placeBusyObservations[placeListIdx][k] : null;
+                            int busyIdx = mserTruncationIndex(busyObs);
+                            double busy = mserWindowRate(busyIdx >= 0 ? busyObs.get(busyIdx) : 0.0, busyIdx,
+                                    totalPlaceBusyTime[placeListIdx][k], simTime);
+                            UN.set(placeStationIdx, k, infinite ? busy : busy / servers);
+                        }
+                    } else {
+                        // An ordinary Place is an INF station: U == Q, as SolverCTMC, SolverSSA and SolverNC report.
+                        for (int k = 0; k < numClasses; k++) {
+                            UN.set(placeStationIdx, k, QN.get(placeStationIdx, k));
                         }
                     }
                 }
@@ -2513,23 +3069,23 @@ public final class Solver_ssj {
                             totalJoinQueueTime[joinListIdx][k] +=
                                     currentJoinQueueLength[joinListIdx][k] * elapsed;
                         }
-                        double qlen = (simTime > 0)
-                                ? totalJoinQueueTime[joinListIdx][k] / simTime : 0.0;
+                        List<double[]> jObs = (joinObservations != null) ? joinObservations[joinListIdx][k] : null;
+                        int jIdx = mserTruncationIndex(jObs);
+                        double[] j0 = (jIdx >= 0) ? jObs.get(jIdx) : new double[4];
+                        double qlen = mserWindowRate(j0[0], jIdx, totalJoinQueueTime[joinListIdx][k], simTime);
                         QN.set(joinStationIdx, k, qlen);
-                        double tput = (simTime > 0)
-                                ? (double) joinCompletions[joinListIdx][k] / simTime : 0.0;
+                        double tput = mserWindowRate(j0[1], jIdx, joinCompletions[joinListIdx][k], simTime);
                         TN.set(joinStationIdx, k, tput);
                         double respTime = (joinResponseTimeTally[joinListIdx][k].numberObs() > 0)
                                 ? joinResponseTimeTally[joinListIdx][k].average() : 0.0;
                         RN.set(joinStationIdx, k, respTime);
                         UN.set(joinStationIdx, k, 0.0);
-                        double arvR = (simTime > 0)
-                                ? (double) arrivedAtJoin[joinListIdx][k] / simTime : 0.0;
+                        double arvR = mserWindowRate(j0[2], jIdx, arrivedAtJoin[joinListIdx][k], simTime);
                         AN.set(joinStationIdx, k, arvR);
                         // Quorum/PARTIAL sibling-drop rate for getAvgLossTable.
                         if (dropRateJoin != null) {
-                            dropRateJoin.set(joinStationIdx, k, (simTime > 0)
-                                    ? (double) droppedByJoin[joinListIdx][k] / simTime : 0.0);
+                            dropRateJoin.set(joinStationIdx, k,
+                                    mserWindowRate(j0[3], jIdx, droppedByJoin[joinListIdx][k], simTime));
                         }
                     }
                 }
@@ -2540,7 +3096,7 @@ public final class Solver_ssj {
                 int sourceStation = sourceStations.get(srcIdx);
                 for (int k = 0; k < numClasses; k++) {
                     if (lambdas[srcIdx][k] > 0) {
-                        TN.set(sourceStation, k, lambdas[srcIdx][k]);
+                        TN.set(sourceStation, k, sourceThroughput(srcIdx, k));
                     }
                 }
             }
@@ -2553,54 +3109,49 @@ public final class Solver_ssj {
                         totalArrival += lambdas[srcIdx][k];
                     }
                     if (totalArrival > 0) {
-                        XN.set(0, k, getSystemThroughput(k));
+                        List<Integer> sysObs = (systemCompletionObservations != null)
+                                ? systemCompletionObservations[k] : null;
+                        int sysIdx = mserTruncationIndex(sysObs);
+                        XN.set(0, k, mserWindowRate(sysIdx >= 0 ? sysObs.get(sysIdx) : 0.0, sysIdx,
+                                systemCompletedCustomers[k], getActualSimTime()));
                         CN.set(0, k, getSystemResponseTime(k));
                         double sysTard = (systemTardinessTally[k].numberObs() > 0)
                                 ? systemTardinessTally[k].average() : 0.0;
                         SysTardN.set(0, k, sysTard);
                     }
                 } else {
+                    // A CLOSED class's system throughput is the TN of its
+                    // REFERENCE station, measured over the same MSER window as
+                    // every other rate; only when the reference is not a service
+                    // station (or saw no completion) does the first service
+                    // station with a positive throughput stand in. CN is the
+                    // measured cycle time between reference-station crossings.
                     boolean foundTput = false;
-                    for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                    int refSvcIdx = serviceStations.indexOf(Integer.valueOf(referenceStation[k]));
+                    if (refSvcIdx >= 0 && getThroughput(refSvcIdx, k) > 0) {
+                        XN.set(0, k, getThroughput(refSvcIdx, k));
+                        foundTput = true;
+                    }
+                    for (int svcIdx = 0; !foundTput && svcIdx < numServiceNodes; svcIdx++) {
                         double tput = getThroughput(svcIdx, k);
                         if (tput > 0) {
                             XN.set(0, k, tput);
-                            CN.set(0, k, getSystemResponseTime(k));
-                            double sysTard = (systemTardinessTally[k].numberObs() > 0)
-                                    ? systemTardinessTally[k].average() : 0.0;
-                            SysTardN.set(0, k, sysTard);
                             foundTput = true;
-                            break;
                         }
+                    }
+                    CN.set(0, k, getSystemResponseTime(k));
+                    if (foundTput) {
+                        double sysTard = (systemTardinessTally[k].numberObs() > 0)
+                                ? systemTardinessTally[k].average() : 0.0;
+                        SysTardN.set(0, k, sysTard);
                     }
                     if (!foundTput && !placeNodes.isEmpty()) {
                         for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
-                            double tput;
-                            if (mserEnabled && placeCompletionObservations != null
-                                    && placeListIdx < placeCompletionObservations.length
-                                    && k < placeCompletionObservations[placeListIdx].length
-                                    && observationTimes != null) {
-                                List<Integer> compObs = placeCompletionObservations[placeListIdx][k];
-                                int truncationIdxLoc = mserTruncationBatch * effectiveMserBatchSize;
-                                if (truncationIdxLoc < compObs.size()
-                                        && truncationIdxLoc < observationTimes.size()) {
-                                    int startCompletions = compObs.get(truncationIdxLoc);
-                                    long endCompletions = placeCompletions[placeListIdx][k];
-                                    double startTime = observationTimes.get(truncationIdxLoc);
-                                    double endTime = ssjSim.time();
-                                    double elapsed2 = endTime - startTime;
-                                    tput = (elapsed2 > 0)
-                                            ? (endCompletions - startCompletions) / elapsed2 : 0.0;
-                                } else if (simTime > 0) {
-                                    tput = (double) placeCompletions[placeListIdx][k] / simTime;
-                                } else {
-                                    tput = 0.0;
-                                }
-                            } else if (simTime > 0) {
-                                tput = (double) placeCompletions[placeListIdx][k] / simTime;
-                            } else {
-                                tput = 0.0;
-                            }
+                            List<Integer> compObs = (placeCompletionObservations != null)
+                                    ? placeCompletionObservations[placeListIdx][k] : null;
+                            int compIdx = mserTruncationIndex(compObs);
+                            double tput = mserWindowRate(compIdx >= 0 ? compObs.get(compIdx) : 0.0, compIdx,
+                                    placeCompletions[placeListIdx][k], simTime);
                             if (tput > 0) {
                                 XN.set(0, k, tput);
                                 break;
@@ -2610,14 +3161,22 @@ public final class Solver_ssj {
                 }
             }
 
-            // Apply control variates correction if enabled
-            if (useControlVariates) {
-                applyControlVariateCorrection(QN, UN, RN, TN);
-            }
-
             // Compute arrival rates from throughputs via routing matrix
             Matrix computedAN = jline.api.sn.SnGetArvRFromTput.snGetArvRFromTput(
                     sn, TN, new jline.solvers.AvgHandle());
+            // ...but a service station reports the arrivals it MEASURED, as the
+            // C++ engine does: under state-dependent routing (JSQ, SQ, RROBIN)
+            // the routing matrix holds only the static RAND split, so the
+            // computed rate was 0.5/0.5 while the stations' throughputs were
+            // 0.57/0.42 -- ArvR != Tput at a station without class switching.
+            for (int svcIdx = 0; svcIdx < serviceStations.size(); svcIdx++) {
+                int serviceStation = serviceStations.get(svcIdx);
+                for (int k = 0; k < numClasses; k++) {
+                    if (mus[svcIdx][k] < Double.MAX_VALUE && arrivedCustomers[svcIdx][k] > 0) {
+                        computedAN.set(serviceStation, k, AN.get(serviceStation, k));
+                    }
+                }
+            }
 
             LDESResult result = new LDESResult();
             result.QN = QN;
@@ -2630,6 +3189,7 @@ public final class Solver_ssj {
             result.CN = CN;
             result.XN = XN;
             result.DropRateJoin = dropRateJoin;
+            result.fj = forkJoinSectionMetrics();
             result.sn = sn;
 
             // Compute FCR metrics if there are any finite capacity regions
@@ -2678,10 +3238,6 @@ public final class Solver_ssj {
                 }
             }
 
-            // Variance reduction metadata
-            result.varianceReductionMethod = (options.config != null && options.config.variates != null)
-                    ? options.config.variates : "none";
-
             // Convergence data
             result.converged = hasConverged;
             result.stoppingReason = stoppingReason;
@@ -2701,6 +3257,8 @@ public final class Solver_ssj {
             exportCacheResults();
 
             populateRewardResult(result);
+
+            collectBusyPeriods(result);
 
             return result;
         }
@@ -2784,7 +3342,8 @@ public final class Solver_ssj {
          * accessing job class. With a retrieval system the miss ratio counts only
          * fetch-triggering requests (pi_{i,0}); the delayed-hit ratio is the remaining
          * 1 - hit - miss (phi_i), and the expected latency is measured directly from the
-         * fetch sojourns and delayed-hit waits (CTMC/SSA report this as NaN).
+         * fetch sojourns and delayed-hit waits, averaged over all read requests with hits
+         * waiting 0 (SSA reports this as NaN).
          */
         private void exportCacheResults() {
             if (cacheStates == null) return;
@@ -2804,11 +3363,14 @@ public final class Solver_ssj {
                 missProb.fill(Double.NaN);
                 latency.fill(Double.NaN);
 
+                // Mean latency over ALL read requests (paper eq. latency tot, hits wait 0): the total measured
+                // wait (fetch sojourns plus parked delayed-hit waits) divided by hits + misses + delayed hits.
                 double meanLatency = Double.NaN;
                 if (cs.hasRetrieval && cs.totalDelayedHits != null) {
-                    long totalReleased = 0;
-                    for (int k = 0; k < numClasses; k++) totalReleased += cs.totalDelayedHits[k];
-                    long denom = cs.completedFetches + totalReleased;
+                    long denom = 0;
+                    for (int k = 0; k < numClasses; k++) {
+                        denom += cs.totalHits[k] + cs.totalMisses[k] + cs.totalDelayedHits[k];
+                    }
                     if (denom > 0) {
                         meanLatency = (cs.totalFetchTime + cs.totalDelayedHitWait) / denom;
                     }
@@ -2869,6 +3431,20 @@ public final class Solver_ssj {
                     }
                 }
                 cache.setResultItemProb(itemProb);
+
+                // Mean storage cost held by each list, K_j = sum_i sigma_i pi_ij,
+                // as a time average over the same measurement window.
+                if (cs.itemSize != null && window > 0) {
+                    Matrix listCostM = new Matrix(1, h);
+                    for (int l = 0; l < h; l++) {
+                        double c = 0.0;
+                        for (int it = 0; it < cs.numItems; it++) {
+                            c += cs.itemSize[it] * itemProb.get(it, l + 1);
+                        }
+                        listCostM.set(0, l, c);
+                    }
+                    cache.setResultListCost(listCostM);
+                }
             }
         }
 
@@ -2877,26 +3453,23 @@ public final class Solver_ssj {
         }
 
         // =====================================================================
-        // PART 2 TRANSLATION (Kotlin lines 1501-3000).
-        //
-        // Java port of the tail of the Kotlin {@code init} block (node
+        // Tail of the {@code init} block (node
         // classification, derived arrays, FC regions) plus the
         // place/transition/cache/fork-join initialization helpers, the
         // distribution generator factories, the cache access helpers and the
         // body of {@link #simulate(double)}.
         //
         // Public surface methods ({@code simulate}, {@code getLDESResult},
-        // {@code simulateTransient}, {@code getTransientLDESResult}) remain as
-        // stubs above; subsequent chunks rewire the stubs to call into these
-        // helpers as more of the source becomes available.
+        // {@code simulateTransient}, {@code getTransientLDESResult}) are
+        // implemented above and call into these helpers.
         // =====================================================================
 
         /**
-         * Continuation of the Kotlin {@code init} block — performs node
+         * Continuation of the {@code init} block — performs node
          * classification, populates derived arrays and finite-capacity-region
          * tables.
          *
-         * <p>Mirrors Kotlin lines 1471-1742 (the part not already inlined in
+         * (the part not already inlined in
          * the Java constructor).</p>
          */
         private void initFromNetworkStructPart2() {
@@ -2968,6 +3541,7 @@ public final class Solver_ssj {
             // Batch removal configuration
             this.signalRemovalDist = new DiscreteDistribution[numClasses];
             this.signalRemovalPolicy = new RemovalPolicy[numClasses];
+            this.signalTargetClass = new int[numClasses];
             this.isCatastropheSignal = new boolean[numClasses];
             for (int k = 0; k < numClasses; k++) {
                 if (sn.signalremdist != null && k < sn.signalremdist.size()) {
@@ -2979,6 +3553,12 @@ public final class Solver_ssj {
                     this.signalRemovalPolicy[k] = sn.signalrempolicy.get(k);
                 } else {
                     this.signalRemovalPolicy[k] = null;
+                }
+                if (sn.signaltarget != null && k < sn.signaltarget.length()) {
+                    int rawTgt = (int) Math.round(sn.signaltarget.get(k));
+                    this.signalTargetClass[k] = (rawTgt >= 0 && rawTgt < numClasses) ? rawTgt : -1;
+                } else {
+                    this.signalTargetClass[k] = -1;
                 }
                 this.isCatastropheSignal[k] = sn.iscatastrophe != null
                         && sn.iscatastrophe.get(k, 0) > 0;
@@ -3283,7 +3863,7 @@ public final class Solver_ssj {
         /**
          * Initialize Place and Transition node parameters from network structure.
          *
-         * <p>Mirrors Kotlin lines 1747-1941.</p>
+         *</p>
          */
         @SuppressWarnings("unchecked")
         private void initializePlaceTransitionParams() {
@@ -3300,6 +3880,7 @@ public final class Solver_ssj {
                 this.totalPlaceBusyTime = new double[0][];
                 this.lastPlaceBusyUpdateTime = new double[0];
                 this.placeWaiting = newDequeArray(0);
+                this.placeSched = new SchedStrategy[0];
                 this.placeSvcType = new ProcessType[0][];
                 this.placeSvcGen = new RandomVariateGen[0][];
                 this.placeSvcProc = new MatrixCell[0][];
@@ -3308,6 +3889,7 @@ public final class Solver_ssj {
                 this.transitionModes = (List<TransitionModeInfo>[]) new List<?>[0];
                 this.transitionFiringGens = new RandomVariateGen[0][];
                 this.transitionInService = new int[0][];
+                this.transitionClocks = (List<TransitionFiring>[][]) new List<?>[0][];
                 this.totalPlaceTokenTime = new double[0][];
                 this.placeCompletions = new int[0][];
                 this.lastPlaceUpdateTime = new double[0];
@@ -3392,6 +3974,11 @@ public final class Solver_ssj {
             this.totalPlaceBusyTime = new double[numPlaces][numClasses];
             this.lastPlaceBusyUpdateTime = new double[numPlaces];
             this.placeWaiting = newDequeArray(numPlaces);
+            this.placeSched = new SchedStrategy[numPlaces];
+            this.placeSiroRng = new MRG32k3a();
+            if (seed > 0) {
+                this.placeSiroRng.setSeed(LdesStreamSeeds.mrg32k3a(seed, 5001));
+            }
             this.placeSvcType = new ProcessType[numPlaces][numClasses];
             this.placeSvcGen = new RandomVariateGen[numPlaces][numClasses];
             this.placeSvcProc = new MatrixCell[numPlaces][numClasses];
@@ -3422,6 +4009,7 @@ public final class Solver_ssj {
                             + pss + ", which the embedded-queue algorithm does not yet support "
                             + "(supported: FCFS, LCFS, SIRO, INF).");
                 }
+                this.placeSched[placeListIdx] = (pss != null) ? pss : SchedStrategy.FCFS;
                 // Build per-class embedded-queue service samplers from the network struct.
                 for (int k = 0; k < numClasses; k++) {
                     jline.lang.JobClass jobClass = sn.jobclasses.get(k);
@@ -3436,9 +4024,7 @@ public final class Solver_ssj {
                     MRG32k3a stream = new MRG32k3a();
                     if (seed > 0) {
                         long offset = ((long) (numSources + numServiceNodes + placeListIdx) * numClasses + k) * 10 + 5000;
-                        stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                seed + offset + 2, seed + offset + 3,
-                                seed + offset + 4, seed + offset + 5 });
+                        stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                         this.placeSvcRng[placeListIdx][k] = new java.util.Random(seed + offset);
                     } else {
                         this.placeSvcRng[placeListIdx][k] = new java.util.Random();
@@ -3621,9 +4207,14 @@ public final class Solver_ssj {
 
             // Initialize in-service counters
             this.transitionInService = new int[numTransitions][];
+            this.transitionClocks = (List<TransitionFiring>[][]) new List<?>[numTransitions][];
             for (int transListIdx = 0; transListIdx < numTransitions; transListIdx++) {
-                this.transitionInService[transListIdx] =
-                        new int[this.transitionModes[transListIdx].size()];
+                int nm = this.transitionModes[transListIdx].size();
+                this.transitionInService[transListIdx] = new int[nm];
+                this.transitionClocks[transListIdx] = (List<TransitionFiring>[]) new List<?>[nm];
+                for (int mi = 0; mi < nm; mi++) {
+                    this.transitionClocks[transListIdx][mi] = new ArrayList<TransitionFiring>();
+                }
             }
 
             // Initialize tokens in transit tracking
@@ -3635,7 +4226,7 @@ public final class Solver_ssj {
         /**
          * Create a distribution generator for transition firing time.
          *
-         * <p>Mirrors Kotlin lines 1946-1997.</p>
+         *</p>
          */
         private RandomVariateGen createDistributionGenerator(ProcessType procType,
                                                              MatrixCell procCell,
@@ -3654,7 +4245,7 @@ public final class Solver_ssj {
                     int k = (d0 != null && d0.getNumRows() > 0) ? d0.getNumRows() : 1;
                     double phaseRate = (d0 != null && d0.length() > 0)
                             ? FastMath.abs(d0.get(0, 0)) : 1.0;
-                    return new umontreal.ssj.randvar.ErlangGen(stream, k, phaseRate);
+                    return erlangGen(stream, k, phaseRate);
                 }
                 case HYPEREXP: {
                     Matrix d0 = procCell.get(0);
@@ -3773,7 +4364,7 @@ public final class Solver_ssj {
         /**
          * Custom generator for hyper-exponential distribution (mixture of exponentials).
          *
-         * <p>Mirrors Kotlin {@code HyperExponentialDistGen} (lines 2002-2018).</p>
+         * <p> Mirrors the HyperExponentialDistGen generator.</p>
          */
         private static final class HyperExponentialDistGen extends RandomVariateGen {
             private final RandomStream stream;
@@ -3804,7 +4395,7 @@ public final class Solver_ssj {
         /**
          * Custom generator wrapper for PH/MAP distributions using {@code map_sample}.
          *
-         * <p>Mirrors Kotlin {@code MapSampleGen} (lines 2023-2037). Inner (non-static)
+         * <p> Mirrors the MapSampleGen generator. Inner (non-static)
          * because the original was an inner class capturing the enclosing instance.</p>
          */
         private final class MapSampleGen extends RandomVariateGen {
@@ -3898,7 +4489,7 @@ public final class Solver_ssj {
         /**
          * Custom generator for DMAP distributions using {@code dmap_sample}.
          *
-         * <p>Mirrors Kotlin {@code DmapSampleGen} (lines 2042-2056).</p>
+         * <p> Mirrors the DmapSampleGen generator.</p>
          */
         private final class DmapSampleGen extends RandomVariateGen {
             private final MatrixCell proc;
@@ -3927,7 +4518,7 @@ public final class Solver_ssj {
          *
          * <p>Supports Exponential, Erlang, HyperExp, and PH/APH/Coxian distributions.
          * For PH-type distributions, uses the process representation with map_sample.
-         * Mirrors Kotlin lines 2063-2110.</p>
+         *</p>
          */
         private RandomVariateGen createSetupDelayoffGen(jline.lang.processes.Distribution dist,
                                                         MRG32k3a stream) {
@@ -3936,7 +4527,7 @@ public final class Solver_ssj {
                 Matrix d0 = proc.get(0);
                 int phases = d0.getNumRows();
                 double phaseRate = FastMath.abs(d0.get(0, 0));
-                return new umontreal.ssj.randvar.ErlangGen(stream, phases, phaseRate);
+                return erlangGen(stream, phases, phaseRate);
             }
             if (dist instanceof jline.lang.processes.HyperExp) {
                 MatrixCell proc = ((jline.lang.processes.Markovian) dist).getProcess();
@@ -3988,7 +4579,7 @@ public final class Solver_ssj {
         /**
          * Initialize Fork and Join node parameters from network structure.
          *
-         * <p>Mirrors Kotlin lines 2115-2188.</p>
+         *</p>
          */
         private void initializeForkJoinParams() {
             int numForks = forkNodes.size();
@@ -3999,6 +4590,9 @@ public final class Solver_ssj {
             for (int i = 0; i < numForks; i++) this.forkFanOut[i] = 1;
 
             // Extract fanOut from ForkNodeParam for each fork node
+            this.forkFanOutLink = new double[numForks][][];
+            this.forkFanOutProb = new double[numForks][][];
+            this.forkFanOutDist = new jline.lang.processes.DiscreteSampler[numForks][][];
             for (int forkListIdx = 0; forkListIdx < numForks; forkListIdx++) {
                 int forkNodeIdx = forkNodes.get(forkListIdx);
                 jline.lang.nodes.Node node = sn.nodes.get(forkNodeIdx);
@@ -4009,6 +4603,24 @@ public final class Solver_ssj {
                     double fanOut = param.fanOut;
                     this.forkFanOut[forkListIdx] = (Double.isNaN(fanOut) || fanOut <= 0)
                             ? 1 : (int) fanOut;
+
+                    // Variable forking levels. Left null unless the fork
+                    // actually declares one, so a plain fork keeps the fixed
+                    // path and draws nothing from forkDegreeRng.
+                    if (param.fanOutLink != null && isVariableFork(param)) {
+                        int I = param.fanOutLink.getNumRows();
+                        int R = param.fanOutLink.getNumCols();
+                        double[][] lk = new double[I][R];
+                        double[][] pb = new double[I][R];
+                        for (int k = 0; k < I; k++)
+                            for (int r = 0; r < R; r++) {
+                                lk[k][r] = param.fanOutLink.get(k, r);
+                                pb[k][r] = param.fanOutProb.get(k, r);
+                            }
+                        this.forkFanOutLink[forkListIdx] = lk;
+                        this.forkFanOutProb[forkListIdx] = pb;
+                        this.forkFanOutDist[forkListIdx] = param.fanOutDist;
+                    }
                 }
             }
 
@@ -4091,13 +4703,51 @@ public final class Solver_ssj {
             }
             this.arrivedAtJoin = new int[numJoins][numClasses];
             this.droppedByJoin = new int[numJoins][numClasses];
+            initializeForkJoinSectionStats();
+        }
+
+        /** Allocates the per-pair fork-join section statistics (FJRespT, FJTput), one row per nonzero of sn.fj. */
+        private void initializeForkJoinSectionStats() {
+            List<int[]> pairs = jline.solvers.FJResult.pairs(sn);
+            if (pairs.isEmpty()) {
+                this.fjPairFork = null;
+                this.fjPairJoin = null;
+                this.fjRespTally = null;
+                this.fjReleases = null;
+                return;
+            }
+            int P = pairs.size();
+            this.fjPairFork = new int[P];
+            this.fjPairJoin = new int[P];
+            this.fjRespTally = new Tally[P][numClasses];
+            this.fjReleases = new int[P][numClasses];
+            for (int p = 0; p < P; p++) {
+                this.fjPairFork[p] = pairs.get(p)[0];
+                this.fjPairJoin[p] = pairs.get(p)[1];
+                for (int k = 0; k < numClasses; k++) {
+                    this.fjRespTally[p][k] = new Tally("FJ section response time P" + p + " C" + k);
+                }
+            }
+        }
+
+        /** Index of the Fork/Join pair (forkNode, joinNode) in fjPairFork/fjPairJoin, or -1. */
+        private int fjPairIndex(int forkNode, int joinNode) {
+            if (fjPairFork == null) {
+                return -1;
+            }
+            for (int p = 0; p < fjPairFork.length; p++) {
+                if (fjPairFork[p] == forkNode && fjPairJoin[p] == joinNode) {
+                    return p;
+                }
+            }
+            return -1;
         }
 
         /**
          * Initialize Cache node parameters from network structure.
          *
          * <p>Sets up cache levels and replacement strategies. Access samplers are
-         * deferred until runtime. Mirrors Kotlin lines 2194-2262.</p>
+         * deferred until runtime.</p>
          */
         @SuppressWarnings("unchecked")
         private void initializeCacheParams() {
@@ -4192,6 +4842,23 @@ public final class Solver_ssj {
                     // --- retrieval system (delayed hits): bind per-item retrieval classes ---
                     CacheStateInfo cs = this.cacheStates[cacheNodeIdx];
                     cs.qlru = cache.getAdmissionProb();
+
+                    // per-item storage costs and per-list cost caps (ton21cache Sec. IX)
+                    Matrix szM = (cnpGeom != null && cnpGeom.itemsize != null)
+                            ? cnpGeom.itemsize : cache.getItemSizes();
+                    Matrix capM = (cnpGeom != null && cnpGeom.costcap != null)
+                            ? cnpGeom.costcap : cache.getCostCaps();
+                    if (szM != null && !szM.isEmpty() && capM != null && !capM.isEmpty()) {
+                        cs.itemSize = new int[numItems];
+                        for (int it = 0; it < numItems && it < szM.length(); it++) {
+                            cs.itemSize[it] = (int) Math.round(szM.get(it));
+                        }
+                        cs.costCap = new int[numLevels];
+                        for (int level = 0; level < numLevels; level++) {
+                            cs.costCap[level] = (level < capM.length())
+                                    ? (int) Math.round(capM.get(level)) : Integer.MAX_VALUE;
+                        }
+                    }
                     Object npObj = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
                     if (npObj instanceof CacheNodeParam) {
                         CacheNodeParam cnp = (CacheNodeParam) npObj;
@@ -4280,7 +4947,7 @@ public final class Solver_ssj {
         /**
          * Initialize cache access samplers. Must be called after routingRng is initialized.
          *
-         * <p>Mirrors Kotlin lines 2267-2279.</p>
+         *</p>
          */
         private void initializeCacheSamplers() {
             for (int cacheNodeIdx : cacheNodes) {
@@ -4355,7 +5022,7 @@ public final class Solver_ssj {
         /**
          * Discrete sampler for cache item accesses.
          *
-         * <p>Mirrors Kotlin {@code DiscreteAccessSampler} (lines 2333-2364).</p>
+         * <p> Mirrors the DiscreteAccessSampler generator.</p>
          */
         private static final class DiscreteAccessSampler extends RandomVariateGen {
             private final MRG32k3a rng;
@@ -4395,7 +5062,7 @@ public final class Solver_ssj {
          * Process a cache access for a job, returning the new class after hit/miss
          * determination.
          *
-         * <p>Mirrors Kotlin lines 2372-2399.</p>
+         *</p>
          *
          * @param cacheNodeIdx the cache node index
          * @param currentClass the current job class
@@ -4493,7 +5160,7 @@ public final class Solver_ssj {
                 cacheState.totalDelayedHits[hr.accessClass]++;
                 cacheState.totalDelayedHitWait += (now - hr.holdTime);
                 int hitCls = cacheState.hitClass[hr.accessClass];
-                deliverCacheCompletion(cacheState.nodeIdx, hitCls, hr.holdTime, hr.jobId);
+                deliverCacheCompletion(cacheState.nodeIdx, hitCls, hr.holdTime, hr.accessClass, hr.jobId);
             }
             held.clear();
         }
@@ -4503,7 +5170,7 @@ public final class Solver_ssj {
          * from the cache node with the given (hit) class, preserving its original arrival time
          * for response-time accounting. Mirrors the dispatch in routeSignalToNextDestination.
          */
-        private void deliverCacheCompletion(int cacheNode, int classId, double systemArrivalTime, long jobId) {
+        private void deliverCacheCompletion(int cacheNode, int classId, double systemArrivalTime, int entryClass, long jobId) {
             RoutingResult rr = selectDestination(cacheNode, classId);
             int destNode = rr.destNode;
             int destClassId = rr.destClassId;
@@ -4512,15 +5179,15 @@ public final class Solver_ssj {
             }
             if (sinkNodes.contains(Integer.valueOf(destNode))) {
                 if (warmupDone) {
-                    systemResponseTimeTally[classId].add(ssjSim.time() - systemArrivalTime);
-                    systemCompletedCustomers[classId]++;
+                    systemResponseTimeTally[entryOf(entryClass, classId)].add(ssjSim.time() - systemArrivalTime);
+                    systemCompletedCustomers[entryOf(entryClass, classId)]++;
                 }
                 checkEventCountStop();
                 return;
             }
             if (forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, destClassId, systemArrivalTime);
+                handleForkArrival(destNode, parentJobId, destClassId, systemArrivalTime, entryClass);
                 return;
             }
             if (placeNodes.contains(Integer.valueOf(destNode))) {
@@ -4537,8 +5204,39 @@ public final class Solver_ssj {
                         -1.0, jid,
                         ssjSim.time() + classDeadline[destClassId],
                         -1, null);
+                customer.entryClass = entryClass;
                 arriveAtQueue(nextQueueIdx, customer);
             }
+        }
+
+        /** Total storage cost of a list; 0 when the model carries no item sizes. */
+        private int listCost(CacheStateInfo cacheState, LinkedList<Integer> list) {
+            if (cacheState.itemSize == null) return 0;
+            int c = 0;
+            for (Integer item : list) c += cacheState.itemSize[item.intValue()];
+            return c;
+        }
+
+        /** Cap of list {@code level}, or unbounded when no cost caps are declared. */
+        private int listCap(CacheStateInfo cacheState, int level) {
+            return (cacheState.costCap == null) ? Integer.MAX_VALUE : cacheState.costCap[level];
+        }
+
+        /**
+         * Whether promoting {@code item} into {@code hi} while demoting
+         * {@code demoted} back into {@code lo} keeps both lists within their
+         * caps. Called with {@code item} ALREADY removed from {@code lo} and
+         * {@code demoted} still in {@code hi}, so the resulting contents are
+         * hi - demoted + item and lo + demoted.
+         */
+        private boolean swapFitsCaps(CacheStateInfo cacheState, LinkedList<Integer> lo,
+                                     LinkedList<Integer> hi, int loLevel, int hiLevel,
+                                     int item, int demoted) {
+            int hiCost = listCost(cacheState, hi) - cacheState.itemSize[demoted]
+                    + cacheState.itemSize[item];
+            if (hiCost > listCap(cacheState, hiLevel)) return false;
+            int loCost = listCost(cacheState, lo) + cacheState.itemSize[demoted];
+            return loCost <= listCap(cacheState, loLevel);
         }
 
         /**
@@ -4571,6 +5269,12 @@ public final class Solver_ssj {
             LinkedList<Integer> lo = cacheState.levels[hitLevel];
             LinkedList<Integer> hi = cacheState.levels[inew];
             int kpos = lo.indexOf(Integer.valueOf(itemIdx));
+            if (cacheState.costCap != null && hi.size() < cacheState.levelCapacities[inew]) {
+                // Warm-up move: the item must still fit in the higher list's cap.
+                if (listCost(cacheState, hi) + cacheState.itemSize[itemIdx] > listCap(cacheState, inew)) {
+                    return; // served, cache state unchanged
+                }
+            }
             lo.remove(Integer.valueOf(itemIdx));
             if (hi.size() < cacheState.levelCapacities[inew]) {
                 // Higher list not yet full (warm-up): move up without demotion.
@@ -4583,10 +5287,20 @@ public final class Solver_ssj {
                 int r = (int) (routingRng.nextDouble() * hi.size());
                 if (r < 0) r = 0;
                 if (r > hi.size() - 1) r = hi.size() - 1;
+                if (cacheState.costCap != null
+                        && !swapFitsCaps(cacheState, lo, hi, hitLevel, inew, itemIdx, hi.get(r).intValue())) {
+                    lo.add((kpos < 0 || kpos > lo.size()) ? lo.size() : kpos, Integer.valueOf(itemIdx));
+                    return; // served, cache state unchanged
+                }
                 demoted = hi.remove(r);
                 hi.add(r, Integer.valueOf(itemIdx));
             } else {
                 // LRU/HLRU/QLRU/FIFO/SFIFO: promote to the head, demote the tail.
+                if (cacheState.costCap != null
+                        && !swapFitsCaps(cacheState, lo, hi, hitLevel, inew, itemIdx, hi.getLast().intValue())) {
+                    lo.add((kpos < 0 || kpos > lo.size()) ? lo.size() : kpos, Integer.valueOf(itemIdx));
+                    return; // served, cache state unchanged
+                }
                 demoted = hi.removeLast();
                 hi.addFirst(itemIdx);
             }
@@ -4625,12 +5339,33 @@ public final class Solver_ssj {
                     int r = (int) (routingRng.nextDouble() * list.size());
                     if (r < 0) r = 0;
                     if (r > list.size() - 1) r = list.size() - 1;
+                    // storage cost cap: the item replaces an occupant, so the
+                    // resulting cost is the current one less the evicted item
+                    if (cacheState.costCap != null
+                            && listCost(cacheState, list) - cacheState.itemSize[list.get(r).intValue()]
+                               + cacheState.itemSize[itemIdx] > listCap(cacheState, target)) {
+                        return;   // served, but not cached
+                    }
                     list.set(r, Integer.valueOf(itemIdx));   // replace a random occupant
                 } else {
+                    if (cacheState.costCap != null
+                            && listCost(cacheState, list) + cacheState.itemSize[itemIdx]
+                               > listCap(cacheState, target)) {
+                        return;   // served, but not cached
+                    }
                     list.addFirst(itemIdx);
                 }
             } else {
                 // LRU/HLRU/QLRU/FIFO/SFIFO: insert at head, evict tail when full.
+                if (cacheState.costCap != null) {
+                    int resulting = listCost(cacheState, list) + cacheState.itemSize[itemIdx];
+                    if (list.size() + 1 > cap && !list.isEmpty()) {
+                        resulting -= cacheState.itemSize[list.getLast().intValue()];
+                    }
+                    if (resulting > listCap(cacheState, target)) {
+                        return;   // served, but not cached
+                    }
+                }
                 list.addFirst(itemIdx);
                 if (list.size() > cap) {
                     list.removeLast();
@@ -4735,9 +5470,9 @@ public final class Solver_ssj {
          * Uses MSER-5 for automatic transient detection or falls back to a
          * fixed warmup if disabled.
          *
-         * <p>Mirrors Kotlin lines 2519-2600. Named {@code simulateBody} (rather
+         * Named {@code simulateBody} (rather
          * than overriding {@link #simulate(double)}) so that the public
-         * {@code simulate} stub can be wired in by a later translation chunk.</p>
+         * {@code simulate} entry point delegates to it.</p>
          *
          * @param maxEventCount maximum number of service-completion events
          */
@@ -4747,39 +5482,36 @@ public final class Solver_ssj {
             // Initialize transient detection and CI configuration from LDESOptions
             initializeTransientAndCIConfig();
 
-            // Initialize variance reduction mode from options
-            String variatesMode = (options.config != null && options.config.variates != null)
-                    ? options.config.variates : "none";
-            this.useAntitheticVariates = variatesMode.equals("antithetic")
-                    || variatesMode.equals("both");
-            this.useControlVariates = variatesMode.equals("control")
-                    || variatesMode.equals("both");
-
-            if (options.verbose == VerboseLevel.STD || options.verbose == VerboseLevel.DEBUG) {
-                if (this.useAntitheticVariates) {
-                    System.out.println("LDES: Antithetic variates enabled");
-                }
-                if (this.useControlVariates) {
-                    System.out.println("LDES: Control variates enabled");
-                }
-            }
-
             // Initialize event-count based stopping
             this.maxEvents = (long) maxEventCount;
+            if (spLimit > 0) {
+                // The sample path is one unaveraged run from time 0, stopped by its
+                // row count: no warmup removal, no convergence stop, no event cap.
+                this.maxEvents = Long.MAX_VALUE;
+                this.mserEnabled = false;
+                this.effectiveWarmupFraction = 0.0;
+                this.convergenceEnabled = false;
+            }
             this.totalEventCount = 0L;
             this.totalSimEvents = 0L;
             if (options instanceof LDESOptions) {
                 this.maxSimEventsLimit = (long) ((LDESOptions) options).maxSimEvents;
-                this.maxTimeLimit = ((LDESOptions) options).maxTime;
             }
-            // Fall back to the generic wall-clock budget on the base SolverOptions
-            // (the wrapper builds a base SolverOptions, not an LDESOptions).
-            if (Double.isInfinite(this.maxTimeLimit) && options != null
-                    && Double.isFinite(options.timeout) && options.timeout > 0) {
-                this.maxTimeLimit = options.timeout;
-            }
-            this.simStartNanos = System.nanoTime();
+            initializeWallClockBudget();
             this.warmupEventThreshold = (long) (this.maxEvents * this.effectiveWarmupFraction);
+            this.hasWarmupDeadline = false;
+            this.warmupEventCount = 0L;
+            if (this.fixedWarmupEnabled && spLimit <= 0 && this.effectiveWarmupFraction > 0) {
+                double clockBudget = jline.util.LineTimeout.remaining();
+                if (!Double.isInfinite(maxTimeLimit) && maxTimeLimit > 0) {
+                    clockBudget = Math.min(clockBudget, maxTimeLimit);
+                }
+                if (!Double.isInfinite(clockBudget) && !Double.isNaN(clockBudget)) {
+                    this.hasWarmupDeadline = true;
+                    this.warmupDeadlineNanos = this.simStartNanos
+                            + (long) (this.effectiveWarmupFraction * Math.max(clockBudget, 0.0) * 1e9);
+                }
+            }
 
             // Initialize trace logging if DEBUG verbose level
             initializeTracing();
@@ -4799,13 +5531,22 @@ public final class Solver_ssj {
             // Initialize queues and statistics
             initializeState();
 
+            // Sample-path export: refuse what it cannot carry and build the recorder
+            // before the first draw, so the closed-population placement below is
+            // already recorded.
+            if (spLimit > 0) {
+                spInit();
+            }
+
             // Validate closed class routing (no routes to Sink)
             validateClosedClassRouting();
 
             // Initialize closed class populations - use init_sol if provided (e.g. derived
             // from Network.initFromMarginal), otherwise place jobs at reference stations
             this.initializing = true;
-            if (initSol != null && !initSol.isEmpty()) {
+            if (initJobs != null) {
+                initFromInitJobs();
+            } else if (initSol != null && !initSol.isEmpty()) {
                 initFromInitSol();
             } else {
                 initClosedClassPopulations();
@@ -4819,8 +5560,15 @@ public final class Solver_ssj {
                 this.warmupDone = true;
                 this.warmupEndTime = 0.0;
             } else {
-                // Legacy fixed warmup mode — warmup triggered by event count
-                this.warmupDone = false;
+                // Fixed warmup mode: warmup triggered by event count. Any other
+                // filter (`none`) discards nothing, so it starts warm.
+                this.warmupDone = spLimit > 0 || !this.fixedWarmupEnabled;
+                this.warmupEndTime = 0.0;
+                // The observation series still runs, for the intervals.
+                this.observationsEnabled = spLimit <= 0;
+                if (this.observationsEnabled) {
+                    initializeMSEREventBased(this.maxEvents);
+                }
             }
 
             // Initialize convergence checking (runs alongside MSER)
@@ -4842,6 +5590,10 @@ public final class Solver_ssj {
                 }
             }
 
+            // Arm the failure clock of every station with a breakdown. Servers
+            // start up, so the first breakdown event is a failure.
+            initializeBreakdown();
+
             // Start service for any initial tokens sitting in queueing places' embedded queues.
             for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
                 if (isQueueingPlace[placeListIdx]) {
@@ -4859,22 +5611,31 @@ public final class Solver_ssj {
 
             // Run simulation (stops when maxEvents reached via checkEventCountStop())
             ssjSim.start();
+            assertMeasuredSpan();
+        }
+
+        /**
+         * A fixed-warmup run its wall-clock budget stopped before any completion was
+         * measured past the warmup reset has nothing to report: its statistics are
+         * either still the warmup's or all zero, and both read as an answer. Raise
+         * LINE:numerical:Timeout instead, the error a budget that leaves no valid
+         * partial result raises (_kb/17), as Solver_ssj_ln.assertMeasuredSpan does.
+         */
+        private void assertMeasuredSpan() {
+            if (!fixedWarmupEnabled || !"max_time".equals(stoppingReason)) {
+                return;
+            }
+            if (!warmupDone || totalEventCount <= warmupEventCount || ssjSim.time() - warmupEndTime <= 0) {
+                throw jline.util.LineTimeout.timeoutError("SolverLDES: the wall-clock budget ran out after "
+                        + totalEventCount + " completions, before any were measured past the fixed warmup; "
+                        + "no valid partial result exists. Raise the budget (--maxtime / options.timeout).");
+            }
         }
 
         // =====================================================================
-        // Forward-reference stubs for methods translated in PART 3+ (Kotlin
-        // lines 3000+). The {@link #simulateBody(double)} above calls into
-        // these; later chunks will replace each stub with the real
-        // implementation.
+        // Methods called by {@link #simulateBody(double)} above. They are all
+        // implemented further down in this file.
         // =====================================================================
-
-        // initializeTransientAndCIConfig() — implementation in PART 3 below.
-
-        // initializeRouting() — translated in PART 6 (Kotlin lines 6044-6140).
-
-        // validateClosedClassRouting(), initClosedClassPopulations(),
-        // initializeMSEREventBased(long), initializeConvergence(long) —
-        // implementations in PART 3 below.
 
         /**
          * True when class k belongs to a marked (MMAP) group at this source but
@@ -4895,23 +5656,6 @@ public final class Solver_ssj {
             return false;
         }
 
-        /** Generates an interarrival time for source/class. Kotlin line 12410. */
-        /**
-         * Validates that a sampled interval lies on the slot lattice and returns
-         * it with the floating-point drift removed.
-         *
-         * <p>In continuous mode the value passes through untouched. In slotted
-         * mode a value that is not a lattice point is an error: rounding it would
-         * silently substitute a different distribution for the modelled one, and
-         * the resulting metrics would look plausible while describing a system the
-         * user never specified. A zero interval is also rejected, because the
-         * engine reads zero as "no further event" and on a lattice the smallest
-         * meaningful interval is one slot.
-         *
-         * @param value the sampled interval
-         * @param what  description of the sample, used in the error message
-         * @return the value snapped to the lattice
-         */
         /**
          * Resolves the zero atom of a counting distribution.
          *
@@ -4940,7 +5684,7 @@ public final class Solver_ssj {
                 return value;
             }
             if (procType != ProcessType.BERNOULLI && procType != ProcessType.BINOMIAL
-                    && procType != ProcessType.POISSON) {
+                    && procType != ProcessType.POISSON && procType != ProcessType.DUNIFORM) {
                 return value;
             }
             if (slotted) {
@@ -4952,6 +5696,22 @@ public final class Solver_ssj {
             return 1.0 / GlobalConstants.Immediate;
         }
 
+        /**
+         * Validates that a sampled interval lies on the slot lattice and returns
+         * it with the floating-point drift removed.
+         *
+         * <p>In continuous mode the value passes through untouched. In slotted
+         * mode a value that is not a lattice point is an error: rounding it would
+         * silently substitute a different distribution for the modelled one, and
+         * the resulting metrics would look plausible while describing a system the
+         * user never specified. A zero interval is also rejected, because the
+         * engine reads zero as "no further event" and on a lattice the smallest
+         * meaningful interval is one slot.
+         *
+         * @param value the sampled interval
+         * @param what  description of the sample, used in the error message
+         * @return the value snapped to the lattice
+         */
         private double slotSnap(double value, String what) {
             if (!slotted) {
                 return value;
@@ -4962,7 +5722,7 @@ public final class Solver_ssj {
             double slots = value / slotLength;
             double rounded = FastMath.rint(slots);
             if (rounded < 1.0 || FastMath.abs(slots - rounded) > 1e-9 * FastMath.max(1.0, slots)) {
-                throw new RuntimeException("LDES slotted mode: sampled " + what + " is "
+                throw new LineUnsupportedException(ErrorId.unsupported("Slotted"), "LDES slotted mode: sampled " + what + " is "
                         + value + ", which is not a positive multiple of the slot length "
                         + slotLength + ". Discrete-time simulation requires every "
                         + "interarrival and service time to be lattice valued, e.g. "
@@ -4974,21 +5734,34 @@ public final class Solver_ssj {
         /**
          * Rejects models whose semantics are not defined on a discrete time scale.
          *
-         * <p>Two families are excluded. Rate-schedule processes (NHPP) integrate a
-         * cumulative intensity over continuous time, so their inverse transform
+         * <p>Three families are excluded. Rate-schedule processes (NHPP) integrate
+         * a cumulative intensity over continuous time, so their inverse transform
          * does not land on the lattice. Processor-sharing disciplines divide the
          * server continuously among the jobs in service, which has no counterpart
-         * in a model where the server completes at most one job per slot.
+         * in a model where the server completes at most one job per slot. Server
+         * breakdowns run exponential failure and repair clocks, which are not
+         * lattice valued either.
          */
         private void assertSlottedModelIsSupported(NetworkStruct sn) {
+            if (sn.hasbreakdown != null && !sn.hasbreakdown.isEmpty()) {
+                for (int ind = 0; ind < sn.hasbreakdown.length(); ind++) {
+                    if (sn.hasbreakdown.get(ind) == 1) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("Slotted"), "LDES slotted mode does not support the "
+                                + "breakdown at station '" + sn.nodenames.get(ind) + "': the "
+                                + "exponential failure and repair times are not lattice-valued.");
+                    }
+                }
+            }
             if (sn.procid != null) {
                 for (Map<JobClass, ProcessType> byClass : sn.procid.values()) {
                     if (byClass == null) continue;
                     for (ProcessType pt : byClass.values()) {
-                        if (pt == ProcessType.NHPP) {
-                            throw new RuntimeException("LDES slotted mode does not support NHPP: "
-                                    + "a rate schedule is integrated over continuous time and "
-                                    + "does not yield lattice-valued intervals.");
+                        if (pt == ProcessType.NHPP || pt == ProcessType.MAPT
+                                || pt == ProcessType.PHT || pt == ProcessType.NNPP) {
+                            throw new LineUnsupportedException(ErrorId.unsupported("Slotted"), "LDES slotted mode does not support "
+                                    + ProcessType.toText(pt) + ": a rate schedule is integrated "
+                                    + "over continuous time and does not yield lattice-valued "
+                                    + "intervals.");
                         }
                     }
                 }
@@ -4999,7 +5772,7 @@ public final class Solver_ssj {
                     if (s == SchedStrategy.PS || s == SchedStrategy.DPS || s == SchedStrategy.GPS
                             || s == SchedStrategy.PSPRIO || s == SchedStrategy.DPSPRIO
                             || s == SchedStrategy.GPSPRIO || s == SchedStrategy.LPS) {
-                        throw new RuntimeException("LDES slotted mode does not support "
+                        throw new LineUnsupportedException(ErrorId.unsupported("Slotted"), "LDES slotted mode does not support "
                                 + s + " at station '" + e.getKey().getName() + "': processor "
                                 + "sharing divides the server continuously, which has no "
                                 + "discrete-time counterpart.");
@@ -5008,6 +5781,7 @@ public final class Solver_ssj {
             }
         }
 
+        /** Generates an interarrival time for source/class. */
         private double generateInterarrivalTime(int sourceIdx, int classId) {
             double interarrivalTime = 0.0;
 
@@ -5033,11 +5807,11 @@ public final class Solver_ssj {
                             s = new Map_sample.BmapSampler(proc);
                             arrivalBmapSampler[sourceIdx][classId] = s;
                         }
-                        jline.api.mam.BmapSample sample = s.next(rng);
+                        jline.api.mam.BmapSample sample = (spRec != null) ? s.next(rng, spTraceFill()) : s.next(rng);
                         interarrivalTime = sample.getInterarrivalTime();
                         arrivalBatchSize[sourceIdx][classId] = sample.getBatchSize();
                     }
-                } else if (procType == ProcessType.MMAP) {
+                } else if (ProcessType.isMarkedStationary(procType)) {
                     // MMAP: stateful marked sampling that carries the modulating
                     // phase across arrivals (autocorrelation preserved) and
                     // records the 1-based mark of the scheduled arrival, consumed
@@ -5051,7 +5825,7 @@ public final class Solver_ssj {
                             s = new jline.api.mam.Mmap_sample.MmapSampler(proc);
                             arrivalMmapSampler[sourceIdx][classId] = s;
                         }
-                        jline.api.mam.Mmap_sample.MarkedSample ms = s.next(rng);
+                        jline.api.mam.Mmap_sample.MarkedSample ms = (spRec != null) ? s.next(rng, spTraceFill()) : s.next(rng);
                         interarrivalTime = ms.interarrivalTime;
                         arrivalPendingMark[sourceIdx][classId] = ms.mark;
                     }
@@ -5066,7 +5840,7 @@ public final class Solver_ssj {
                             s = new Map_sample.MapSampler(proc.get(0), proc.get(1));
                             arrivalMapSampler[sourceIdx][classId] = s;
                         }
-                        interarrivalTime = s.next(rng);
+                        interarrivalTime = (spRec != null) ? s.next(rng, spTraceFill()) : s.next(rng);
                     }
                 } else if (procType == ProcessType.RAP) {
                     // Rational arrival process: the phase is a conditional vector
@@ -5104,8 +5878,9 @@ public final class Solver_ssj {
                     if (proc != null && rng != null && proc.size() >= 2) {
                         Matrix D0 = proc.get(0);
                         Matrix D1 = proc.get(1);
-                        double[] samples =
-                                jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng);
+                        double[] samples = (spRec != null)
+                                ? jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng, spTraceFill())
+                                : jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng);
                         interarrivalTime = samples[0];
                     }
                 } else if (procType == ProcessType.NHPP) {
@@ -5116,6 +5891,68 @@ public final class Solver_ssj {
                         interarrivalTime = sampleScheduleInterarrival(
                                 sched[0], sched[1], sched[2][0] != 0.0,
                                 arrivalRng[sourceIdx][classId]);
+                    }
+                } else if (procType == ProcessType.NNPP) {
+                    // Thinning (C = 1) or SCIATA (C != 1): the stream yields the next
+                    // accepted ABSOLUTE epoch, so the interval is measured from the
+                    // current clock. +Inf (non-cyclic horizon exhausted) maps to 0,
+                    // which callers read as "never fires".
+                    jline.lang.processes.NNPP.Stream st = arrivalNNPP[sourceIdx][classId];
+                    if (st != null) {
+                        double tNext = st.next(arrivalRng[sourceIdx][classId]);
+                        if (Double.isInfinite(tNext) || Double.isNaN(tNext)) {
+                            interarrivalTime = 0.0;
+                        } else {
+                            interarrivalTime = Math.max(tNext - ssjSim.time(), Double.MIN_VALUE);
+                        }
+                    }
+                } else if (procType == ProcessType.MAPT) {
+                    // Time-inhomogeneous MAP: within a segment the phase process is a
+                    // homogeneous CTMC, so the walk below is exact, and the phase is
+                    // carried across arrivals because the stream is NOT renewal.
+                    MAPtSchedule sched = arrivalMAPt[sourceIdx][classId];
+                    if (sched != null) {
+                        double[] step = sampleMAPtInterval(sched,
+                                ssjSim.time(), arrivalMAPtPhase[sourceIdx][classId],
+                                arrivalRng[sourceIdx][classId]);
+                        interarrivalTime = step[0];
+                        arrivalMAPtPhase[sourceIdx][classId] = (int) step[1];
+                    }
+                } else if (procType == ProcessType.BMMAPT) {
+                    // BATCH time-inhomogeneous MARKED arrival. Tested BEFORE the
+                    // isMarkedSchedule branch below, which matches BMMAPT too: falling
+                    // into that one would read the schedule batch-blind and release a single
+                    // job per epoch, i.e. answer a different model in silence.
+                    //
+                    // One walk yields BOTH labels, so both handshakes are filled here: the
+                    // mark into arrivalPendingMark, which ExternalArrival resolves through
+                    // markedGroupClass, and the size into arrivalBatchSize, whose release
+                    // loop ExternalArrival already runs for a BMAP.
+                    BMMAPtSchedule bsched = arrivalBMMAPt[sourceIdx][classId];
+                    if (bsched != null) {
+                        double[] step = sampleBMMAPtInterval(bsched,
+                                ssjSim.time(), arrivalBMMAPtPhase[sourceIdx][classId],
+                                arrivalRng[sourceIdx][classId]);
+                        interarrivalTime = step[0];
+                        arrivalBMMAPtPhase[sourceIdx][classId] = (int) step[1];
+                        arrivalPendingMark[sourceIdx][classId] = (int) step[2];
+                        if (step[3] > 0) {
+                            arrivalBatchSize[sourceIdx][classId] = (int) step[3];
+                        }
+                    }
+                } else if (ProcessType.isMarkedSchedule(procType)) {
+                    // Time-inhomogeneous MARKED arrival: the schedule walk of the MAPt
+                    // branch above with its arrival arm split across the mark blocks. The
+                    // mark is recorded for ExternalArrival to route the job with, the same
+                    // handshake the stationary MMAP branch uses.
+                    MMAPtSchedule sched = arrivalMMAPt[sourceIdx][classId];
+                    if (sched != null) {
+                        double[] step = sampleMMAPtInterval(sched,
+                                ssjSim.time(), arrivalMMAPtPhase[sourceIdx][classId],
+                                arrivalRng[sourceIdx][classId]);
+                        interarrivalTime = step[0];
+                        arrivalMMAPtPhase[sourceIdx][classId] = (int) step[1];
+                        arrivalPendingMark[sourceIdx][classId] = (int) step[2];
                     }
                 }
             }
@@ -5144,12 +5981,9 @@ public final class Solver_ssj {
                 arrivalBatchSize[sourceIdx][classId] = (int) batch;
             }
 
-            // Track sample for control variates if enabled and after warmup
-            if (useControlVariates && warmupDone && interarrivalTime > 0) {
-                arrivalSampleSum[sourceIdx][classId] += interarrivalTime;
-                arrivalSampleCount[sourceIdx][classId]++;
+            if (spRec != null) {
+                spCaptureArrival(sourceIdx, classId, interarrivalTime);
             }
-
             return interarrivalTime;
         }
 
@@ -5192,7 +6026,7 @@ public final class Solver_ssj {
                 // to fall through as a zero holding time, i.e. an infinitely fast
                 // station reported as a valid result.
                 if (Double.isNaN(rates[i]) || Double.isNaN(breakpoints[i])) {
-                    throw new RuntimeException(
+                    throw new LineInternalException(ErrorId.internal("Invariant"), 
                             "LDES: rate schedule contains NaN at segment " + i
                             + ". The schedule did not reach sn.proc; this is a"
                             + " model-compilation defect, not a modelling error.");
@@ -5246,6 +6080,712 @@ public final class Solver_ssj {
                 }
                 pos = breakpoints[idx];
             }
+        }
+
+        /**
+         * A MAPt slot of sn.proc unpacked into per-segment (D0, D1) pairs.
+         *
+         * <p>The slot is flat, [breakpoints, D0_1..D0_n, D1_1..D1_n, cyclic], because a
+         * MatrixCell cannot nest; n follows from the length.
+         */
+        private static final class MAPtSchedule {
+            final double[] breakpoints;
+            final Matrix[] d0;
+            final Matrix[] d1;
+            final boolean cyclic;
+
+            MAPtSchedule(double[] breakpoints, Matrix[] d0, Matrix[] d1, boolean cyclic) {
+                this.breakpoints = breakpoints;
+                this.d0 = d0;
+                this.d1 = d1;
+                this.cyclic = cyclic;
+            }
+
+            double period() {
+                return breakpoints[breakpoints.length - 1] - breakpoints[0];
+            }
+
+            /**
+             * Position of t within one period, measured from breakpoints[0], or -1
+             * past a non-cyclic horizon.
+             *
+             * <p>The walk below carries this reduced offset rather than the wall
+             * clock: it stays bounded by the period however far the simulation has
+             * run, which is what keeps a boundary crossing representable.
+             */
+            double offsetAt(double t) {
+                double offset = t - breakpoints[0];
+                double per = period();
+                if (cyclic) {
+                    offset = offset % per;
+                    if (offset < 0) {
+                        offset += per;
+                    }
+                } else if (offset < 0.0 || offset >= per) {
+                    return -1.0;
+                }
+                return offset;
+            }
+
+            /** Index of the segment holding an offset already reduced to [0, period). */
+            int segmentOf(double offset) {
+                double pos = breakpoints[0] + offset;
+                for (int k = 0; k < d0.length; k++) {
+                    if (pos < breakpoints[k + 1]) {
+                        return k;
+                    }
+                }
+                return d0.length - 1;
+            }
+
+            /** Index of the segment in force at t, or -1 past a non-cyclic horizon. */
+            int segmentAt(double t) {
+                double offset = offsetAt(t);
+                return (offset < 0.0) ? -1 : segmentOf(offset);
+            }
+        }
+
+        /**
+         * An MMAPt (or MPHt) slot of sn.proc unpacked into per-segment D0 plus per-mark
+         * blocks.
+         *
+         * <p>Both families share this shape: an MPHt is STORED LOWERED to MMAPt form
+         * (D0 = S, D1k = s_k alpha, segment by segment), so one struct and one walk serve
+         * both, exactly as one MAPt walk serves MAPt and PHt on the service side.
+         */
+        private static final class MMAPtSchedule {
+            final double[] breakpoints;
+            final Matrix[] d0;
+            /** d1k[c][j] is the block of mark c+1 in segment j. */
+            final Matrix[][] d1k;
+            final boolean cyclic;
+
+            MMAPtSchedule(double[] breakpoints, Matrix[] d0, Matrix[][] d1k, boolean cyclic) {
+                this.breakpoints = breakpoints;
+                this.d0 = d0;
+                this.d1k = d1k;
+                this.cyclic = cyclic;
+            }
+
+            double period() {
+                return breakpoints[breakpoints.length - 1] - breakpoints[0];
+            }
+
+            /** Position of t within one period, or -1 past a non-cyclic horizon. */
+            double offsetAt(double t) {
+                double offset = t - breakpoints[0];
+                double per = period();
+                if (cyclic) {
+                    offset = offset % per;
+                    if (offset < 0) {
+                        offset += per;
+                    }
+                } else if (offset < 0.0 || offset >= per) {
+                    return -1.0;
+                }
+                return offset;
+            }
+
+            /** Index of the segment holding an offset already reduced to [0, period). */
+            int segmentOf(double offset) {
+                double pos = breakpoints[0] + offset;
+                for (int k = 0; k < d0.length; k++) {
+                    if (pos < breakpoints[k + 1]) {
+                        return k;
+                    }
+                }
+                return d0.length - 1;
+            }
+        }
+
+        /**
+         * A BMMAPt slot of sn.proc unpacked into per-segment (mark, batch) blocks.
+         *
+         * <p>d1kb[c][b][j] is the block of mark c+1 and batch size b+1 in segment j. The
+         * per-mark and aggregate schedules are NOT carried: the walk needs only the blocks,
+         * and the diagonal of d0 already gives the total outflow.
+         */
+        private static final class BMMAPtSchedule {
+            final double[] breakpoints;
+            final Matrix[] d0;
+            final Matrix[][][] d1kb;
+            final boolean cyclic;
+
+            BMMAPtSchedule(double[] breakpoints, Matrix[] d0, Matrix[][][] d1kb, boolean cyclic) {
+                this.breakpoints = breakpoints;
+                this.d0 = d0;
+                this.d1kb = d1kb;
+                this.cyclic = cyclic;
+            }
+
+            double period() {
+                return breakpoints[breakpoints.length - 1] - breakpoints[0];
+            }
+
+            /** Position of t within one period, or -1 past a non-cyclic horizon. */
+            double offsetAt(double t) {
+                double offset = t - breakpoints[0];
+                double per = period();
+                if (cyclic) {
+                    offset = offset % per;
+                    if (offset < 0) {
+                        offset += per;
+                    }
+                } else if (offset < 0.0 || offset >= per) {
+                    return -1.0;
+                }
+                return offset;
+            }
+
+            /** Index of the segment holding an offset already reduced to [0, period). */
+            int segmentOf(double offset) {
+                double pos = breakpoints[0] + offset;
+                for (int k = 0; k < d0.length; k++) {
+                    if (pos < breakpoints[k + 1]) {
+                        return k;
+                    }
+                }
+                return d0.length - 1;
+            }
+        }
+
+        /** A PHt slot of sn.proc unpacked into per-segment (alpha, S) pairs. */
+        private static final class PHtSchedule {
+            final double[] breakpoints;
+            final Matrix[] alpha;
+            final Matrix[] subgen;
+            final boolean cyclic;
+
+            PHtSchedule(double[] breakpoints, Matrix[] alpha, Matrix[] subgen, boolean cyclic) {
+                this.breakpoints = breakpoints;
+                this.alpha = alpha;
+                this.subgen = subgen;
+                this.cyclic = cyclic;
+            }
+
+            double period() {
+                return breakpoints[breakpoints.length - 1] - breakpoints[0];
+            }
+
+            /** Position of t within one period, or -1 past a non-cyclic horizon. */
+            double offsetAt(double t) {
+                double offset = t - breakpoints[0];
+                double per = period();
+                if (cyclic) {
+                    offset = offset % per;
+                    if (offset < 0) {
+                        offset += per;
+                    }
+                } else if (offset < 0.0 || offset >= per) {
+                    return -1.0;
+                }
+                return offset;
+            }
+
+            /** Index of the segment holding an offset already reduced to [0, period). */
+            int segmentOf(double offset) {
+                double pos = breakpoints[0] + offset;
+                for (int k = 0; k < subgen.length; k++) {
+                    if (pos < breakpoints[k + 1]) {
+                        return k;
+                    }
+                }
+                return subgen.length - 1;
+            }
+
+            int segmentAt(double t) {
+                double offset = offsetAt(t);
+                return (offset < 0.0) ? -1 : segmentOf(offset);
+            }
+        }
+
+        /** Unpacks a PHt slot of sn.proc; null when absent or malformed. */
+        private PHtSchedule unpackPHtSchedule(MatrixCell proc) {
+            if (proc == null || proc.size() < 4) {
+                return null;
+            }
+            int n = (proc.size() - 2) / 2;
+            Matrix bpm = proc.get(0);
+            double[] breakpoints = new double[n + 1];
+            for (int i = 0; i <= n; i++) {
+                breakpoints[i] = bpm.get(0, i);
+            }
+            Matrix[] alpha = new Matrix[n];
+            Matrix[] subgen = new Matrix[n];
+            for (int k = 0; k < n; k++) {
+                alpha[k] = proc.get(1 + k);
+                subgen[k] = proc.get(1 + n + k);
+            }
+            boolean cyclic = proc.get(proc.size() - 1).get(0, 0) != 0.0;
+            return new PHtSchedule(breakpoints, alpha, subgen, cyclic);
+        }
+
+        /**
+         * Service duration of a PHt for a job whose service STARTS at wall clock t0.
+         *
+         * <p>Exact: within a segment the phase process is a homogeneous absorbing CTMC, and by
+         * the memoryless property the residual holding time may be redrawn at a breakpoint, so
+         * the boundary is crossed by advancing the clock and resampling under the new
+         * sub-generator. The initial phase is drawn from alpha in force at t0. The result is a
+         * WALL-CLOCK duration, not an operational-time budget, which is why this is admitted
+         * only where service runs continuously from its start.
+         *
+         * @return the duration, or 0 once a non-cyclic horizon is exhausted before absorption
+         */
+        private double samplePHtService(PHtSchedule sched, double t0, Random rng) {
+            int idx = sched.segmentAt(t0);
+            if (idx < 0) {
+                return 0.0;
+            }
+            int h = sched.subgen[0].getNumRows();
+            double u0 = rng.nextDouble();
+            double cum0 = 0.0;
+            int phase = h - 1;
+            for (int i = 0; i < h; i++) {
+                cum0 += sched.alpha[idx].get(0, i);
+                if (u0 < cum0) {
+                    phase = i;
+                    break;
+                }
+            }
+            double elapsed = 0.0;
+            double offset = sched.offsetAt(t0);
+            int guard = 0;
+            while (guard++ < 1000000) {
+                double toBoundary = (sched.breakpoints[idx + 1] - sched.breakpoints[0]) - offset;
+                Matrix sm = sched.subgen[idx];
+                double total = -sm.get(phase, phase);
+                // An absorbing phase never completes, so it always reaches the boundary.
+                double holding = (total > 0.0)
+                        ? -Math.log(1.0 - rng.nextDouble()) / total
+                        : Double.POSITIVE_INFINITY;
+                if (holding >= toBoundary) {
+                    idx++;
+                    if (idx >= sched.subgen.length) {
+                        if (!sched.cyclic) {
+                            return 0.0;
+                        }
+                        idx = 0;
+                    }
+                    elapsed += toBoundary;
+                    // Land EXACTLY on the boundary: see the note in
+                    // sampleMAPtInterval on why a running position cannot be
+                    // advanced by toBoundary far from the schedule origin.
+                    offset = sched.breakpoints[idx] - sched.breakpoints[0];
+                    continue;
+                }
+                elapsed += holding;
+                offset += holding;
+                // Competing transitions: absorption first, then phase changes.
+                double exit = 0.0;
+                for (int j = 0; j < h; j++) {
+                    exit += sm.get(phase, j);
+                }
+                exit = -exit;
+                double u = rng.nextDouble() * total;
+                if (u < exit) {
+                    return elapsed;
+                }
+                double cum = exit;
+                int chosen = -1;
+                for (int j = 0; j < h; j++) {
+                    if (j == phase) {
+                        continue;
+                    }
+                    cum += sm.get(phase, j);
+                    if (u < cum) {
+                        chosen = j;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    return elapsed;
+                }
+                phase = chosen;
+            }
+            return elapsed;
+        }
+
+        /**
+         * Unpacks an MMAPt/MPHt slot of sn.proc; null when absent or malformed.
+         *
+         * <p>The flat layout is [breakpoints, K, D0_1..D0_n, D1^(1)_1..D1^(1)_n, ...,
+         * D1^(K)_1..D1^(K)_n, cyclic], so the length alone gives only n(K+1) and K has to
+         * be carried explicitly in the 1-by-1 matrix at index 1.
+         */
+        private MMAPtSchedule unpackMMAPtSchedule(MatrixCell proc) {
+            if (proc == null || proc.size() < 5) {
+                return null;
+            }
+            int K = (int) Math.round(proc.get(1).get(0, 0));
+            if (K < 1) {
+                return null;
+            }
+            int n = (proc.size() - 3) / (K + 1);
+            if (n < 1 || proc.size() != 3 + n * (K + 1)) {
+                return null;
+            }
+            Matrix bpm = proc.get(0);
+            double[] breakpoints = new double[n + 1];
+            for (int i = 0; i <= n; i++) {
+                breakpoints[i] = bpm.get(0, i);
+            }
+            Matrix[] d0 = new Matrix[n];
+            for (int j = 0; j < n; j++) {
+                d0[j] = proc.get(2 + j);
+            }
+            Matrix[][] d1k = new Matrix[K][n];
+            for (int c = 0; c < K; c++) {
+                for (int j = 0; j < n; j++) {
+                    d1k[c][j] = proc.get(2 + (c + 1) * n + j);
+                }
+            }
+            boolean cyclic = proc.get(proc.size() - 1).get(0, 0) != 0.0;
+            return new MMAPtSchedule(breakpoints, d0, d1k, cyclic);
+        }
+
+        /**
+         * A BMMAPt slot of sn.proc, whose flat layout is
+         * [breakpoints, K, B, D0_1..n, D^(1,1)_1..n, ..., D^(K,B)_1..n, cyclic].
+         *
+         * <p>K and B are both carried explicitly because the length alone gives only
+         * n(1 + K*B) and cannot separate the three; the length is then asserted exactly, so a
+         * slot that has been reshaped elsewhere is rejected rather than read at the wrong
+         * stride.
+         *
+         * @param proc the sn.proc cell
+         * @return the unpacked schedule, or null when the cell is not a BMMAPt slot
+         */
+        private BMMAPtSchedule unpackBMMAPtSchedule(MatrixCell proc) {
+            if (proc == null || proc.size() < 6) {
+                return null;
+            }
+            int K = (int) Math.round(proc.get(1).get(0, 0));
+            int B = (int) Math.round(proc.get(2).get(0, 0));
+            if (K < 1 || B < 1) {
+                return null;
+            }
+            int n = (proc.size() - 4) / (1 + K * B);
+            if (n < 1 || proc.size() != 4 + n * (1 + K * B)) {
+                return null;
+            }
+            Matrix bpm = proc.get(0);
+            double[] breakpoints = new double[n + 1];
+            for (int i = 0; i <= n; i++) {
+                breakpoints[i] = bpm.get(0, i);
+            }
+            Matrix[] d0 = new Matrix[n];
+            for (int j = 0; j < n; j++) {
+                d0[j] = proc.get(3 + j);
+            }
+            Matrix[][][] d1kb = new Matrix[K][B][n];
+            for (int c = 0; c < K; c++) {
+                for (int b = 0; b < B; b++) {
+                    int base = 3 + n + (c * B + b) * n;
+                    for (int j = 0; j < n; j++) {
+                        d1kb[c][b][j] = proc.get(base + j);
+                    }
+                }
+            }
+            boolean cyclic = proc.get(proc.size() - 1).get(0, 0) != 0.0;
+            return new BMMAPtSchedule(breakpoints, d0, d1kb, cyclic);
+        }
+
+        /**
+         * Time to the next arrival of an MMAPt from wall clock {@code from} in {@code phase},
+         * with the mark it carries.
+         *
+         * <p>The walk is {@link #sampleMAPtInterval} with the arrival arm SPLIT across the
+         * mark blocks, and the split costs no extra draw: the competing transitions are
+         * accumulated destination-major and mark-minor, so the running total after all marks
+         * of a destination equals the aggregate total after that destination. The winning
+         * destination is therefore the one the unmarked walk would choose for the same
+         * uniform, and the mark falls out of the same scan.
+         *
+         * <p>That ordering is what makes a K = 1 MMAPt reproduce the MAPt with the same
+         * matrices SAMPLE PATH FOR SAMPLE PATH on one seed, rather than merely in
+         * distribution. Drawing the mark separately, as the stationary MMAP sampler does,
+         * would consume a second uniform and break the reduction.
+         *
+         * @return {interval, phase after the event, 1-based mark}; interval 0 once a
+         *         non-cyclic horizon is exhausted
+         */
+        private double[] sampleMMAPtInterval(MMAPtSchedule sched, double from, int phase,
+                                             Random rng) {
+            int h = sched.d0[0].getNumRows();
+            int K = sched.d1k.length;
+            double offset = sched.offsetAt(from);
+            if (offset < 0.0) {
+                return new double[]{0.0, phase, 0};
+            }
+            int idx = sched.segmentOf(offset);
+            double elapsed = 0.0;
+            int guard = 0;
+            while (guard++ < 1000000) {
+                double toBoundary = (sched.breakpoints[idx + 1] - sched.breakpoints[0]) - offset;
+                Matrix a = sched.d0[idx];
+                double total = -a.get(phase, phase);
+                // An absorbing phase never fires, so it always reaches the boundary.
+                double holding = (total > 0.0)
+                        ? -Math.log(1.0 - rng.nextDouble()) / total
+                        : Double.POSITIVE_INFINITY;
+                if (holding >= toBoundary) {
+                    idx++;
+                    if (idx >= sched.d0.length) {
+                        if (!sched.cyclic) {
+                            return new double[]{0.0, phase, 0};
+                        }
+                        idx = 0;
+                    }
+                    elapsed += toBoundary;
+                    // Land EXACTLY on the boundary; see sampleMAPtInterval for why a
+                    // running position cannot simply be advanced by toBoundary.
+                    offset = sched.breakpoints[idx] - sched.breakpoints[0];
+                    continue;
+                }
+                elapsed += holding;
+                offset += holding;
+                double u = rng.nextDouble() * total;
+                double cum = 0.0;
+                for (int j = 0; j < h; j++) {
+                    for (int c = 0; c < K; c++) {
+                        cum += sched.d1k[c][idx].get(phase, j);
+                        if (u < cum) {
+                            return new double[]{elapsed, j, c + 1};
+                        }
+                    }
+                }
+                int chosen = -1;
+                for (int j = 0; j < h; j++) {
+                    if (j == phase) {
+                        continue;
+                    }
+                    cum += a.get(phase, j);
+                    if (u < cum) {
+                        chosen = j;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    // Rounding shortfall: attribute the draw to the last positive arrival
+                    // entry, as the unmarked walk does.
+                    for (int j = h - 1; j >= 0; j--) {
+                        for (int c = K - 1; c >= 0; c--) {
+                            if (sched.d1k[c][idx].get(phase, j) > 0.0) {
+                                return new double[]{elapsed, j, c + 1};
+                            }
+                        }
+                    }
+                    return new double[]{elapsed, phase, 1};
+                }
+                phase = chosen;
+            }
+            return new double[]{0.0, phase, 0};
+        }
+
+        /**
+         * Time to the next EPOCH of a BMMAPt from wall clock {@code from} in {@code phase},
+         * the phase after it, the 1-based mark it carries and how many jobs it releases.
+         *
+         * <p>The interval walk is the MMAPt one verbatim. The only change is the arrival arm,
+         * which is accumulated destination-major, then mark-minor, then BATCH-MINOR, so the
+         * running total after all (mark, batch) pairs of a destination equals the aggregate
+         * total after that destination. Neither label therefore costs an extra uniform, and
+         * putting batch INSIDE mark is what makes a B = 1 BMMAPt reproduce the MMAPt sample
+         * path for sample path on one seed, exactly as mark-inside-destination makes a K = 1
+         * MMAPt reproduce the MAPt.
+         *
+         * @param sched the unpacked schedule
+         * @param from  the wall-clock start
+         * @param phase the current phase
+         * @param rng   the generator
+         * @return {interval, next phase, mark, batch}; the interval is 0 once a non-cyclic
+         *         horizon is exhausted
+         */
+        private double[] sampleBMMAPtInterval(BMMAPtSchedule sched, double from, int phase,
+                                              Random rng) {
+            int h = sched.d0[0].getNumRows();
+            int K = sched.d1kb.length;
+            int B = sched.d1kb[0].length;
+            double offset = sched.offsetAt(from);
+            if (offset < 0.0) {
+                return new double[]{0.0, phase, 0, 0};
+            }
+            int idx = sched.segmentOf(offset);
+            double elapsed = 0.0;
+            int guard = 0;
+            while (guard++ < 1000000) {
+                double toBoundary = (sched.breakpoints[idx + 1] - sched.breakpoints[0]) - offset;
+                Matrix a = sched.d0[idx];
+                double total = -a.get(phase, phase);
+                // An absorbing phase never fires, so it always reaches the boundary.
+                double holding = (total > 0.0)
+                        ? -Math.log(1.0 - rng.nextDouble()) / total
+                        : Double.POSITIVE_INFINITY;
+                if (holding >= toBoundary) {
+                    idx++;
+                    if (idx >= sched.d0.length) {
+                        if (!sched.cyclic) {
+                            return new double[]{0.0, phase, 0, 0};
+                        }
+                        idx = 0;
+                    }
+                    elapsed += toBoundary;
+                    // Land EXACTLY on the boundary; see sampleMAPtInterval for why a
+                    // running position cannot simply be advanced by toBoundary.
+                    offset = sched.breakpoints[idx] - sched.breakpoints[0];
+                    continue;
+                }
+                elapsed += holding;
+                offset += holding;
+                double u = rng.nextDouble() * total;
+                double cum = 0.0;
+                for (int j = 0; j < h; j++) {
+                    for (int c = 0; c < K; c++) {
+                        for (int b = 0; b < B; b++) {
+                            cum += sched.d1kb[c][b][idx].get(phase, j);
+                            if (u < cum) {
+                                return new double[]{elapsed, j, c + 1, b + 1};
+                            }
+                        }
+                    }
+                }
+                int chosen = -1;
+                for (int j = 0; j < h; j++) {
+                    if (j == phase) {
+                        continue;
+                    }
+                    cum += a.get(phase, j);
+                    if (u < cum) {
+                        chosen = j;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    // Rounding shortfall: attribute the draw to the last positive block, as
+                    // the marked and unmarked walks do.
+                    for (int j = h - 1; j >= 0; j--) {
+                        for (int c = K - 1; c >= 0; c--) {
+                            for (int b = B - 1; b >= 0; b--) {
+                                if (sched.d1kb[c][b][idx].get(phase, j) > 0.0) {
+                                    return new double[]{elapsed, j, c + 1, b + 1};
+                                }
+                            }
+                        }
+                    }
+                    return new double[]{elapsed, phase, 1, 1};
+                }
+                phase = chosen;
+            }
+            return new double[]{0.0, phase, 0, 0};
+        }
+
+        /** Unpacks a MAPt slot of sn.proc; null when absent or malformed. */
+        private MAPtSchedule unpackMAPtSchedule(MatrixCell proc) {
+            if (proc == null || proc.size() < 4) {
+                return null;
+            }
+            int n = (proc.size() - 2) / 2;
+            Matrix bpm = proc.get(0);
+            double[] breakpoints = new double[n + 1];
+            for (int i = 0; i <= n; i++) {
+                breakpoints[i] = bpm.get(0, i);
+            }
+            Matrix[] d0 = new Matrix[n];
+            Matrix[] d1 = new Matrix[n];
+            for (int k = 0; k < n; k++) {
+                d0[k] = proc.get(1 + k);
+                d1[k] = proc.get(1 + n + k);
+            }
+            boolean cyclic = proc.get(proc.size() - 1).get(0, 0) != 0.0;
+            return new MAPtSchedule(breakpoints, d0, d1, cyclic);
+        }
+
+        /**
+         * Time to the next D1 event of a MAPt from wall clock {@code from} in {@code phase}.
+         *
+         * <p>Exact: within a segment the phase process is a homogeneous CTMC, and by the
+         * memoryless property the residual holding time may be redrawn at a breakpoint, so a
+         * boundary is crossed by advancing the clock and resampling under the new matrices
+         * rather than by firing under stale ones.
+         *
+         * <p>One walk serves both roles the family takes: on a Source the D1 event is an
+         * arrival and the interval is an interarrival time, at a station it is a service
+         * completion and the interval is a service duration. Either way the returned phase is
+         * fed back on the next call, which is what carries the correlation across events.
+         *
+         * @return {interval, phase after the event}; interval 0 once a non-cyclic horizon is
+         *         exhausted, which the caller reads as "no further event"
+         */
+        private double[] sampleMAPtInterval(MAPtSchedule sched, double from, int phase,
+                                                Random rng) {
+            int h = sched.d0[0].getNumRows();
+            double offset = sched.offsetAt(from);
+            if (offset < 0.0) {
+                return new double[]{0.0, phase};
+            }
+            int idx = sched.segmentOf(offset);
+            double elapsed = 0.0;
+            int guard = 0;
+            while (guard++ < 1000000) {
+                double toBoundary = (sched.breakpoints[idx + 1] - sched.breakpoints[0]) - offset;
+                Matrix a = sched.d0[idx];
+                Matrix b = sched.d1[idx];
+                double total = -a.get(phase, phase);
+                // An absorbing phase never fires, so it always reaches the boundary.
+                double holding = (total > 0.0)
+                        ? -Math.log(1.0 - rng.nextDouble()) / total
+                        : Double.POSITIVE_INFINITY;
+                if (holding >= toBoundary) {
+                    idx++;
+                    if (idx >= sched.d0.length) {
+                        if (!sched.cyclic) {
+                            return new double[]{0.0, phase};
+                        }
+                        idx = 0;
+                    }
+                    elapsed += toBoundary;
+                    // Land EXACTLY on the boundary by taking the next segment's own
+                    // offset. Adding toBoundary to a running position instead would
+                    // stall the walk: far from the schedule origin the sliver left
+                    // by the modulo is below one ulp of that position, so the
+                    // addition does not move it and the loop spins on the same
+                    // boundary until the guard trips.
+                    offset = sched.breakpoints[idx] - sched.breakpoints[0];
+                    continue;
+                }
+                elapsed += holding;
+                offset += holding;
+                // Competing transitions out of the current phase, arrivals first.
+                double u = rng.nextDouble() * total;
+                double cum = 0.0;
+                int chosen = -1;
+                for (int j = 0; j < 2 * h; j++) {
+                    double w = (j < h) ? b.get(phase, j)
+                            : ((j - h == phase) ? 0.0 : a.get(phase, j - h));
+                    cum += w;
+                    if (u < cum) {
+                        chosen = j;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    // Rounding shortfall: attribute the draw to the last positive entry.
+                    for (int j = 2 * h - 1; j >= 0; j--) {
+                        double w = (j < h) ? b.get(phase, j)
+                                : ((j - h == phase) ? 0.0 : a.get(phase, j - h));
+                        if (w > 0.0) {
+                            chosen = j;
+                            break;
+                        }
+                    }
+                }
+                if (chosen < h) {
+                    return new double[]{elapsed, chosen};
+                }
+                phase = chosen - h;
+            }
+            return new double[]{0.0, phase};
         }
 
         /**
@@ -5425,7 +6965,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * External arrival from a source node (Kotlin lines 7487-7546).
+         * External arrival from a source node.
          * For BMAP (Batch Markovian Arrival Process), multiple customers
          * may arrive simultaneously.
          */
@@ -5479,6 +7019,9 @@ public final class Solver_ssj {
 
                 // Process batch: route each customer to destination
                 for (int b = 0; b < batchSize; b++) {
+                    if (spRec != null) {
+                        spSourceDeparture(sourceIdx, classIdArv);
+                    }
                     // Route customer to first destination
                     int sourceNode = sourceNodes.get(sourceIdx).intValue();
                     RoutingResult routingResult = selectDestination(sourceNode, classIdArv);
@@ -5495,7 +7038,7 @@ public final class Solver_ssj {
                         checkEventCountStop();
                     } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                         long parentJobId = nextJobId++;
-                        handleForkArrival(destNode, parentJobId, destClassId, ssjSim.time());
+                        handleForkArrival(destNode, parentJobId, destClassId, ssjSim.time(), classIdArv);
                     } else if (destNode >= 0 && placeNodes.contains(Integer.valueOf(destNode))) {
                         handlePlaceArrival(destNode, destClassId, ssjSim.time());
                     } else if (destNode >= 0 && transitionNodes.contains(Integer.valueOf(destNode))) {
@@ -5506,7 +7049,7 @@ public final class Solver_ssj {
                             // Check if this is a negative signal or catastrophe
                             if ((hasNegativeSignals && isNegativeSignal[destClassId])
                                     || (hasCatastropheSignals && isCatastropheSignal[destClassId])) {
-                                handleNegativeSignalArrival(queueIdx, destClassId, ssjSim.time());
+                                handleNegativeSignalArrival(queueIdx, destClassId, ssjSim.time(), classIdArv);
                             } else {
                                 // Use destClassId (possibly switched from original classId)
                                 long jobId = (synchCallReplyClass[destClassId] >= 0) ? nextJobId++ : -1L;
@@ -5518,6 +7061,7 @@ public final class Solver_ssj {
                                         -1.0, jobId,
                                         currentTime + classDeadline[destClassId],
                                         -1, null);
+                                customer.entryClass = classIdArv;
                                 arriveAtQueue(queueIdx, customer);
                             }
                         }
@@ -5527,13 +7071,10 @@ public final class Solver_ssj {
         }
 
         // =====================================================================
-        // PART 3 TRANSLATION (Kotlin lines 3001-4500).
-        //
         // This block contains:
-        //   * Tail of {@code getLDESResult} (Kotlin lines 3001-3098).
+        //  * Tail of {@code getLDESResult}.
         //   * Helpers {@code setRespTimeSamples},
-        //     {@code computeImpatienceStatistics},
-        //     {@code applyControlVariateCorrection}.
+        //     {@code computeImpatienceStatistics}.
         //   * Transient-mode entry point {@code simulateTransient}, plus
         //     {@code validateClosedClassRouting}, {@code initClosedClassPopulations},
         //     {@code initFromInitSol}, {@code initializeTransient},
@@ -5551,7 +7092,7 @@ public final class Solver_ssj {
         //     {@code isMetricConverged}, {@code getTCriticalValue},
         //     {@code computeFinalCIMatrices}, {@code computeCIForMetric},
         //     inner {@code MSERSampleEvent}, and the start of
-        //     {@code computeMSER5TruncationPoint} (continued in PART 4).
+        //     {@code computeMSER5TruncationPoint}.
         // =====================================================================
 
         /**
@@ -5560,7 +7101,7 @@ public final class Solver_ssj {
          */
         private boolean transientMode = false;
 
-        /** Time stamps recorded by the transient sampler (Kotlin: {@code transientTimes}). */
+        /** Time stamps recorded by the transient sampler ({@code transientTimes}). */
         private List<Double> transientTimes;
 
         /** Per-(svcIdx,class) transient queue-length time series. */
@@ -5590,13 +7131,13 @@ public final class Solver_ssj {
         /** Completion count as of the last transient sample, per (svcIdx,class). */
         private int[][] lastTransientCompletions;
 
-        /** Event counter for progress reporting (Kotlin: {@code lastProgressEventCount}). */
+        /** Event counter for progress reporting ({@code lastProgressEventCount}). */
         private long lastProgressEventCount = 0L;
 
         // ---------------------------------------------------------------------
-        // getLDESResult tail (Kotlin lines 3001-3098).
+        // getLDESResult tail.
         //
-        // The full Kotlin {@code getLDESResult} extends from line 2602 to line
+        // The full {@code getLDESResult} extends from line
         // 3098.  Lines 2602-3000 (the head) are handled by an earlier chunk;
         // this method translates only the tail (lines 3001-3098).
         //
@@ -5606,7 +7147,7 @@ public final class Solver_ssj {
         // ---------------------------------------------------------------------
 
         /**
-         * Tail of {@code getLDESResult} (Kotlin lines 3001-3098).
+         * Tail of {@code getLDESResult}.
          *
          * Populates QNSamples / UNSamples / RNSamples / TNSamples, the various
          * CI / relative-precision matrices, impatience statistics and
@@ -5694,7 +7235,7 @@ public final class Solver_ssj {
             }
 
             // Compute OBM confidence intervals if enabled
-            if (options.confint > 0 && mserEnabled) {
+            if (options.confint > 0 && (mserEnabled || observationsEnabled)) {
                 CIResults ciResults = computeOBMConfidenceIntervals(options.confint);
                 result.QNCI = ciResults.QNCI;
                 result.UNCI = ciResults.UNCI;
@@ -5805,51 +7346,8 @@ public final class Solver_ssj {
             result.avgOrbitSize = avgOrbitMatrix;
         }
 
-        /**
-         * Apply control variates correction to performance metrics.
-         * Uses the deviation of sampled service times from theoretical means to adjust estimates.
-         */
-        private void applyControlVariateCorrection(Matrix QN, Matrix UN, Matrix RN, Matrix TN) {
-            for (int svcIdx = 0; svcIdx < serviceStations.size(); svcIdx++) {
-                int serviceStation = serviceStations.get(svcIdx);
-                for (int k = 0; k < numClasses; k++) {
-                    long count = serviceSampleCount[svcIdx][k];
-                    double expectedMean = serviceExpectedMean[svcIdx][k];
-
-                    if (count > 0 && expectedMean > 0) {
-                        double actualMean = serviceSampleSum[svcIdx][k] / (double) count;
-
-                        if (actualMean > 0 && Double.isFinite(actualMean)) {
-                            double correctionFactor = expectedMean / actualMean;
-
-                            // Only apply correction if factor is reasonable (within 50%)
-                            if (correctionFactor > 0.5 && correctionFactor < 2.0) {
-                                // Correct utilization: U = λ * E[S], so if E[S] biased, U biased
-                                double correctedU = UN.get(serviceStation, k) * correctionFactor;
-                                if (correctedU < 0.0) {
-                                    correctedU = 0.0;
-                                } else if (correctedU > 1.0) {
-                                    correctedU = 1.0;
-                                }
-                                UN.set(serviceStation, k, correctedU);
-
-                                // Response time also scales with service time deviation
-                                double originalR = RN.get(serviceStation, k);
-                                if (originalR > 0) {
-                                    // Estimate waiting time contribution
-                                    double waitingTime = Math.max(0.0, originalR - actualMean);
-                                    // Corrected R = W + E[S]_theoretical
-                                    RN.set(serviceStation, k, waitingTime + expectedMean);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // ---------------------------------------------------------------------
-        // Transient simulation entry point (Kotlin lines 3242-3320).
+        // Transient simulation entry point.
         // ---------------------------------------------------------------------
 
         /**
@@ -5861,6 +7359,7 @@ public final class Solver_ssj {
         void simulateTransientBody(double timeHorizon) {
             transientMode = true;
             mserEnabled = false;  // Disable MSER-5 for transient analysis
+            observationsEnabled = false;
             ssjSim.init();
 
             // Warn that timespan is used instead of samples for transient analysis
@@ -5875,6 +7374,8 @@ public final class Solver_ssj {
             totalEventCount = 0L;
             totalSimEvents = 0L;
             maxSimEventsLimit = -1L;  // No event limit for transient mode
+            // The wall-clock budget still applies: a parallel pool relies on it to stop.
+            initializeWallClockBudget();
 
             // Initialize trace logging if DEBUG verbose level
             initializeTracing();
@@ -5897,8 +7398,10 @@ public final class Solver_ssj {
             // Validate closed class routing (no routes to Sink)
             validateClosedClassRouting();
 
-            // Initialize queue populations - use init_sol if provided, otherwise reference stations
-            if (initSol != null && !initSol.isEmpty()) {
+            // Initialize queue populations - use init_jobs or init_sol if provided, otherwise reference stations
+            if (initJobs != null) {
+                initFromInitJobs();
+            } else if (initSol != null && !initSol.isEmpty()) {
                 initFromInitSol();
             } else {
                 initClosedClassPopulations();
@@ -5935,6 +7438,10 @@ public final class Solver_ssj {
                     }
                 }
             }
+
+            // Arm the failure clock of every station with a breakdown. Servers
+            // start up, so the first breakdown event is a failure.
+            initializeBreakdown();
 
             // Start service for any initial tokens sitting in queueing places' embedded queues.
             for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
@@ -5977,7 +7484,13 @@ public final class Solver_ssj {
          * Initialize closed class populations by injecting jobs at their reference stations.
          */
         private void initClosedClassPopulations() {
-            for (int k = 0; k < numClasses; k++) {
+            // Descending class order: the initial jobs all arrive at time 0, so under an
+            // order-preserving discipline the LAST one injected holds the server. Ascending
+            // order put the highest-index class in service, the mirror of what State
+            // initDefault encodes, and on a chain made reducible by non-overtaking routing
+            // (deterministic cyclic LCFS-PR) that selects the OTHER closed communicating
+            // class -- a different stationary distribution, not a different sample path.
+            for (int k = numClasses - 1; k >= 0; k--) {
                 if (isClosedClass[k]) {
                     int population = closedClassPopulation[k];
                     int refStationIdx = referenceStation[k];
@@ -6023,6 +7536,7 @@ public final class Solver_ssj {
                                 0.0 + classDeadline[k],
                                 -1,
                                 null);
+                        customer.entryClass = k;
                         boolean admitted = false;
                         for (int off = 0; off < numServiceNodes && !admitted; off++) {
                             int qIdx = (queueIdx + off) % numServiceNodes;
@@ -6061,16 +7575,20 @@ public final class Solver_ssj {
             }
 
             // Parse init_sol: row-major [station0_class0, station0_class1, ..., stationM-1_classK-1]
-            int idx = 0;
+            // Classes descend within a station: all initial jobs arrive at time 0, so under an
+            // order-preserving discipline the LAST injected holds the server. Ascending order
+            // put the highest-index class in service, the mirror of what State initDefault
+            // encodes, and on a chain made reducible by non-overtaking routing that selects
+            // the OTHER closed communicating class -- a different stationary distribution.
             for (int stationIdx = 0; stationIdx < numStations; stationIdx++) {
-                for (int k = 0; k < numClasses; k++) {
+                for (int k = numClasses - 1; k >= 0; k--) {
+                    int idx = stationIdx * numClasses + k;
                     int initialQueueLength;
                     if (idx < initSol.length()) {
                         initialQueueLength = (int) FastMath.max(0.0, initSol.get(idx));
                     } else {
                         initialQueueLength = 0;
                     }
-                    idx++;
 
                     if (initialQueueLength <= 0) continue;
 
@@ -6104,6 +7622,7 @@ public final class Solver_ssj {
                                 0.0 + classDeadline[k],
                                 -1,
                                 null);
+                        customer.entryClass = k;
                         arriveAtQueue(queueIdx, customer);
                     }
                 }
@@ -6127,12 +7646,1212 @@ public final class Solver_ssj {
         }
 
         /**
+         * Job-level initial state from options.init_jobs, one row per job:
+         * [station, class, remaining, elapsed, qage, sage, order, id].
+         *
+         * <p>Unlike init_sol, which gives only counts and so restarts every job
+         * with a fresh service draw, each row carries the job's residual service
+         * work, so a run can continue exactly where a previous one stopped
+         * (attachJobState exports the end state in this layout). remaining > 0 is
+         * used as given; -1 draws a full service time when the job starts; -2
+         * draws the residual conditioned on the attained service elapsed, by
+         * rejection (S given S > elapsed), which is exact for any law. qage and
+         * sage become negative arrival times, so response times count the time
+         * already spent. Rows are injected per station in increasing order: the
+         * first ones take the free servers and the rest wait in that order.</p>
+         */
+        private void initFromInitJobs() {
+            if (!placeNodes.isEmpty()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("InitJobs"),
+                        "SolverLDES: init_jobs does not support Petri-net places.");
+            }
+            final Matrix J = initJobs;
+            int ncols = J.getNumCols();
+            if (ncols < 7) {
+                throw new IllegalArgumentException("SolverLDES: init_jobs needs the columns "
+                        + "[station, class, remaining, elapsed, qage, sage, order(, id)], got "
+                        + ncols + " columns.");
+            }
+            int nrows = J.getNumRows();
+            Integer[] rows = new Integer[nrows];
+            for (int i = 0; i < nrows; i++) {
+                rows[i] = i;
+            }
+            Arrays.sort(rows, Comparator.comparingDouble((Integer i) -> J.get(i, 0))
+                    .thenComparingDouble(i -> J.get(i, 6)));
+            double now = ssjSim.time();
+            int lastStation = -1;
+            double lastOrderTime = Double.NEGATIVE_INFINITY;
+            for (int i : rows) {
+                int stationIdx = (int) J.get(i, 0);
+                int k = (int) J.get(i, 1);
+                if (stationIdx < 0 || stationIdx >= numStations || k < 0 || k >= numClasses) {
+                    throw new IllegalArgumentException("SolverLDES: init_jobs row " + i
+                            + " names station " + stationIdx + ", class " + k
+                            + "; the model has " + numStations + " stations and "
+                            + numClasses + " classes.");
+                }
+                int nodeIdx = (int) sn.stationToNode.get(stationIdx);
+                NodeType nodeType = sn.nodetype.get(nodeIdx);
+                int queueIdx = serviceNodes.indexOf(nodeIdx);
+                if ((nodeType != NodeType.Queue && nodeType != NodeType.Delay) || queueIdx < 0) {
+                    throw new IllegalArgumentException("SolverLDES: init_jobs row " + i
+                            + " places a job at station " + stationIdx
+                            + ", which is not a Queue or Delay.");
+                }
+                assertJobStateSupported(queueIdx);
+                double remaining = J.get(i, 2);
+                double elapsed = J.get(i, 3);
+                double qage = J.get(i, 4);
+                double sage = J.get(i, 5);
+                if (elapsed < 0 || qage < 0 || sage < qage) {
+                    throw new IllegalArgumentException("SolverLDES: init_jobs row " + i
+                            + " needs elapsed >= 0 and sage >= qage >= 0.");
+                }
+                double work;
+                if (remaining > 0) {
+                    work = remaining;
+                } else if (remaining == -1.0) {
+                    work = -1.0;
+                } else if (remaining == -2.0) {
+                    work = conditionalResidual(queueIdx, k, elapsed);
+                } else {
+                    throw new IllegalArgumentException("SolverLDES: init_jobs row " + i
+                            + " has remaining = " + remaining + "; use a positive residual,"
+                            + " -1 (draw at service start) or -2 (draw given elapsed).");
+                }
+                long jobId = (synchCallReplyClass[k] >= 0) ? nextJobId++ : -1L;
+                Customer customer = new Customer(
+                        k,
+                        classPrio[k],
+                        now - sage,
+                        now - qage,
+                        siroRng.nextDouble(),
+                        work,
+                        jobId,
+                        now - sage + classDeadline[k],
+                        -1,
+                        null);
+                customer.entryClass = k;
+                // The buffer is keyed on orderTime: keep it strictly increasing in
+                // the order column, so ties in qage cannot reorder the jobs.
+                if (stationIdx != lastStation) {
+                    lastStation = stationIdx;
+                    lastOrderTime = Double.NEGATIVE_INFINITY;
+                }
+                customer.orderTime = Math.max(customer.orderTime, Math.nextUp(lastOrderTime));
+                lastOrderTime = customer.orderTime;
+                customer.extId = (ncols >= 8) ? (long) J.get(i, 7) : -1L;
+                customer.presetResidual = work > 0;
+                customer.presetElapsed = (work > 0) ? elapsed : 0.0;
+                arriveAtQueue(queueIdx, customer, true);
+            }
+
+            for (int k = 0; k < numClasses; k++) {
+                if (isClosedClass[k]) {
+                    int totalInSystem = 0;
+                    for (int queueIdx = 0; queueIdx < numServiceNodes; queueIdx++) {
+                        totalInSystem += currentQueueLength[queueIdx][k];
+                    }
+                    if (totalInSystem != closedClassPopulation[k]) {
+                        throw new RuntimeException(
+                                "init_jobs population mismatch for closed class " + k + ": "
+                                        + "expected " + closedClassPopulation[k]
+                                        + ", got " + totalInSystem);
+                    }
+                }
+            }
+        }
+
+        /**
+         * Residual service of a job that has attained {@code elapsed}: a draw of
+         * S - elapsed given S > elapsed, by rejection on the station's law.
+         */
+        private double conditionalResidual(int queueIdx, int classId, double elapsed) {
+            final int maxTries = 1000000;
+            for (int t = 0; t < maxTries; t++) {
+                double s = generateServiceTime(queueIdx, classId);
+                if (s > elapsed) {
+                    return s - elapsed;
+                }
+            }
+            throw new RuntimeException("SolverLDES: init_jobs could not draw a residual for"
+                    + " class " + classId + " with elapsed = " + elapsed + " (P(S > elapsed)"
+                    + " is below 1e-6); give the residual explicitly.");
+        }
+
+        /**
+         * Stations whose job-level state init_jobs and track_jobs can carry:
+         * FCFS queues, the PS family and Delays, with no feature that keeps state
+         * outside the jobs' residual work.
+         */
+        private void assertJobStateSupported(int queueIdx) {
+            SchedStrategy st = schedStrategies[queueIdx];
+            boolean delay = isDelayNode.get(queueIdx).booleanValue();
+            String why = null;
+            if (hasLld || hasCd || hasSd) {
+                why = "load-, class- or state-dependent service";
+            } else if ((isPASStation != null && isPASStation[queueIdx])
+                    || (isPollingStation != null && isPollingStation[queueIdx])
+                    || (isBatchServiceStation != null && isBatchServiceStation[queueIdx])) {
+                why = "pass-and-swap, polling or batch service";
+            } else if ((hasSetupDelayoff != null && hasSetupDelayoff[queueIdx])
+                    || (hasBreakdownStation != null && hasBreakdownStation[queueIdx])) {
+                why = "setup, delay-off or breakdowns";
+            } else if (!delay && !isPSScheduling(st) && st != SchedStrategy.FCFS) {
+                why = "scheduling " + st + " (supported: FCFS, the PS family and Delay)";
+            } else {
+                for (int k = 0; k < numClasses; k++) {
+                    if ((hasRetrialConfig != null && hasRetrialConfig[queueIdx][k])
+                            || hasServiceSchedule(queueIdx, k)) {
+                        why = "retrial or a time-varying service rate";
+                        break;
+                    }
+                }
+            }
+            if (why != null) {
+                int nodeIdx = serviceNodes.get(queueIdx);
+                throw new LineUnsupportedException(ErrorId.unsupported("InitJobs"),
+                        "SolverLDES: init_jobs/track_jobs do not support station '"
+                                + sn.nodenames.get(nodeIdx) + "': " + why + ".");
+            }
+        }
+
+        // =====================================================================
+        // Exact sample-path export (LDESOptions.samplePathEvents, --sample-path)
+        // =====================================================================
+        //
+        // The recorder observes the engine at every event boundary (the
+        // removeFirstEvent override of ssjSim): it takes a snapshot of the jobs
+        // held at each station, diffs it against the previous one by object
+        // identity, and turns the difference into SSA-style events and one row of
+        // LINE State per stateful node. Phase changes inside a service or an
+        // interarrival time are played from a per-draw "phase script" recorded by
+        // the samplers themselves (PhaseTrace) and flushed as virtual PHASE rows
+        // before the next real event. Nothing here consumes a draw from any
+        // simulation stream: the Erlang stage epochs, the only ones not already
+        // walked by a sampler, come from the recorder's own generator.
+
+        /** Seed offset of the recorder's own generator (Erlang stage reconstruction). */
+        private static final long SP_SEED_OFFSET = 900001L;
+
+        /** Phase script of one drawn interval: segment j ends at cum[j] and is spent in ph[j] (0-based). */
+        private static final class SpScript {
+            final double[] cum;
+            final int[] ph;
+
+            SpScript(double[] cum, int[] ph) {
+                this.cum = cum;
+                this.ph = ph;
+            }
+
+            static SpScript single(double total) {
+                return new SpScript(new double[]{total}, new int[]{0});
+            }
+
+            /** Segment holding attained amount {@code a}, never below {@code from}. */
+            int segAt(double a, int from) {
+                int s = Math.max(0, from);
+                while (s < cum.length - 1 && cum[s] <= a) {
+                    s++;
+                }
+                return s;
+            }
+        }
+
+        /** One job held at a detailed station in a snapshot. */
+        private static final class SpJob {
+            final Object key;
+            final int cls;
+            final boolean inService;
+            /** Attained amount at time t0 and its rate of growth (1 in wall time, the PS share otherwise). */
+            final double t0;
+            final double att0;
+            final double rate;
+            final SpScript script;
+            int seg;
+
+            SpJob(Object key, int cls, boolean inService, double t0, double att0, double rate,
+                  SpScript script, int seg) {
+                this.key = key;
+                this.cls = cls;
+                this.inService = inService;
+                this.t0 = t0;
+                this.att0 = att0;
+                this.rate = rate;
+                this.script = script;
+                this.seg = seg;
+            }
+
+            int phase() {
+                return (script == null) ? 0 : script.ph[seg];
+            }
+
+            /** Epoch at which the current segment ends, +Inf if it is the last. */
+            double nextBoundary() {
+                if (!inService || script == null || seg >= script.cum.length - 1 || !(rate > 0)) {
+                    return Double.POSITIVE_INFINITY;
+                }
+                return t0 + (script.cum[seg] - att0) / rate;
+            }
+        }
+
+        /** Jobs held everywhere at one instant. */
+        private static final class SpSnap {
+            /** Per service node: waiting jobs head first, then the jobs in service; null if aggregate only. */
+            List<SpJob>[] jobs;
+            /** Per service node and class: job count. */
+            int[][] counts;
+            /** Per source and class: interarrival script in progress, its start, its segment. */
+            SpScript[][] src;
+            double[][] srcStart;
+            int[][] srcSeg;
+        }
+
+        private SamplePathRecorder spRec;
+        private boolean spDone;
+        /** Phases LDES reports per station and class. */
+        private int[][] spPhases;
+        /** Per service node: true when its detailed rows are encoded. */
+        private boolean[] spDetail;
+        /** Per stateful node: station index, or -1. */
+        private int[] spStationOf;
+        /** Per station: service-node index, source index, or -1. */
+        private int[] spQueueOf;
+        private int[] spSourceOf;
+        /** Per stateful node that is neither a source nor a service node: its constant row. */
+        private double[][] spConstRow;
+        /** Per service node and class: number of MAP local variables and their initial values. */
+        private int[][] spMapVars;
+        private double[][] spMapVarInit;
+        private Random spRng;
+        private final PhaseTrace spScratch = new PhaseTrace();
+        private boolean spTraced;
+        /** Service scripts drawn since the last boundary: {queueIdx, classId, script}. */
+        private final List<Object[]> spPending = new ArrayList<>();
+        private SpScript[][] spSrcScript;
+        private double[][] spSrcStart;
+        /** Source departures and drops since the last boundary: {sourceIdx, class} / {queueIdx, class}. */
+        private final List<int[]> spSrcDeps = new ArrayList<>();
+        private final List<int[]> spDrops = new ArrayList<>();
+        private final java.util.IdentityHashMap<Object, SpScript> spScripts = new java.util.IdentityHashMap<>();
+        private final java.util.IdentityHashMap<Object, Long> spIds = new java.util.IdentityHashMap<>();
+        private final java.util.ArrayDeque<Long> spIdFifo = new java.util.ArrayDeque<>();
+        private long spNextId = 0L;
+        private SpSnap spHeld;
+
+        /**
+         * Phases LDES reports for a law, or -1 when the law is time-inhomogeneous
+         * and has no fixed phase space.
+         */
+        private int spPhaseCount(ProcessType pt, RandomVariateGen gen, MatrixCell proc, boolean arrival) {
+            if (pt == null || pt == ProcessType.DISABLED) {
+                return 1;
+            }
+            if (pt == ProcessType.MAPT || pt == ProcessType.PHT || ProcessType.isMarkedSchedule(pt)) {
+                return -1;
+            }
+            if (pt == ProcessType.REPLAYER) {
+                return 1;
+            }
+            if (gen != null) {
+                return (gen instanceof umontreal.ssj.randvar.ErlangGen)
+                        ? Math.max(1, ((umontreal.ssj.randvar.ErlangGen) gen).getK()) : 1;
+            }
+            boolean walked = pt == ProcessType.PH || pt == ProcessType.APH || pt == ProcessType.HYPEREXP
+                    || pt == ProcessType.COXIAN || pt == ProcessType.COX2 || pt == ProcessType.MAP
+                    || pt == ProcessType.MMPP2
+                    || (arrival && (pt == ProcessType.BMAP || ProcessType.isMarkedStationary(pt)));
+            if (walked && proc != null && proc.size() >= 1) {
+                return Math.max(1, proc.get(0).getNumCols());
+            }
+            return 1;
+        }
+
+        /**
+         * Builds the recorder. Refuses (LINE:unsupported:SamplePath) a model with
+         * a node whose jobs the export cannot follow, and decides per stateful node
+         * whether its detailed LINE State rows can be encoded; a node that cannot
+         * still contributes its per-class counts and its events.
+         */
+        @SuppressWarnings("unchecked")
+        private void spInit() {
+            for (int nd = 0; nd < numNodes; nd++) {
+                NodeType nt = sn.nodetype.get(nd);
+                if (nt == NodeType.Fork || nt == NodeType.Join || nt == NodeType.Place
+                        || nt == NodeType.Transition || nt == NodeType.Cache) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("SamplePath"),
+                            "SolverLDES: the sample-path export does not support " + nt
+                                    + " node '" + sn.nodenames.get(nd) + "'.");
+                }
+            }
+            int R = numClasses;
+            spPhases = new int[numStations][R];
+            for (int[] row : spPhases) {
+                java.util.Arrays.fill(row, 1);
+            }
+            spQueueOf = new int[numStations];
+            spSourceOf = new int[numStations];
+            java.util.Arrays.fill(spQueueOf, -1);
+            java.util.Arrays.fill(spSourceOf, -1);
+            String[] queueWhy = new String[numServiceNodes];
+            for (int q = 0; q < numServiceNodes; q++) {
+                int ist = serviceStations.get(q);
+                spQueueOf[ist] = q;
+                for (int k = 0; k < R; k++) {
+                    int np = spPhaseCount(serviceProcessType[q][k], serviceGens[q][k], serviceProc[q][k], false);
+                    if (ProcessType.isMarkedStationary(serviceProcessType[q][k])) {
+                        np = 1;  // marked service is drawn without a walk
+                    }
+                    if (np < 0) {
+                        queueWhy[q] = "a time-inhomogeneous service process";
+                        np = 1;
+                    }
+                    spPhases[ist][k] = np;
+                }
+            }
+            String[] sourceWhy = new String[numSources];
+            for (int s = 0; s < numSources; s++) {
+                int ist = sourceStations.get(s);
+                spSourceOf[ist] = s;
+                for (int k = 0; k < R; k++) {
+                    ProcessType pt = arrivalProcessType[s][k];
+                    int np = spPhaseCount(pt, arrivalGens[s][k], arrivalProc[s][k], true);
+                    int[] group = markedGroupClass[s];
+                    if (group != null && markedCarrierClass[s] != k) {
+                        for (int m = 1; m < group.length; m++) {
+                            if (group[m] == k) {
+                                np = 1;  // non-carrier mark: the stream lives on the carrier class
+                            }
+                        }
+                    }
+                    if (np < 0 || pt == ProcessType.NHPP || pt == ProcessType.NNPP) {
+                        sourceWhy[s] = "a time-inhomogeneous arrival process";
+                        np = 1;
+                    }
+                    spPhases[ist][k] = np;
+                }
+            }
+            spDetail = new boolean[numServiceNodes];
+            spMapVars = new int[numServiceNodes][R];
+            spMapVarInit = new double[numServiceNodes][R];
+            for (int q = 0; q < numServiceNodes; q++) {
+                String why = queueWhy[q];
+                SchedStrategy st = schedStrategies[q];
+                boolean delay = isDelayNode.get(q).booleanValue();
+                int node = serviceNodes.get(q);
+                if (why == null && !delay && st != SchedStrategy.FCFS
+                        && !(isPSScheduling(st) && st != SchedStrategy.LPS)) {
+                    why = "scheduling " + st + " (supported: FCFS, the PS family but LPS, and Delay)";
+                }
+                if (why == null && (hasLld || hasCd || hasSd || hasGd)) {
+                    why = "load-, class-, state- or globally dependent service";
+                }
+                if (why == null && ((isPASStation != null && isPASStation[q])
+                        || (isPollingStation != null && isPollingStation[q])
+                        || (isBatchServiceStation != null && isBatchServiceStation[q]))) {
+                    why = "pass-and-swap, polling or batch service";
+                }
+                // Read from sn, not hasBreakdownStation: initializeBreakdown arms the
+                // failure clocks after the first arrivals, so it runs after spInit.
+                boolean breakdown = sn.hasbreakdown != null && !sn.hasbreakdown.isEmpty()
+                        && node < sn.hasbreakdown.length() && sn.hasbreakdown.get(node) == 1;
+                if (why == null && ((hasSetupDelayoff != null && hasSetupDelayoff[q]) || breakdown)) {
+                    why = "setup, delay-off or breakdowns";
+                }
+                if (why == null && numServerTypes != null && numServerTypes[q] > 0) {
+                    why = "heterogeneous server pools";
+                }
+                if (why == null && numRegions > 0) {
+                    why = "finite capacity regions";
+                }
+                for (int k = 0; why == null && k < R; k++) {
+                    if ((hasRetrialConfig != null && hasRetrialConfig[q][k])
+                            || (hasPatienceConfig != null && hasPatienceConfig[q][k])
+                            || (hasBalkingConfig != null && hasBalkingConfig[q][k])) {
+                        why = "retrial, reneging or balking";
+                    } else if (hasServiceSchedule(q, k)) {
+                        why = "a time-varying service rate";
+                    } else if (serverParallelism != null && serverParallelism[q][k] > 1) {
+                        why = "server parallelism";
+                    } else if (stationDropRule != null
+                            && stationDropRule[q][k] != DropStrategy.Drop.getID()
+                            && stationDropRule[q][k] != DropStrategy.WaitingQueue.getID()) {
+                        why = "blocking after or before service";
+                    }
+                }
+                for (int col = R; why == null && col < sn.nvars.getNumCols(); col++) {
+                    if (sn.nvars.get(node, col) != 0) {
+                        why = "routing or cache local variables";
+                    }
+                }
+                for (int k = 0; why == null && k < R; k++) {
+                    int nv = (int) sn.nvars.get(node, k);
+                    ProcessType pt = serviceProcessType[q][k];
+                    boolean mapLike = pt == ProcessType.MAP || pt == ProcessType.MMPP2;
+                    if (nv > 0 && !(mapLike && nv == 1 && st == SchedStrategy.FCFS && !delay
+                            && numServers[q] == 1)) {
+                        why = "a MAP service outside a single-server FCFS queue";
+                    }
+                    spMapVars[q][k] = nv;
+                }
+                spDetail[q] = (why == null);
+                queueWhy[q] = why;
+            }
+            int nsf = sn.nstateful;
+            int[] sfNodes = new int[nsf];
+            String[] refusal = new String[nsf];
+            spStationOf = new int[nsf];
+            spConstRow = new double[nsf][];
+            for (int isf = 0; isf < nsf; isf++) {
+                int node = (int) sn.statefulToNode.get(isf);
+                sfNodes[isf] = node;
+                int ist = (int) sn.nodeToStation.get(node);
+                spStationOf[isf] = ist;
+                Matrix init = sn.state.get(sn.stateful.get(isf));
+                if (ist >= 0 && spQueueOf[ist] >= 0) {
+                    int q = spQueueOf[ist];
+                    refusal[isf] = queueWhy[q];
+                    if (spDetail[q] && init != null) {
+                        // MAP local variables trail the row, one per MAP class, by class.
+                        int nvTot = 0;
+                        for (int k = 0; k < R; k++) {
+                            nvTot += spMapVars[q][k];
+                        }
+                        int off = init.getNumCols() - nvTot;
+                        for (int k = 0; k < R; k++) {
+                            if (spMapVars[q][k] > 0) {
+                                spMapVarInit[q][k] = init.get(0, off++);
+                            }
+                        }
+                    }
+                } else if (ist >= 0 && spSourceOf[ist] >= 0) {
+                    refusal[isf] = sourceWhy[spSourceOf[ist]];
+                } else {
+                    for (int col = R; refusal[isf] == null && col < sn.nvars.getNumCols(); col++) {
+                        if (sn.nvars.get(node, col) != 0) {
+                            refusal[isf] = "routing or cache local variables";
+                        }
+                    }
+                    if (init != null) {
+                        spConstRow[isf] = new double[init.getNumCols()];
+                        for (int j = 0; j < init.getNumCols(); j++) {
+                            spConstRow[isf][j] = init.get(0, j);
+                        }
+                    } else {
+                        spConstRow[isf] = new double[R];
+                    }
+                }
+            }
+            spRec = new SamplePathRecorder(spLimit, sfNodes, R, refusal);
+            spRng = (seed > 0) ? new Random(seed + SP_SEED_OFFSET) : new Random();
+            spSrcScript = new SpScript[numSources][R];
+            spSrcStart = new double[numSources][R];
+            spDone = false;
+            spHeld = null;
+        }
+
+        /** Hands the scratch trace to a recording sampler call. */
+        private PhaseTrace spTraceFill() {
+            spScratch.clear();
+            spTraced = true;
+            return spScratch;
+        }
+
+        /** Script of the draw that just returned {@code value}, from its walk, an Erlang reconstruction, or one segment. */
+        private SpScript spScriptOf(double value, RandomVariateGen gen) {
+            boolean traced = spTraced;
+            spTraced = false;
+            if (traced && spScratch.size() > 0) {
+                double tot = spScratch.total();
+                if (Math.abs(tot - value) <= 1e-9 * Math.abs(value) + 8 * Math.ulp(value)) {
+                    int n = spScratch.size();
+                    double[] cum = new double[n];
+                    int[] ph = new int[n];
+                    double acc = 0.0;
+                    for (int i = 0; i < n; i++) {
+                        acc += spScratch.holding(i);
+                        cum[i] = acc;
+                        ph[i] = spScratch.phase(i);
+                    }
+                    cum[n - 1] = value;
+                    return new SpScript(cum, ph);
+                }
+                return SpScript.single(value);
+            }
+            if (gen instanceof umontreal.ssj.randvar.ErlangGen) {
+                int k = ((umontreal.ssj.randvar.ErlangGen) gen).getK();
+                if (k > 1) {
+                    // Given their sum, the k stage times of an Erlang-k are distributed as
+                    // the spacings of k-1 uniform order statistics on [0, sum].
+                    double[] u = new double[k - 1];
+                    for (int i = 0; i < k - 1; i++) {
+                        u[i] = spRng.nextDouble();
+                    }
+                    java.util.Arrays.sort(u);
+                    double[] cum = new double[k];
+                    int[] ph = new int[k];
+                    for (int i = 0; i < k - 1; i++) {
+                        cum[i] = u[i] * value;
+                        ph[i] = i;
+                    }
+                    cum[k - 1] = value;
+                    ph[k - 1] = k - 1;
+                    return new SpScript(cum, ph);
+                }
+            }
+            return SpScript.single(value);
+        }
+
+        /** Captures the phase script of a service time just drawn at service node {@code q}. */
+        private void spCaptureService(int q, int k, double value) {
+            SpScript s = spScriptOf(value, serviceGens[q][k]);
+            spPending.add(new Object[]{q, k, s});
+        }
+
+        /** Captures the interarrival script just drawn at source {@code src}; it starts now. */
+        private void spCaptureArrival(int src, int k, double value) {
+            spSrcScript[src][k] = spScriptOf(value, arrivalGens[src][k]);
+            spSrcStart[src][k] = ssjSim.time();
+        }
+
+        /** A job of class {@code k} leaves source {@code src}. */
+        private void spSourceDeparture(int src, int k) {
+            spSrcDeps.add(new int[]{src, k});
+        }
+
+        /** A job of class {@code k} is refused at service node {@code q}. */
+        private void spDrop(int q, int k) {
+            if (spRec != null) {
+                spDrops.add(new int[]{q, k});
+            }
+        }
+
+        /** Binds a drawn script of (q, k) to a job whose drawn total is {@code expected}. */
+        private SpScript spBind(int q, int k, double expected, double now) {
+            int best = -1;
+            double bestErr = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < spPending.size(); i++) {
+                Object[] p = spPending.get(i);
+                if ((Integer) p[0] != q || (Integer) p[1] != k) {
+                    continue;
+                }
+                SpScript s = (SpScript) p[2];
+                double err = Math.abs(s.cum[s.cum.length - 1] - expected);
+                if (err < bestErr) {
+                    bestErr = err;
+                    best = i;
+                }
+            }
+            double tol = 1e-9 * Math.abs(expected) + 8 * Math.ulp(Math.abs(now) + Math.abs(expected));
+            if (best >= 0 && bestErr <= tol) {
+                SpScript s = (SpScript) spPending.remove(best)[2];
+                // The binding only fixes WHICH draw; the job's own clock decides the end.
+                s.cum[s.cum.length - 1] = Math.max(expected, s.cum.length > 1 ? s.cum[s.cum.length - 2] : 0.0);
+                return s;
+            }
+            spRec.countUnboundScript();
+            return SpScript.single(expected);
+        }
+
+        /** Snapshot of the jobs held now; {@code prev} carries the segments already reached. */
+        @SuppressWarnings("unchecked")
+        private SpSnap spSnapshot(double now, SpSnap prev) {
+            int R = numClasses;
+            SpSnap s = new SpSnap();
+            s.jobs = (List<SpJob>[]) new List<?>[numServiceNodes];
+            s.counts = new int[numServiceNodes][R];
+            java.util.IdentityHashMap<Object, SpJob> prevJobs = new java.util.IdentityHashMap<>();
+            if (prev != null) {
+                for (List<SpJob> l : prev.jobs) {
+                    if (l != null) {
+                        for (SpJob j : l) {
+                            prevJobs.put(j.key, j);
+                        }
+                    }
+                }
+            }
+            List<Customer>[] served = (List<Customer>[]) new List<?>[numServiceNodes];
+            for (Map.Entry<Customer, TrackedService> e : trackedService.entrySet()) {
+                TrackedService ts = e.getValue();
+                if (spDetail[ts.queueIdx] && ts.departure.time() >= now) {
+                    if (served[ts.queueIdx] == null) {
+                        served[ts.queueIdx] = new ArrayList<>();
+                    }
+                    served[ts.queueIdx].add(e.getKey());
+                }
+            }
+            for (int q = 0; q < numServiceNodes; q++) {
+                if (!spDetail[q]) {
+                    for (int k = 0; k < R; k++) {
+                        s.counts[q][k] = currentQueueLength[q][k];
+                    }
+                    continue;
+                }
+                List<SpJob> jobs = new ArrayList<>();
+                if (waitQueues[q] != null && !waitQueues[q].isEmpty()) {
+                    List<Customer> waiting = new ArrayList<>(waitQueues[q]);
+                    waiting.sort(waitQueues[q].comparator());
+                    for (Customer c : waiting) {
+                        SpScript sc = spScripts.get(c);
+                        if (sc == null && c.serviceTime > 0) {
+                            sc = spBind(q, c.classId, c.serviceTime, now);
+                            spScripts.put(c, sc);
+                        }
+                        jobs.add(new SpJob(c, c.classId, false, now, 0.0, 0.0, sc, 0));
+                    }
+                }
+                boolean delay = isDelayNode.get(q).booleanValue();
+                if (isPSScheduling(schedStrategies[q]) && !delay) {
+                    List<PSCustomer> ps = psJobsInService[q];
+                    double[] rates = ps.isEmpty() ? new double[0]
+                            : calculatePSRates(q, schedStrategies[q], ps, getEffectivePSServerCount(q));
+                    double dt = now - psLastUpdateTime[q];
+                    for (int i = 0; i < ps.size(); i++) {
+                        PSCustomer pc = ps.get(i);
+                        SpScript sc = spScripts.get(pc);
+                        if (sc == null) {
+                            sc = spBind(q, pc.classId, pc.totalServiceRequirement, now);
+                            spScripts.put(pc, sc);
+                        }
+                        double att = pc.totalServiceRequirement - (pc.remainingServiceWork - rates[i] * dt);
+                        SpJob pj = prevJobs.get(pc);
+                        int seg = sc.segAt(att, pj != null ? pj.seg : 0);
+                        jobs.add(new SpJob(pc, pc.classId, true, now, att, rates[i], sc, seg));
+                    }
+                } else if (served[q] != null) {
+                    List<Customer> sv = served[q];
+                    sv.sort(Comparator.comparingDouble((Customer c) -> trackedService.get(c).start)
+                            .thenComparingDouble(c -> c.orderTime)
+                            .thenComparingDouble(c -> c.systemArrivalTime)
+                            .thenComparingLong(c -> trackedService.get(c).seq));
+                    for (Customer c : sv) {
+                        TrackedService ts = trackedService.get(c);
+                        SpScript sc = spScripts.get(c);
+                        double total = ts.departure.time() - ts.start;
+                        if (sc == null) {
+                            sc = spBind(q, c.classId, total, now);
+                            spScripts.put(c, sc);
+                        }
+                        SpJob pj = prevJobs.get(c);
+                        int seg = sc.segAt(now - ts.start, (pj != null && pj.inService) ? pj.seg : 0);
+                        jobs.add(new SpJob(c, c.classId, true, ts.start, 0.0, 1.0, sc, seg));
+                    }
+                }
+                for (SpJob j : jobs) {
+                    s.counts[q][j.cls]++;
+                }
+                s.jobs[q] = jobs;
+            }
+            s.src = new SpScript[numSources][R];
+            s.srcStart = new double[numSources][R];
+            s.srcSeg = new int[numSources][R];
+            for (int src = 0; src < numSources; src++) {
+                for (int k = 0; k < R; k++) {
+                    SpScript sc = spSrcScript[src][k];
+                    s.src[src][k] = sc;
+                    s.srcStart[src][k] = spSrcStart[src][k];
+                    if (sc != null) {
+                        int from = (prev != null && prev.src[src][k] == sc) ? prev.srcSeg[src][k] : 0;
+                        s.srcSeg[src][k] = sc.segAt(now - spSrcStart[src][k], from);
+                    }
+                }
+            }
+            return s;
+        }
+
+        /** Encodes snapshot {@code s} as LINE State rows and per-class counts. */
+        private void spEncode(SpSnap s, double[][] state, double[][] aggr) {
+            int R = numClasses;
+            for (int isf = 0; isf < spStationOf.length; isf++) {
+                int ist = spStationOf[isf];
+                double[] ag = new double[R];
+                double[] row;
+                if (ist >= 0 && spSourceOf[ist] >= 0) {
+                    int src = spSourceOf[ist];
+                    int w = 1;
+                    for (int k = 0; k < R; k++) {
+                        w += spPhases[ist][k];
+                        ag[k] = Double.POSITIVE_INFINITY;
+                    }
+                    row = new double[w];
+                    row[0] = Double.POSITIVE_INFINITY;
+                    int off = 1;
+                    for (int k = 0; k < R; k++) {
+                        SpScript sc = s.src[src][k];
+                        if (sc != null) {
+                            row[off + Math.min(sc.ph[s.srcSeg[src][k]], spPhases[ist][k] - 1)] = 1.0;
+                        }
+                        off += spPhases[ist][k];
+                    }
+                } else if (ist >= 0 && spQueueOf[ist] >= 0) {
+                    int q = spQueueOf[ist];
+                    for (int k = 0; k < R; k++) {
+                        ag[k] = s.counts[q][k];
+                    }
+                    row = null;
+                    if (spDetail[q]) {
+                        List<SpJob> jobs = s.jobs[q];
+                        int nsrv = 0;
+                        for (int k = 0; k < R; k++) {
+                            nsrv += spPhases[ist][k];
+                        }
+                        double[] srv = new double[nsrv];
+                        int[] base = new int[R];
+                        for (int k = 1; k < R; k++) {
+                            base[k] = base[k - 1] + spPhases[ist][k - 1];
+                        }
+                        List<Integer> buf = new ArrayList<>();
+                        double[] mapVar = new double[R];
+                        boolean[] mapBusy = new boolean[R];
+                        for (SpJob j : jobs) {
+                            if (j.inService) {
+                                int p = Math.min(j.phase(), spPhases[ist][j.cls] - 1);
+                                srv[base[j.cls] + p] += 1.0;
+                                mapVar[j.cls] = p + 1;
+                                mapBusy[j.cls] = true;
+                            } else {
+                                buf.add(j.cls + 1);
+                            }
+                        }
+                        boolean fcfs = !isDelayNode.get(q).booleanValue() && !isPSScheduling(schedStrategies[q]);
+                        int nbuf = fcfs ? Math.max(1, buf.size()) : 0;
+                        int nvar = 0;
+                        for (int k = 0; k < R; k++) {
+                            nvar += spMapVars[q][k];
+                        }
+                        row = new double[nbuf + nsrv + nvar];
+                        // LINE FCFS buffer: head rightmost, newest leftmost, [0] when empty.
+                        for (int i = 0; i < buf.size(); i++) {
+                            row[nbuf - 1 - i] = buf.get(i);
+                        }
+                        System.arraycopy(srv, 0, row, nbuf, nsrv);
+                        int off = nbuf + nsrv;
+                        for (int k = 0; k < R; k++) {
+                            if (spMapVars[q][k] > 0) {
+                                double v = mapVar[k];
+                                if (!mapBusy[k]) {
+                                    Map_sample.MapSampler ms = serviceMapSampler[q][k];
+                                    v = (ms != null && ms.getPhase() >= 0) ? ms.getPhase() + 1 : spMapVarInit[q][k];
+                                }
+                                row[off++] = v;
+                            }
+                        }
+                    }
+                } else {
+                    row = spConstRow[isf].clone();
+                }
+                state[isf] = row;
+                aggr[isf] = ag;
+            }
+        }
+
+        private long spTakeId() {
+            Long id = spIdFifo.pollFirst();
+            return (id == null || id < 0) ? spNextId++ : id;
+        }
+
+        /**
+         * Events turning snapshot {@code a} into {@code b}, in the order DEP, ARV,
+         * DROP, START, PHASE. Types use the wire codes of MATLAB's EventType (ARV 1,
+         * DEP 2, PHASE 3, START 15, DROP 17), shared with the C++ engine.
+         */
+        private List<double[]> spDiff(SpSnap a, SpSnap b) {
+            final double ARV = 1;
+            final double DEP = 2;
+            final double PHASE = 3;
+            final double START = 15;
+            final double DROP = 17;
+            int R = numClasses;
+            List<double[]> deps = new ArrayList<>();
+            List<double[]> arvs = new ArrayList<>();
+            List<double[]> drops = new ArrayList<>();
+            List<double[]> starts = new ArrayList<>();
+            List<double[]> phases = new ArrayList<>();
+            List<java.util.IdentityHashMap<Object, SpJob>> after = new ArrayList<>();
+            // Departures first, so their ids are queued for the arrivals they become.
+            for (int q = 0; q < numServiceNodes; q++) {
+                int node = serviceNodes.get(q);
+                java.util.IdentityHashMap<Object, SpJob> bm = new java.util.IdentityHashMap<>();
+                after.add(bm);
+                if (!spDetail[q]) {
+                    for (int k = 0; k < R; k++) {
+                        for (int d = b.counts[q][k]; d < a.counts[q][k]; d++) {
+                            deps.add(new double[]{DEP, node, k, -1, 0});
+                            spIdFifo.addLast(-1L);
+                        }
+                    }
+                    continue;
+                }
+                for (SpJob j : b.jobs[q]) {
+                    bm.put(j.key, j);
+                }
+                for (SpJob j : a.jobs[q]) {
+                    if (!bm.containsKey(j.key)) {
+                        Long id = spIds.remove(j.key);
+                        spScripts.remove(j.key);
+                        long jid = (id == null) ? -1L : id;
+                        deps.add(new double[]{DEP, node, j.cls, jid, j.inService ? j.phase() + 1 : 0});
+                        spIdFifo.addLast(jid);
+                    }
+                }
+            }
+            for (int[] sd : spSrcDeps) {
+                long id = spNextId++;
+                deps.add(new double[]{DEP, sourceNodes.get(sd[0]), sd[1], id, 0});
+                spIdFifo.addLast(id);
+            }
+            for (int q = 0; q < numServiceNodes; q++) {
+                int node = serviceNodes.get(q);
+                if (!spDetail[q]) {
+                    for (int k = 0; k < R; k++) {
+                        for (int d = a.counts[q][k]; d < b.counts[q][k]; d++) {
+                            spTakeId();
+                            arvs.add(new double[]{ARV, node, k, -1, 0});
+                        }
+                    }
+                    continue;
+                }
+                java.util.IdentityHashMap<Object, SpJob> am = new java.util.IdentityHashMap<>();
+                for (SpJob j : a.jobs[q]) {
+                    am.put(j.key, j);
+                }
+                for (SpJob j : b.jobs[q]) {
+                    SpJob old = am.get(j.key);
+                    if (old == null) {
+                        long id = spTakeId();
+                        spIds.put(j.key, id);
+                        arvs.add(new double[]{ARV, node, j.cls, id, 0});
+                    }
+                    long id = spIds.get(j.key);
+                    if (j.inService && (old == null || !old.inService)) {
+                        starts.add(new double[]{START, node, j.cls, id, j.phase() + 1});
+                    } else if (j.inService && old.phase() != j.phase()) {
+                        phases.add(new double[]{PHASE, node, j.cls, id, j.phase() + 1});
+                    }
+                }
+            }
+            for (int[] dr : spDrops) {
+                drops.add(new double[]{DROP, serviceNodes.get(dr[0]), dr[1], spTakeId(), 0});
+            }
+            for (int src = 0; src < numSources; src++) {
+                for (int k = 0; k < R; k++) {
+                    SpScript sc = b.src[src][k];
+                    if (sc != null && a.src[src][k] == sc && a.srcSeg[src][k] != b.srcSeg[src][k]) {
+                        phases.add(new double[]{PHASE, sourceNodes.get(src), k, -1, sc.ph[b.srcSeg[src][k]] + 1});
+                    }
+                }
+            }
+            List<double[]> evs = new ArrayList<>(deps);
+            evs.addAll(arvs);
+            evs.addAll(drops);
+            evs.addAll(starts);
+            evs.addAll(phases);
+            return evs;
+        }
+
+        /**
+         * Event-boundary hook: records what the event that just ran changed, then,
+         * unless the run is stopping, the phase changes due before {@code tNext}.
+         *
+         * @return true when the recorder is full and the run has been stopped
+         */
+        private boolean spBoundary(boolean stopped, double tNext) {
+            double now = ssjSim.time();
+            int nsf = spStationOf.length;
+            if (spHeld == null) {
+                spHeld = spSnapshot(now, null);
+                for (List<SpJob> l : spHeld.jobs) {
+                    if (l != null) {
+                        for (SpJob j : l) {
+                            spIds.put(j.key, spNextId++);
+                        }
+                    }
+                }
+            } else {
+                SpSnap cur = spSnapshot(now, spHeld);
+                List<double[]> evs = spDiff(spHeld, cur);
+                if (!evs.isEmpty()) {
+                    double[][] st = new double[nsf][];
+                    double[][] ag = new double[nsf][];
+                    spEncode(spHeld, st, ag);
+                    spRec.addRow(now, st, ag, evs);
+                }
+                spHeld = cur;
+            }
+            spPending.clear();
+            spSrcDeps.clear();
+            spDrops.clear();
+            spIdFifo.clear();
+            if (spRec.isFull()) {
+                return spStop(stopped);
+            }
+            if (stopped) {
+                spDone = true;
+                return false;
+            }
+            // Virtual PHASE rows: scripted phase changes due before the next event.
+            final double PHASE = 3;
+            while (true) {
+                double tau = Double.POSITIVE_INFINITY;
+                for (List<SpJob> l : spHeld.jobs) {
+                    if (l != null) {
+                        for (SpJob j : l) {
+                            tau = Math.min(tau, j.nextBoundary());
+                        }
+                    }
+                }
+                for (int src = 0; src < numSources; src++) {
+                    for (int k = 0; k < numClasses; k++) {
+                        SpScript sc = spHeld.src[src][k];
+                        int sg = spHeld.srcSeg[src][k];
+                        if (sc != null && sg < sc.cum.length - 1) {
+                            tau = Math.min(tau, spHeld.srcStart[src][k] + sc.cum[sg]);
+                        }
+                    }
+                }
+                if (!(tau < tNext)) {
+                    break;
+                }
+                tau = Math.max(tau, now);
+                double[][] st = new double[nsf][];
+                double[][] ag = new double[nsf][];
+                spEncode(spHeld, st, ag);
+                List<double[]> evs = new ArrayList<>();
+                for (int q = 0; q < numServiceNodes; q++) {
+                    if (spHeld.jobs[q] == null) {
+                        continue;
+                    }
+                    int node = serviceNodes.get(q);
+                    for (SpJob j : spHeld.jobs[q]) {
+                        double tb = j.nextBoundary();
+                        if (tb <= tau) {
+                            int before = j.phase();
+                            j.seg++;
+                            while (j.nextBoundary() <= tau) {
+                                j.seg++;
+                            }
+                            if (j.phase() != before) {
+                                evs.add(new double[]{PHASE, node, j.cls, spIds.get(j.key), j.phase() + 1});
+                            }
+                        }
+                    }
+                }
+                for (int src = 0; src < numSources; src++) {
+                    for (int k = 0; k < numClasses; k++) {
+                        SpScript sc = spHeld.src[src][k];
+                        if (sc == null) {
+                            continue;
+                        }
+                        int before = sc.ph[spHeld.srcSeg[src][k]];
+                        while (spHeld.srcSeg[src][k] < sc.cum.length - 1
+                                && spHeld.srcStart[src][k] + sc.cum[spHeld.srcSeg[src][k]] <= tau) {
+                            spHeld.srcSeg[src][k]++;
+                        }
+                        if (sc.ph[spHeld.srcSeg[src][k]] != before) {
+                            evs.add(new double[]{PHASE, sourceNodes.get(src), k, -1,
+                                    sc.ph[spHeld.srcSeg[src][k]] + 1});
+                        }
+                    }
+                }
+                if (evs.isEmpty()) {
+                    continue;  // a segment boundary that kept the phase (a self-loop sojourn)
+                }
+                spRec.addRow(tau, st, ag, evs);
+                if (spRec.isFull()) {
+                    // The last row is stamped tau, later than the clock: stop the
+                    // run AT tau, so the statistics integrate the same interval
+                    // the path covers. tau < tNext, so this event runs next.
+                    spDone = true;
+                    new SpStopEvent().schedule(tau - now);
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /** Stops the run at the epoch of a sample-path row that fell between two real events. */
+        private final class SpStopEvent extends SimEvent {
+            @Override
+            public void actions() {
+                stoppingReason = "sample_path";
+                finishSimulation();
+            }
+        }
+
+        private boolean spStop(boolean alreadyStopped) {
+            spDone = true;
+            if (!alreadyStopped) {
+                stoppingReason = "sample_path";
+                finishSimulation();
+                return true;
+            }
+            return false;
+        }
+
+        /** Exports the recorded sample path into {@code res.samplePath}; a no-op when the export is off. */
+        void attachSamplePath(LDESResult res) {
+            if (spRec == null || res == null) {
+                return;
+            }
+            LDESResult.SamplePath sp = new LDESResult.SamplePath();
+            int nsf = spRec.numStateful();
+            sp.t = spRec.times();
+            sp.events = spRec.events();
+            sp.state = new Matrix[nsf];
+            sp.aggr = new Matrix[nsf];
+            sp.statefulNodes = new int[nsf];
+            sp.refusals = new String[nsf];
+            for (int isf = 0; isf < nsf; isf++) {
+                sp.state[isf] = spRec.state(isf);
+                sp.aggr[isf] = spRec.aggr(isf);
+                sp.statefulNodes[isf] = spRec.statefulNode(isf);
+                sp.refusals[isf] = spRec.detailRefusal(isf);
+            }
+            sp.phases = new Matrix(numStations, numClasses);
+            for (int i = 0; i < numStations; i++) {
+                for (int k = 0; k < numClasses; k++) {
+                    sp.phases.set(i, k, spPhases[i][k]);
+                }
+            }
+            sp.unboundScripts = spRec.unboundScripts();
+            sp.simTime = ssjSim.time();
+            res.samplePath = sp;
+        }
+
+        /** Departure of a FCFS or Delay job: drop its tracking, log it if tagged. */
+        private void logTrackedDeparture(int queueIdx, Customer customer) {
+            trackedService.remove(customer);
+            if (customer.extId >= 0) {
+                jobDepartureLog.add(new double[]{customer.extId,
+                        serviceStations.get(queueIdx), customer.classId, ssjSim.time()});
+            }
+        }
+
+        /**
+         * Job-level state at the end of the run, in the init_jobs layout, and the
+         * departure log of tagged jobs. Untagged jobs get fresh ids above the
+         * largest tag in use. A no-op unless track_jobs or init_jobs is set.
+         */
+        void attachJobState(LDESResult res) {
+            if (!trackJobs || res == null) {
+                return;
+            }
+            double now = ssjSim.time();
+            long nextId = 0L;
+            if (initJobs != null && initJobs.getNumCols() >= 8) {
+                for (int i = 0; i < initJobs.getNumRows(); i++) {
+                    nextId = Math.max(nextId, (long) initJobs.get(i, 7) + 1);
+                }
+            }
+            List<double[]> out = new ArrayList<>();
+            List<Customer> held = new ArrayList<>();
+            for (int queueIdx = 0; queueIdx < numServiceNodes; queueIdx++) {
+                int stationIdx = serviceStations.get(queueIdx);
+                int order = 0;
+                boolean any = false;
+                if (isPSScheduling(schedStrategies[queueIdx]) && !isDelayNode.get(queueIdx).booleanValue()) {
+                    updatePSRemainingWork(queueIdx, now);
+                    for (PSCustomer pc : psJobsInService[queueIdx]) {
+                        any = true;
+                        out.add(new double[]{stationIdx, pc.classId, pc.remainingServiceWork,
+                                pc.totalServiceRequirement - pc.remainingServiceWork,
+                                now - pc.queueArrivalTime, now - pc.systemArrivalTime,
+                                order++, pc.extId});
+                    }
+                } else {
+                    held.clear();
+                    for (Map.Entry<Customer, TrackedService> e : trackedService.entrySet()) {
+                        if (e.getValue().queueIdx == queueIdx) {
+                            held.add(e.getKey());
+                        }
+                    }
+                    held.sort(Comparator.comparingDouble((Customer c) -> c.orderTime));
+                    for (Customer c : held) {
+                        TrackedService ts = trackedService.get(c);
+                        if (ts.departure.time() < now) {
+                            continue; // cancelled or already fired
+                        }
+                        any = true;
+                        double residual = Math.max(ts.departure.time() - now, Double.MIN_VALUE);
+                        out.add(new double[]{stationIdx, c.classId, residual,
+                                c.presetElapsed + (now - ts.start),
+                                now - c.queueArrivalTime, now - c.systemArrivalTime,
+                                order++, c.extId});
+                    }
+                }
+                if (waitQueues[queueIdx] != null && !waitQueues[queueIdx].isEmpty()) {
+                    List<Customer> waiting = new ArrayList<>(waitQueues[queueIdx]);
+                    waiting.sort(waitQueues[queueIdx].comparator());
+                    for (Customer c : waiting) {
+                        any = true;
+                        double rem = (c.serviceTime > 0) ? c.serviceTime : -1.0;
+                        out.add(new double[]{stationIdx, c.classId, rem,
+                                (rem > 0) ? c.presetElapsed : 0.0,
+                                now - c.queueArrivalTime, now - c.systemArrivalTime,
+                                order++, c.extId});
+                    }
+                }
+                if (any) {
+                    assertJobStateSupported(queueIdx);
+                }
+            }
+            for (double[] row : out) {
+                nextId = Math.max(nextId, (long) row[7] + 1);
+            }
+            Matrix fj = new Matrix(out.size(), 8);
+            for (int i = 0; i < out.size(); i++) {
+                double[] row = out.get(i);
+                if (row[7] < 0) {
+                    row[7] = nextId++;
+                }
+                for (int j = 0; j < 8; j++) {
+                    fj.set(i, j, row[j]);
+                }
+            }
+            res.finalJobs = fj;
+            Matrix dep = new Matrix(jobDepartureLog.size(), 4);
+            for (int i = 0; i < jobDepartureLog.size(); i++) {
+                for (int j = 0; j < 4; j++) {
+                    dep.set(i, j, jobDepartureLog.get(i)[j]);
+                }
+            }
+            res.jobDepartures = dep;
+        }
+
+        /**
+         * Arm the cooperative wall-clock limits: LDESOptions.maxTime, the caller's own
+         * per-run limit. The solve-wide budget (SolverOptions.timeout) is NOT copied
+         * here: runAnalyzer arms it on the per-thread deadline stack, and
+         * {@link #wallClockExceeded()} reads what is left of it.
+         */
+        private void initializeWallClockBudget() {
+            if (options instanceof LDESOptions) {
+                this.maxTimeLimit = ((LDESOptions) options).maxTime;
+            }
+            this.simStartNanos = System.nanoTime();
+        }
+
+        /**
+         * True once either wall-clock limit is spent: the explicit maxTime, or the
+         * armed budget (amortised over 256 events). The first event always runs.
+         */
+        private boolean wallClockExceeded() {
+            if (!Double.isInfinite(maxTimeLimit) && maxTimeLimit > 0
+                    && (System.nanoTime() - simStartNanos) / 1e9 > maxTimeLimit) {
+                return true;
+            }
+            return jline.util.LineTimeout.exceeded(256);
+        }
+
+        /**
          * Initialize transient data collection structures.
          */
         @SuppressWarnings("unchecked")
         private void initializeTransient(double timeHorizon) {
-            // Target ~100 time points for smooth curves
-            int targetObservations = 100;
+            // Equally spaced observation grid over the horizon; LDESOptions.tranobs (default 1000)
+            int targetObservations = (options instanceof LDESOptions)
+                    ? ((LDESOptions) options).tranobs : LDESOptions.DEFAULT_TRAN_OBS;
             transientSamplingInterval = timeHorizon / targetObservations;
 
             transientTimes = new ArrayList<Double>();
@@ -6370,7 +9089,7 @@ public final class Solver_ssj {
                 int sourceStation = sourceStations.get(srcIdx);
                 for (int k = 0; k < numClasses; k++) {
                     if (lambdas[srcIdx][k] > 0) {
-                        TN.set(sourceStation, k, lambdas[srcIdx][k]);
+                        TN.set(sourceStation, k, sourceThroughput(srcIdx, k));
                     }
                 }
             }
@@ -6400,8 +9119,92 @@ public final class Solver_ssj {
         }
 
         // ---------------------------------------------------------------------
-        // MSER initialization (Kotlin lines 3722-3812).
+        // MSER initialization.
         // ---------------------------------------------------------------------
+
+        /** Per-place and per-join MSER-5 series, the cumulative counterparts of the queue ones. */
+        @SuppressWarnings("unchecked")
+        private void initializeMSERPlaceJoin() {
+            placeTokenTimeObservations = new List[placeNodes.size()][numClasses];
+            placeBusyObservations = new List[placeNodes.size()][numClasses];
+            for (int p = 0; p < placeNodes.size(); p++) {
+                for (int k = 0; k < numClasses; k++) {
+                    placeTokenTimeObservations[p][k] = new ArrayList<Double>();
+                    placeBusyObservations[p][k] = new ArrayList<Double>();
+                }
+            }
+            joinObservations = new List[joinStations.size()][numClasses];
+            for (int j = 0; j < joinStations.size(); j++) {
+                for (int k = 0; k < numClasses; k++) {
+                    joinObservations[j][k] = new ArrayList<double[]>();
+                }
+            }
+            systemCompletionObservations = new List[numClasses];
+            for (int k = 0; k < numClasses; k++) {
+                systemCompletionObservations[k] = new ArrayList<Integer>();
+            }
+            int nfj = (fjReleases != null) ? fjReleases.length : 0;
+            fjReleaseObservations = new List[nfj][numClasses];
+            for (int p = 0; p < nfj; p++) {
+                for (int k = 0; k < numClasses; k++) {
+                    fjReleaseObservations[p][k] = new ArrayList<Integer>();
+                }
+            }
+        }
+
+        /**
+         * Rate of a cumulative quantity over the post-warmup window: (end - value at the MSER truncation)
+         * over the time since it, as getAvgQueueLength does for queues. A place or join integral divided
+         * by getActualSimTime() alone would count the warmup in the numerator but not the denominator.
+         */
+        private double mserWindowRate(double startValue, int truncationIdx, double endValue, double simTime) {
+            if (truncationIdx >= 0) {
+                double elapsed = ssjSim.time() - observationTimes.get(truncationIdx);
+                return (elapsed > 0) ? (endValue - startValue) / elapsed : 0.0;
+            }
+            return (simTime > 0) ? endValue / simTime : 0.0;
+        }
+
+        /**
+         * Fork-join section metrics of every Fork/Join pair, or null when the model has none. FJRespT is the mean
+         * post-warmup sojourn from fork arrival to join release, FJTput the release rate over the same MSER window the
+         * Join's TN uses, and FJQLen = FJTput * FJRespT.
+         */
+        private jline.solvers.FJResult forkJoinSectionMetrics() {
+            jline.solvers.FJResult fj = jline.solvers.FJResult.zeros(sn);
+            if (fj == null || fjRespTally == null) {
+                return fj;
+            }
+            double simTime = getActualSimTime();
+            for (int p = 0; p < fj.getNumPairs() && p < fjRespTally.length; p++) {
+                for (int k = 0; k < numClasses; k++) {
+                    if (fjRespTally[p][k].numberObs() == 0) {
+                        continue;
+                    }
+                    List<Integer> obs = (fjReleaseObservations != null && p < fjReleaseObservations.length)
+                            ? fjReleaseObservations[p][k] : null;
+                    int idx = mserTruncationIndex(obs);
+                    double start = (idx >= 0) ? obs.get(idx) : 0.0;
+                    double tput = mserWindowRate(start, idx, fjReleases[p][k], simTime);
+                    double resp = fjRespTally[p][k].average();
+                    if (tput > 0 && Double.isFinite(resp)) {
+                        fj.Tput.set(p, k, tput);
+                        fj.RespT.set(p, k, resp);
+                        fj.QLen.set(p, k, tput * resp);
+                    }
+                }
+            }
+            return fj;
+        }
+
+        /** Observation index of the MSER truncation when the cumulative series obs reaches it, else -1. */
+        private int mserTruncationIndex(List<?> obs) {
+            if (!mserEnabled || obs == null || observationTimes == null) {
+                return -1;
+            }
+            int idx = mserTruncationBatch * effectiveMserBatchSize;
+            return (idx < obs.size() && idx < observationTimes.size()) ? idx : -1;
+        }
 
         /**
          * Initialize MSER-5 data collection structures.
@@ -6414,6 +9217,7 @@ public final class Solver_ssj {
 
             queueLengthObservations = new List[numServiceNodes][numClasses];
             throughputObservations = new List[numServiceNodes][numClasses];
+            arrivalObservations = new List[numServiceNodes][numClasses];
             busyTimeObservations = new List[numServiceNodes][numClasses];
             queueTimeObservations = new List[numServiceNodes][numClasses];
             blockingTimeObservations = new List[numServiceNodes][numClasses];
@@ -6422,6 +9226,7 @@ public final class Solver_ssj {
                 for (int k = 0; k < numClasses; k++) {
                     queueLengthObservations[q][k] = new ArrayList<Double>();
                     throughputObservations[q][k] = new ArrayList<Integer>();
+                    arrivalObservations[q][k] = new ArrayList<Integer>();
                     busyTimeObservations[q][k] = new ArrayList<Double>();
                     queueTimeObservations[q][k] = new ArrayList<Double>();
                     blockingTimeObservations[q][k] = new ArrayList<Double>();
@@ -6432,6 +9237,7 @@ public final class Solver_ssj {
                     placeCompletionObservations[p][k] = new ArrayList<Integer>();
                 }
             }
+            initializeMSERPlaceJoin();
             observationTimes = new ArrayList<Double>();
 
             // Initialize MSER tracking arrays
@@ -6452,6 +9258,7 @@ public final class Solver_ssj {
 
             queueLengthObservations = new List[numServiceNodes][numClasses];
             throughputObservations = new List[numServiceNodes][numClasses];
+            arrivalObservations = new List[numServiceNodes][numClasses];
             busyTimeObservations = new List[numServiceNodes][numClasses];
             queueTimeObservations = new List[numServiceNodes][numClasses];
             blockingTimeObservations = new List[numServiceNodes][numClasses];
@@ -6460,6 +9267,7 @@ public final class Solver_ssj {
                 for (int k = 0; k < numClasses; k++) {
                     queueLengthObservations[q][k] = new ArrayList<Double>();
                     throughputObservations[q][k] = new ArrayList<Integer>();
+                    arrivalObservations[q][k] = new ArrayList<Integer>();
                     busyTimeObservations[q][k] = new ArrayList<Double>();
                     queueTimeObservations[q][k] = new ArrayList<Double>();
                     blockingTimeObservations[q][k] = new ArrayList<Double>();
@@ -6470,6 +9278,7 @@ public final class Solver_ssj {
                     placeCompletionObservations[p][k] = new ArrayList<Integer>();
                 }
             }
+            initializeMSERPlaceJoin();
             observationTimes = new ArrayList<Double>();
 
             // Initialize MSER tracking arrays
@@ -6488,8 +9297,13 @@ public final class Solver_ssj {
             String tranfilter = (ldesOptions != null) ? ldesOptions.tranfilter : "mser5";
             effectiveMserBatchSize = (ldesOptions != null)
                     ? ldesOptions.mserbatch : LDESOptions.DEFAULT_MSER_BATCH;
-            effectiveWarmupFraction = (ldesOptions != null)
-                    ? ldesOptions.warmupfrac : LDESOptions.DEFAULT_WARMUP_FRAC;
+            // The warmup fraction belongs to the FIXED filter alone: under
+            // `none` nothing is discarded and under `mser5` MSER picks the cut,
+            // so warmupfrac is read only when tranfilter is `fixed`, as the
+            // native engine reads it.
+            fixedWarmupEnabled = "fixed".equals(tranfilter);
+            effectiveWarmupFraction = !fixedWarmupEnabled ? 0.0
+                    : (ldesOptions != null) ? ldesOptions.warmupfrac : LDESOptions.DEFAULT_WARMUP_FRAC;
 
             // Derive mserEnabled from tranfilter
             mserEnabled = "mser5".equals(tranfilter);
@@ -6592,9 +9406,9 @@ public final class Solver_ssj {
                 finishSimulation();
                 return;
             }
-            // Cooperative wall-clock time budget (LDESOptions.maxTime, seconds).
-            if (!Double.isInfinite(maxTimeLimit) && maxTimeLimit > 0
-                    && (System.nanoTime() - simStartNanos) / 1e9 > maxTimeLimit) {
+            // Cooperative wall-clock time budget (LDESOptions.maxTime or the armed
+            // options.timeout, seconds).
+            if (totalSimEvents > 1 && wallClockExceeded()) {
                 stoppingReason = "max_time";
                 finishSimulation();
             }
@@ -6610,26 +9424,37 @@ public final class Solver_ssj {
             if (initializing) {
                 return;
             }
+            // A new completion closes the previous observation's event.
+            systemObservationOpen = false;
             totalEventCount++;
 
             // Cooperative wall-clock time budget (LDESOptions.maxTime /
             // SolverOptions.timeout, seconds). Checked every event so the
             // simulation stops promptly once the budget is exceeded.
-            if (!Double.isInfinite(maxTimeLimit) && maxTimeLimit > 0
-                    && (System.nanoTime() - simStartNanos) / 1e9 > maxTimeLimit) {
+            if (totalEventCount > 1 && wallClockExceeded()) {
                 stoppingReason = "max_time";
                 finishSimulation();
                 return;
             }
 
             // Handle warmup completion (non-MSER mode)
-            if (!mserEnabled && !warmupDone && totalEventCount >= warmupEventThreshold) {
+            if (!mserEnabled && !warmupDone && (totalEventCount >= warmupEventThreshold
+                    || (hasWarmupDeadline && System.nanoTime() >= warmupDeadlineNanos))) {
                 resetStatistics();
                 warmupDone = true;
+                warmupEventCount = totalEventCount;
+                if (observationsEnabled) {
+                    // The series restarts with the statistics, so the intervals
+                    // read the measured window only.
+                    initializeMSEREventBased(this.maxEvents);
+                    lastMserEventCount = totalEventCount;
+                    lastMserSampleTime = ssjSim.time();
+                }
             }
 
             // Handle MSER sampling
-            if (mserEnabled && (totalEventCount - lastMserEventCount) >= mserEventInterval) {
+            if ((mserEnabled || observationsEnabled)
+                    && (totalEventCount - lastMserEventCount) >= mserEventInterval) {
                 collectMSERSample();
                 lastMserEventCount = totalEventCount;
             }
@@ -6646,7 +9471,9 @@ public final class Solver_ssj {
                     hasConverged = true;
                     stoppingReason = "convergence";
                     if (options.verbose == VerboseLevel.STD || options.verbose == VerboseLevel.DEBUG) {
-                        System.out.println();
+                        if (showProgress() && lastProgressEventCount > 0L) {
+                            System.out.println();
+                        }
                         System.out.println("LDES: Convergence detected at event " + totalEventCount);
                     }
                     finishSimulation();
@@ -6658,7 +9485,7 @@ public final class Solver_ssj {
             long progressInterval = maxEvents / 50;
             if (progressInterval > 0
                     && (totalEventCount - lastProgressEventCount) >= progressInterval) {
-                if (options.verbose == VerboseLevel.STD || options.verbose == VerboseLevel.DEBUG) {
+                if (showProgress()) {
                     if (lastProgressEventCount == 0L) {
                         System.out.printf("LDES events: %6d ", totalEventCount);
                         System.out.flush();
@@ -6757,6 +9584,7 @@ public final class Solver_ssj {
                         queueLengthObservations[qIdx][k].add((double) effectiveQueueLength);
                     }
                     throughputObservations[qIdx][k].add(completedCustomers[qIdx][k]);
+                    arrivalObservations[qIdx][k].add(arrivedCustomers[qIdx][k]);
                     busyTimeObservations[qIdx][k].add(totalBusyTime[qIdx][k]);
                     queueTimeObservations[qIdx][k].add(totalQueueTime[qIdx][k]);
                     blockingTimeObservations[qIdx][k].add(totalBlockingTime[qIdx][k]);
@@ -6768,10 +9596,83 @@ public final class Solver_ssj {
                 for (int k = 0; k < numClasses; k++) {
                     placeCompletionObservations[placeListIdx][k]
                             .add(placeCompletions[placeListIdx][k]);
+                    // integrals are flushed lazily, so add the open interval without mutating them
+                    placeTokenTimeObservations[placeListIdx][k].add(totalPlaceTokenTime[placeListIdx][k]
+                            + placeTokens[placeListIdx][k] * (currentTime - lastPlaceUpdateTime[placeListIdx])
+                            + placeTransitTokenTime[placeListIdx][k]
+                            + placeTokensInTransit[placeListIdx][k] * (currentTime - lastPlaceTransitUpdateTime[placeListIdx]));
+                    placeBusyObservations[placeListIdx][k].add(totalPlaceBusyTime[placeListIdx][k]
+                            + currentPlaceInService[placeListIdx][k] * (currentTime - lastPlaceBusyUpdateTime[placeListIdx]));
                 }
+            }
+            for (int joinListIdx = 0; joinListIdx < joinStations.size(); joinListIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    joinObservations[joinListIdx][k].add(new double[]{
+                            totalJoinQueueTime[joinListIdx][k] + currentJoinQueueLength[joinListIdx][k]
+                                    * (currentTime - lastJoinUpdateTime[joinListIdx][k]),
+                            joinCompletions[joinListIdx][k], arrivedAtJoin[joinListIdx][k],
+                            droppedByJoin[joinListIdx][k]});
+                }
+            }
+            if (fjReleases != null && fjReleaseObservations != null) {
+                for (int p = 0; p < fjReleases.length && p < fjReleaseObservations.length; p++) {
+                    for (int k = 0; k < numClasses; k++) {
+                        fjReleaseObservations[p][k].add(fjReleases[p][k]);
+                    }
+                }
+            }
+            if (systemCompletionObservations != null && systemCompletedCustomers != null) {
+                for (int k = 0; k < numClasses; k++) {
+                    systemCompletionObservations[k].add(systemCompletedCustomers[k]);
+                }
+                systemObservationOpen = true;
             }
 
             lastMserSampleTime = currentTime;
+        }
+
+        /**
+         * Count one system departure of class k. When the MSER observation of the
+         * current completion event has already been taken (systemObservationOpen,
+         * same simulated instant), the departure belongs to that event and is folded
+         * into the observation as well; see systemObservationOpen.
+         */
+        /** The class a system completion is credited to: the passage's entry class, else the current one. */
+        private int entryOf(int entryClass, int classId) {
+            return (entryClass >= 0 && entryClass < numClasses) ? entryClass : classId;
+        }
+
+        private void countSystemCompletion(int k) {
+            systemCompletedCustomers[k]++;
+            if (systemObservationOpen && systemCompletionObservations != null
+                    && ssjSim.time() == lastMserSampleTime) {
+                List<Integer> o = systemCompletionObservations[k];
+                if (!o.isEmpty()) {
+                    o.set(o.size() - 1, Integer.valueOf(o.get(o.size() - 1).intValue() + 1));
+                }
+            }
+        }
+
+        /**
+         * Count one completion of class k at queueIdx made DOWNSTREAM of the
+         * completion event in progress, i.e. while its job is routed (a REPLY
+         * answering its call). When that event's MSER observation has already
+         * been taken, the completion belongs to the event and is folded into
+         * it, as countSystemCompletion folds a sink departure: the snapshot
+         * then counts the station's completions up to and including the
+         * observation event, as the native engine's end-of-event observation
+         * does. Left out, the reply's TN read one completion more than the
+         * calls it answers whenever MSER truncated at a callee departure.
+         */
+        private void countInEventCompletion(int queueIdx, int k) {
+            completedCustomers[queueIdx][k]++;
+            if (systemObservationOpen && throughputObservations != null
+                    && ssjSim.time() == lastMserSampleTime) {
+                List<Integer> o = throughputObservations[queueIdx][k];
+                if (o != null && !o.isEmpty()) {
+                    o.set(o.size() - 1, Integer.valueOf(o.get(o.size() - 1).intValue() + 1));
+                }
+            }
         }
 
         /**
@@ -6836,7 +9737,11 @@ public final class Solver_ssj {
                     // Response time batch mean
                     int respTimeCount = currentBatchRespTimeCount[qIdx][k];
                     double avgRespTime;
-                    if (respTimeCount > 0) {
+                    if (lostUnserved(qIdx, k)) {
+                        // Same QN/TN definition as getAvgResponseTime, batch by batch
+                        int done = completedCustomers[qIdx][k] - batchStartCompletions[qIdx][k];
+                        avgRespTime = (done > 0) ? avgQueueLength * batchDuration / done : 0.0;
+                    } else if (respTimeCount > 0) {
                         avgRespTime = currentBatchRespTimeSum[qIdx][k] / respTimeCount;
                     } else {
                         // Fallback: use overall average if available
@@ -6893,6 +9798,15 @@ public final class Solver_ssj {
         /**
          * Finish the simulation - called when max events reached.
          */
+        /**
+         * The backspace-driven event counter is for an interactive terminal: piped or captured output (a log, a test, the
+         * manuals' listings) would receive every intermediate count as text, so it is shown only on a console.
+         */
+        private boolean showProgress() {
+            return (options.verbose == VerboseLevel.STD || options.verbose == VerboseLevel.DEBUG)
+                    && System.console() != null;
+        }
+
         private void finishSimulation() {
             // Final update of queue and busy statistics
             for (int qIdx = 0; qIdx < numServiceNodes; qIdx++) {
@@ -6923,7 +9837,7 @@ public final class Solver_ssj {
             // Close Logger file writers
             closeLoggers();
 
-            if (options.verbose == VerboseLevel.STD || options.verbose == VerboseLevel.DEBUG) {
+            if (showProgress() && lastProgressEventCount > 0L) {
                 // Print final event count before newline
                 System.out.printf("\b\b\b\b\b\b\b %6d", totalEventCount);
                 System.out.println();
@@ -7035,42 +9949,7 @@ public final class Solver_ssj {
          * Get t-distribution critical value for given alpha and degrees of freedom.
          */
         private double getTCriticalValue(double alpha, int df) {
-            // Common t-critical values for two-tailed test
-            double halfAlpha = alpha / 2.0;
-
-            // For large df (>30), t approaches normal distribution
-            if (df > 30) {
-                if (halfAlpha <= 0.005) return 2.576;  // 99% CI
-                if (halfAlpha <= 0.025) return 1.96;   // 95% CI
-                if (halfAlpha <= 0.05) return 1.645;   // 90% CI
-                return 1.28;                            // 80% CI
-            }
-
-            // Table values for smaller df (95% CI values)
-            Map<Integer, Double> t95 = new HashMap<Integer, Double>();
-            t95.put(1, 12.71); t95.put(2, 4.30); t95.put(3, 3.18); t95.put(4, 2.78); t95.put(5, 2.57);
-            t95.put(6, 2.45); t95.put(7, 2.36); t95.put(8, 2.31); t95.put(9, 2.26); t95.put(10, 2.23);
-            t95.put(11, 2.20); t95.put(12, 2.18); t95.put(13, 2.16); t95.put(14, 2.14); t95.put(15, 2.13);
-            t95.put(16, 2.12); t95.put(17, 2.11); t95.put(18, 2.10); t95.put(19, 2.09); t95.put(20, 2.09);
-            t95.put(25, 2.06); t95.put(30, 2.04);
-
-            // For 95% CI (most common case)
-            if (halfAlpha >= 0.02 && halfAlpha <= 0.03) {
-                Double v = t95.get(df);
-                if (v != null) return v;
-                v = t95.get(Math.min(df, 30));
-                return (v != null) ? v : 2.0;
-            }
-
-            // Rough scaling for other confidence levels
-            Double baseTBoxed = t95.get(df);
-            if (baseTBoxed == null) {
-                baseTBoxed = t95.get(Math.min(df, 30));
-            }
-            double baseT = (baseTBoxed != null) ? baseTBoxed : 2.0;
-            if (halfAlpha <= 0.005) return baseT * 1.32;  // 99% CI
-            if (halfAlpha <= 0.05) return baseT * 0.84;   // 90% CI
-            return baseT * 0.65;                           // 80% CI
+            return Solver_ssj.getTCriticalValue(1.0 - alpha, df);
         }
 
         /**
@@ -7090,12 +9969,6 @@ public final class Solver_ssj {
                     finalQNCI[qIdx][k] = qResult.getLeft();
                     finalQNRelPrec[qIdx][k] = qResult.getRight();
 
-                    // Utilization CI
-                    jline.util.Pair<Double, Double> uResult = computeCIForMetric(
-                            utilBatchMeans[qIdx][k], alpha);
-                    finalUNCI[qIdx][k] = uResult.getLeft();
-                    finalUNRelPrec[qIdx][k] = uResult.getRight();
-
                     // Response time CI
                     jline.util.Pair<Double, Double> rResult = computeCIForMetric(
                             respTimeBatchMeans[qIdx][k], alpha);
@@ -7107,6 +9980,21 @@ public final class Solver_ssj {
                             throughputBatchMeans[qIdx][k], alpha);
                     finalTNCI[qIdx][k] = tResult.getLeft();
                     finalTNRelPrec[qIdx][k] = tResult.getRight();
+
+                    // Utilization CI: the throughput CI carried through MATLAB's law U = T*S/c, as the
+                    // OBM path (computeOBMConfidenceIntervals) and the native engine's u_law do. Until
+                    // 2026-11-14 this path batched the measured busy integral instead, so the same run
+                    // reported a different UNCI depending on whether convergence or OBM produced it.
+                    double muU = mus[qIdx][k];
+                    double capU = getUtilizationLawCapacity(qIdx, k);
+                    if (muU > 0 && muU < Double.MAX_VALUE && capU > 0) {
+                        finalUNCI[qIdx][k] = finalTNCI[qIdx][k] / (muU * capU);
+                        double uMean = getUtilization(qIdx, k);
+                        finalUNRelPrec[qIdx][k] = (uMean != 0.0) ? finalUNCI[qIdx][k] / Math.abs(uMean) : 0.0;
+                    } else {
+                        finalUNCI[qIdx][k] = 0.0;
+                        finalUNRelPrec[qIdx][k] = 0.0;
+                    }
                 }
             }
         }
@@ -7196,8 +10084,14 @@ public final class Solver_ssj {
                             queueLengthObservations[qIdx][k].add((double) effectiveQueueLength);
                         }
                         throughputObservations[qIdx][k].add(completedCustomers[qIdx][k]);
+                        arrivalObservations[qIdx][k].add(arrivedCustomers[qIdx][k]);
                         busyTimeObservations[qIdx][k].add(totalBusyTime[qIdx][k]);
                         blockingTimeObservations[qIdx][k].add(totalBlockingTime[qIdx][k]);
+                    }
+                }
+                if (systemCompletionObservations != null && systemCompletedCustomers != null) {
+                    for (int k = 0; k < numClasses; k++) {
+                        systemCompletionObservations[k].add(systemCompletedCustomers[k]);
                     }
                 }
                 lastMserSampleTime = currentTime;
@@ -7210,8 +10104,8 @@ public final class Solver_ssj {
         }
 
         // ---------------------------------------------------------------------
-        // Container for OBM confidence-interval results (Kotlin: CIResults).
-        // The full implementation lives in PART 4+.
+        // Container for OBM confidence-interval results (CIResults).
+        // Implemented below.
         // ---------------------------------------------------------------------
 
         private static final class CIResults {
@@ -7234,8 +10128,7 @@ public final class Solver_ssj {
         }
 
         // ---------------------------------------------------------------------
-        // Forward-reference stubs for helpers translated in PART 4+ (Kotlin
-        // lines 4500+).  The PART 3 code above calls into these.
+        // Helpers called by the code above, implemented below.
         // ---------------------------------------------------------------------
 
         /**
@@ -7315,12 +10208,12 @@ public final class Solver_ssj {
                                     if (stats != null) {
                                         double tCrit = getTCriticalValueInternal(confintLevel, stats.df);
                                         TNCI.set(serviceStation, k, tCrit * stats.stdError);
-                                        // Utilization CI: convert throughput CI using service rate
+                                        // Utilization CI: the throughput CI through MATLAB's law U = T*S/c
                                         double mu = mus[svcIdx][k];
-                                        if (mu > 0 && mu < Double.MAX_VALUE) {
-                                            int nServers = (int) sn.nservers.get(serviceStations.get(svcIdx));
+                                        double cap = getUtilizationLawCapacity(svcIdx, k);
+                                        if (mu > 0 && mu < Double.MAX_VALUE && cap > 0) {
                                             UNCI.set(serviceStation, k,
-                                                    (tCrit * stats.stdError) / (mu * nServers));
+                                                    (tCrit * stats.stdError) / (mu * cap));
                                         }
                                     }
                                 }
@@ -7334,7 +10227,17 @@ public final class Solver_ssj {
                             && k < responseTimeTally[svcIdx].length
                             && responseTimeTally[svcIdx][k] != null) {
                         Tally tally = responseTimeTally[svcIdx][k];
-                        if (tally.numberObs() > 30) {
+                        if (lostUnserved(svcIdx, k)) {
+                            // RN = QN/TN here (getAvgResponseTime), so propagate the QN and
+                            // TN half-widths by the delta method, not the served-job tally.
+                            double q = getAvgQueueLength(svcIdx, k);
+                            double t = getThroughput(svcIdx, k);
+                            if (q > 0 && t > 0) {
+                                double rq = QNCI.get(serviceStation, k) / q;
+                                double rt = TNCI.get(serviceStation, k) / t;
+                                RNCI.set(serviceStation, k, (q / t) * Math.sqrt(rq * rq + rt * rt));
+                            }
+                        } else if (tally.numberObs() > 30) {
                             double stdErr = tally.standardDeviation() / Math.sqrt((double) tally.numberObs());
                             double tCrit = getTCriticalValueInternal(confintLevel, tally.numberObs() - 1);
                             RNCI.set(serviceStation, k, tCrit * stdErr);
@@ -7343,7 +10246,8 @@ public final class Solver_ssj {
                 }
             }
 
-            // WNCI = RNCI (residence time same as response time for single-visit)
+            // Provisional WNCI = RNCI: SolverLDES.getAvg rescales it by WN/RN once
+            // WN (= RN*V/Vref) has been derived, so multi-visit stations are right.
             for (int i = 0; i < numStations; i++) {
                 for (int k = 0; k < numClasses; k++) {
                     WNCI.set(i, k, RNCI.get(i, k));
@@ -7361,40 +10265,10 @@ public final class Solver_ssj {
          * @return Critical value from t-distribution
          */
         private double getTCriticalValueInternal(double confintLevel, int df) {
-            // Lookup based on confidence level directly for better precision
-            double[] tTable95 = new double[]{
-                12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
-                2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
-                2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
-            };
-            double[] tTable90 = new double[]{
-                6.314, 2.920, 2.353, 2.132, 2.015, 1.943, 1.895, 1.860, 1.833, 1.812,
-                1.796, 1.782, 1.771, 1.761, 1.753, 1.746, 1.740, 1.734, 1.729, 1.725,
-                1.721, 1.717, 1.714, 1.711, 1.708, 1.706, 1.703, 1.701, 1.699, 1.697
-            };
-            double[] tTable99 = new double[]{
-                63.657, 9.925, 5.841, 4.604, 4.032, 3.707, 3.499, 3.355, 3.250, 3.169,
-                3.106, 3.055, 3.012, 2.977, 2.947, 2.921, 2.898, 2.878, 2.861, 2.845,
-                2.831, 2.819, 2.807, 2.797, 2.787, 2.779, 2.771, 2.763, 2.756, 2.750
-            };
-
-            // Table index is df - 1 (df=1 is at index 0)
-            int tableIdx = Math.min(df, 30) - 1;
-            if (tableIdx < 0) return 1.96; // Fallback to z-value
-
-            // Select table based on confidence level (checking higher confidence first)
-            if (confintLevel >= 0.99) {
-                return tableIdx < tTable99.length ? tTable99[tableIdx] : 2.576;
-            } else if (confintLevel >= 0.95) {
-                return tableIdx < tTable95.length ? tTable95[tableIdx] : 1.96;
-            } else if (confintLevel >= 0.90) {
-                return tableIdx < tTable90.length ? tTable90[tableIdx] : 1.645;
-            } else {
-                return 1.96; // Default to 95% CI z-value
-            }
+            return Solver_ssj.getTCriticalValue(confintLevel, df);
         }
 
-        /** Average queue length (per-class). Kotlin line 13038. */
+        /** Average queue length (per-class). */
         private double getAvgQueueLength(int queueIdx, int classId) {
             // Use MSER-5 truncated cumulative queue time if available. The
             // estimate must stay time-weighted: MSER samples are event-spaced,
@@ -7427,15 +10301,37 @@ public final class Solver_ssj {
             return 0.0;
         }
 
-        /** Per-class per-server utilization. Kotlin line 13126. */
+        /**
+         * The capacity c in the utilization law U = T/(mu*c) that {@link #getUtilization} reads a row against: the
+         * global-dependence peak at a delay (1 without one), the peak scaling at a dependent station, else the
+         * server count of the whole bank (all pools). It carries TNCI into UNCI, as the native engine's {@code u_law} does.
+         */
+        private double getUtilizationLawCapacity(int queueIdx, int classId) {
+            if (isDelayNode.get(queueIdx)) {
+                return (hasGd && gdPeaks != null && classId >= 0) ? gdPeaks[queueIdx][classId] : 1.0;
+            }
+            double peakScaling = getPeakScaling(queueIdx, classId);
+            if (peakScaling > 0) {
+                return peakScaling;
+            }
+            return getBankServerCount(queueIdx, classId);
+        }
+
+        /** Per-class per-server utilization. */
         private double getUtilization(int queueIdx, int classId) {
             // For Delay nodes (infinite servers), utilization = traffic intensity = λ/μ
             if (isDelayNode.get(queueIdx)) {
+                // A GLOBAL DEPENDENCE RE-TIMES THE THINK TIME TOO, so its declared
+                // peak normalizes this row as well: solver_ctmc_analyzer runs the
+                // T/(mu*peak) division over EVERY station once a handle is present,
+                // and a delay left at T/mu would disagree with it by that factor.
+                double gdPeak = (hasGd && gdPeaks != null && classId >= 0)
+                        ? gdPeaks[queueIdx][classId] : 1.0;
                 double mu = mus[queueIdx][classId];
                 if (mu > 0 && mu < Double.MAX_VALUE) {
-                    return getThroughput(queueIdx, classId) / mu;
+                    return getThroughput(queueIdx, classId) / (mu * gdPeak);
                 }
-                return getAvgQueueLength(queueIdx, classId);
+                return getAvgQueueLength(queueIdx, classId) / gdPeak;
             }
             // Load-dependent / class-dependent stations: the scaling multiplies the
             // nominal service rate, so the station's capacity is max_n scaling(n) in
@@ -7447,15 +10343,27 @@ public final class Solver_ssj {
             // against the measured throughput and normalize by the peak scaling,
             // matching solver_ncld (max(lldscaling(ist,:))) and solver_nc_conv. The
             // delay branch above likewise prefers T/mu over the busy-time tally.
-            double peakScaling = getPeakScaling(queueIdx);
+            double peakScaling = getPeakScaling(queueIdx, classId);
             if (peakScaling > 0) {
                 double muLd = mus[queueIdx][classId];
                 if (muLd > 0 && muLd < Double.MAX_VALUE) {
                     return getThroughput(queueIdx, classId) / (muLd * peakScaling);
                 }
             }
-            // Per-server Utilization = (busy time + blocking time) / (simTime * compatibleServers)
-            int compatibleServers = getCompatibleServerCount(queueIdx, classId);
+            // A station that RE-SERVED a job under RSRD reports the utilization law
+            // T*E[S]/peak for every class, MATLAB SolverCTMC's figure (closed tandem
+            // 0.7852463, open 0.5) and the native engine's rsrd_reserved branch: the
+            // busy integral counts each re-served attempt as work and reads P(busy)
+            // instead (0.8457 / 0.5926). The UN CI already follows this law.
+            if (rsrdReserved != null && queueIdx < rsrdReserved.length && rsrdReserved[queueIdx]) {
+                double muRs = mus[queueIdx][classId];
+                int peakRs = getBankServerCount(queueIdx, classId);
+                if (muRs > 0 && muRs < Double.MAX_VALUE && peakRs > 0) {
+                    return getThroughput(queueIdx, classId) / (muRs * peakRs);
+                }
+            }
+            // Per-server Utilization = (busy time + blocking time) / (simTime * bankServers)
+            int bankServers = getBankServerCount(queueIdx, classId);
             double blockingTime = 0.0;
             if (totalBlockingTime != null
                     && queueIdx < totalBlockingTime.length
@@ -7475,7 +10383,7 @@ public final class Solver_ssj {
                     double startTime = observationTimes.get(truncationIdx);
                     double endTime = ssjSim.time();
                     double elapsed = endTime - startTime;
-                    if (elapsed > 0 && compatibleServers > 0) {
+                    if (elapsed > 0 && bankServers > 0) {
                         double startBlocking = 0.0;
                         if (blockingTimeObservations != null
                                 && queueIdx < blockingTimeObservations.length
@@ -7485,21 +10393,56 @@ public final class Solver_ssj {
                             startBlocking = blockingTimeObservations[queueIdx][classId].get(truncationIdx);
                         }
                         return ((endBusy - startBusy) + (blockingTime - startBlocking))
-                                / (elapsed * compatibleServers);
+                                / (elapsed * bankServers);
                     }
                 }
             }
             // Fallback
             double simTime = getActualSimTime();
-            if (simTime > 0 && compatibleServers > 0) {
+            if (simTime > 0 && bankServers > 0) {
                 return (totalBusyTime[queueIdx][classId] + blockingTime)
-                        / (simTime * compatibleServers);
+                        / (simTime * bankServers);
             }
             return 0.0;
         }
 
-        /** Average response time. Kotlin line 13183. */
+        /**
+         * True when class-k jobs left this station WITHOUT completing service, by
+         * reneging or by removal under a NEGATIVE/CATASTROPHE signal. The response
+         * time tally only sees the jobs that completed, a biased subset, so such a
+         * station reports RN by Little's law instead (see getAvgResponseTime).
+         * A REPETITIVE SERVICE (RSRD) has the opposite defect and the same cure:
+         * every re-served attempt was tallied as a sojourn ending at the attempt,
+         * so the tally holds partial visits beside the whole ones and reads short
+         * (closed tandem, exact CTMC RN 1.1314 at the re-serving station against a
+         * tally of 1.112), while QN/TN is the visit the analytic solvers define.
+         */
+        private boolean lostUnserved(int queueIdx, int classId) {
+            return renegedCustomers[queueIdx][classId] > 0
+                    || signalRemovedCustomers[queueIdx][classId] > 0
+                    || reServedCustomers[queueIdx][classId] > 0;
+        }
+
+        /**
+         * Average response time.
+         *
+         * <p>RN is QN/TN with TN the completion throughput, the definition of the
+         * analytic solvers (CTMC, SSA, AG, and MATLAB's solver_ctmc_avg_from_pi). Where
+         * every job completes, the sojourn tally estimates the same quantity and is
+         * used. Where jobs are lost unserved it does not: on the M/M/1 G-queue
+         * (lambda+ 0.5, lambda- 0.2, mu 1) the tally of served jobs gives ~1.476 against
+         * QN/TN = 1.7143, so RN is taken from QN/TN there. A removal signal class is
+         * annihilated on arrival and never resides, so its RN is 0 rather than the
+         * M/M/1 fallback below.
+         */
         private double getAvgResponseTime(int queueIdx, int classId) {
+            if (isNegativeSignal[classId] || isCatastropheSignal[classId]) {
+                return 0.0;
+            }
+            if (lostUnserved(queueIdx, classId)) {
+                double tput = getThroughput(queueIdx, classId);
+                return (tput > 0) ? getAvgQueueLength(queueIdx, classId) / tput : 0.0;
+            }
             if (responseTimeTally[queueIdx][classId].numberObs() > 0) {
                 return responseTimeTally[queueIdx][classId].average();
             }
@@ -7519,7 +10462,72 @@ public final class Solver_ssj {
             return 0.0;
         }
 
-        /** Per-class throughput at queueIdx. Kotlin line 13194. */
+        /**
+         * The Source row of TN for one (source, class): JOBS per unit time.
+         *
+         * `lambdas` is `sn.rates`, i.e. 1/mean of the arrival process, which is the
+         * EPOCH rate and is the SAME value for every class bound to one marked
+         * process. Two corrections turn it into the row the table needs, and both
+         * matter for the same reason: this row is ANALYTIC while every other row is
+         * counted, so a Source row on a different footing from the stations
+         * downstream does not balance against them.
+         *
+         * <p>PER MARK. A marked process is one stream shared by K classes, so mark k
+         * gets its own rate rather than the aggregate K times over. `sn.rates`
+         * already does this for MMAP and MPH (`refreshRates` splits an
+         * `instanceof MarkedMAP`), but NOT for the SCHEDULE families, which are
+         * standalone classes outside that hierarchy, so without this an MMAPt
+         * Source would report the aggregate for every mark.
+         *
+         * <p>PER JOB. A batch epoch is one EVENT and b JOBS. A BMMAPt reports
+         * `sum_b b * theta * D_(c,b) * e` per mark, which is what the counted
+         * throughput at the station downstream converges to. A plain BMAP keeps
+         * reporting its epoch rate, which is what `sn.rates` holds and what MATLAB
+         * and the other solvers have always read from it.
+         */
+        private double sourceThroughput(int srcIdx, int classId) {
+            final double nominal = lambdas[srcIdx][classId];
+            // Source.setArrivalBatch: each epoch releases a batch, so the JOB rate is the epoch rate times the mean
+            // batch size (the native engine and the station downstream count jobs; this row reported epochs)
+            if (sn.arrivalbatch != null && classId < sn.arrivalbatch.size() && sn.arrivalbatch.get(classId) != null) {
+                double mb = sn.arrivalbatch.get(classId).getMean();
+                if (Double.isFinite(mb) && mb > 0) {
+                    return nominal * mb;
+                }
+            }
+            if (srcIdx >= sourceStations.size()) {
+                return nominal;
+            }
+            jline.lang.nodes.Station st = sn.stations.get(sourceStations.get(srcIdx));
+            if (!(st instanceof jline.lang.nodes.Source)) {
+                return nominal;
+            }
+            jline.lang.nodes.Source src = (jline.lang.nodes.Source) st;
+            List<JobClass> marked = src.getMarkedClasses();
+            if (marked == null) {
+                return nominal;
+            }
+            int mark = marked.indexOf(sn.jobclasses.get(classId));
+            if (mark < 0) {
+                return nominal;
+            }
+            jline.lang.processes.Distribution d =
+                    src.getArrivalDistribution(sn.jobclasses.get(classId));
+            double[] lam = null;
+            if (d instanceof jline.lang.processes.BMMAPt) {
+                lam = ((jline.lang.processes.BMMAPt) d).getTimeAverageMarkJobRates();
+            } else if (d instanceof jline.lang.processes.MMAPt) {
+                lam = ((jline.lang.processes.MMAPt) d).getTimeAverageMarkRates();
+            } else if (d instanceof jline.lang.processes.MPHt) {
+                lam = ((jline.lang.processes.MPHt) d).getTimeAverageMarkRates();
+            }
+            if (lam != null && mark < lam.length) {
+                return lam[mark];
+            }
+            return nominal;
+        }
+
+        /** Per-class throughput at queueIdx. */
         private double getThroughput(int queueIdx, int classId) {
             // Use MSER-5 truncated throughput if available
             if (mserEnabled && throughputObservations != null && observationTimes != null
@@ -7547,7 +10555,7 @@ public final class Solver_ssj {
             return 0.0;
         }
 
-        /** System throughput per class. Kotlin line 13234. */
+        /** System throughput per class. */
         private double getSystemThroughput(int classId) {
             double simTime = getActualSimTime();
             if (simTime > 0) {
@@ -7556,7 +10564,7 @@ public final class Solver_ssj {
             return 0.0;
         }
 
-        /** System response time per class. Kotlin line 13244. */
+        /** System response time per class. */
         private double getSystemResponseTime(int classId) {
             if (systemResponseTimeTally[classId].numberObs() > 0) {
                 return systemResponseTimeTally[classId].average();
@@ -7630,185 +10638,35 @@ public final class Solver_ssj {
                 if (++guard > IMMEDIATE_FIRING_GUARD) break;
             }
 
-            // Phase 2: schedule timed firings via a global race that reserves the
-            // shared input tokens. committed[p][c] holds the tokens already promised
-            // to in-flight firings; the enabling degree of each candidate binding is
-            // evaluated against the uncommitted tokens (placeTokens - committed), so
-            // competing modes of one transition and different transitions drawing on
-            // the same place never over-commit it. Physical place tokens are not
-            // touched here - they are consumed atomically at the firing epoch - so
-            // the reported place queue length still counts every token that has not
-            // yet fired, matching SolverCTMC/SolverJMT. Whichever enabled binding has
-            // the earliest sampled firing time wins each slot, reproducing the
-            // race/enabling-degree rate scaling of the CTMC.
-            int numP = placeNodes.size();
+            // Phase 2: every timed mode runs min(servers, enabling degree) clocks, the degree taken on
+            // the FULL current marking, independently of the other modes: tokens are not reserved,
+            // so modes drawing on the same tokens race, and the first to fire consumes them. This is
+            // the rate rule of State.afterGlobalEvent (CTMC/SSA). A mode whose degree fell stops its
+            // excess clocks uniformly at random, as the CTMC does; with exponential firing the whole
+            // scheme is exact, and for any other law it is the race policy with enabling memory.
             for (int t = 0; t < transitionNodes.size(); t++) {
                 List<TransitionModeInfo> modes = transitionModes[t];
-                boolean[] processed = new boolean[modes.size()];
-                for (int gi = 0; gi < modes.size(); gi++) {
-                    if (processed[gi]) continue;
-                    TransitionModeInfo gm = modes.get(gi);
-                    if (gm.timingStrategy == TimingStrategy.IMMEDIATE) {
-                        processed[gi] = true;
-                        continue;
+                for (int mi = 0; mi < modes.size(); mi++) {
+                    TransitionModeInfo m = modes.get(mi);
+                    if (m.timingStrategy == TimingStrategy.IMMEDIATE) continue;
+                    List<TransitionFiring> clocks = transitionClocks[t][mi];
+                    long target = Math.min((long) m.numServers, (long) transitionModeEnablingDegree(m));
+                    while (clocks.size() > target) {
+                        TransitionFiring tf = clocks.remove(siroRng.nextInt(clocks.size()));
+                        tf.cancel();
+                        if (m.firingDep != null) inflightDependent.remove(tf);
+                        transitionInService[t][mi]--;
                     }
-
-                    // Group timed modes that share identical enabling conditions.
-                    // Such modes are redundant alternatives competing for exactly the
-                    // same input tokens, so they must race for a shared firing slot
-                    // (e.g. three service-time modes of one self-looping transition).
-                    // Modes with distinct enabling conditions draw on different token
-                    // sets and are scheduled independently, so they are handled in
-                    // their own group.
-                    List<Integer> group = new ArrayList<Integer>();
-                    for (int mj = gi; mj < modes.size(); mj++) {
-                        if (processed[mj]) continue;
-                        TransitionModeInfo mm = modes.get(mj);
-                        if (mm.timingStrategy == TimingStrategy.IMMEDIATE) continue;
-                        if (sameEnablingConditions(gm, mm)) {
-                            group.add(mj);
-                            processed[mj] = true;
-                        }
-                    }
-
-                    // committed counts tokens already promised to this group's
-                    // in-flight firings; physical place tokens are consumed only at
-                    // the firing epoch, so the reported place queue length still
-                    // counts every token that has not yet fired (matching
-                    // SolverCTMC/SolverJMT). Sample an independent firing time for
-                    // each candidate binding (one per free server up to the available
-                    // enabling degree), then commit in increasing time order: a
-                    // binding whose shared tokens remain uncommitted starts and keeps
-                    // its own clock, while one whose tokens were already claimed by an
-                    // earlier-firing redundant mode is dropped (it lost the race).
-                    // Cross-group and cross-transition token contention is resolved by
-                    // the enabling re-check at the firing epoch.
-                    int[][] committed = new int[numP][numClasses];
-                    for (int idx = 0; idx < group.size(); idx++) {
-                        int mi = group.get(idx);
-                        int inflight = transitionInService[t][mi];
-                        if (inflight <= 0) continue;
-                        int[][] enab = modes.get(mi).enablingConditions;
-                        for (int p = 0; p < numP; p++) {
-                            for (int c = 0; c < numClasses; c++) {
-                                committed[p][c] += inflight * enab[p][c];
-                            }
-                        }
-                    }
-
-                    List<double[]> candidates = new ArrayList<double[]>();
-                    for (int idx = 0; idx < group.size(); idx++) {
-                        int mi = group.get(idx);
-                        TransitionModeInfo m = modes.get(mi);
-                        long freeServers = (long) m.numServers - transitionInService[t][mi];
-                        if (freeServers <= 0) continue;
-                        int degree = availableEnablingDegree(m, committed);
-                        long nInstances = Math.min(freeServers, (long) degree);
-                        for (long s = 0; s < nInstances; s++) {
-                            double tm = sampleTransitionFiringTime(t, mi);
-                            candidates.add(new double[]{tm, mi});
-                        }
-                    }
-                    candidates.sort(new java.util.Comparator<double[]>() {
-                        @Override
-                        public int compare(double[] a, double[] b) {
-                            return Double.compare(a[0], b[0]);
-                        }
-                    });
-                    for (int i = 0; i < candidates.size(); i++) {
-                        double[] cand = candidates.get(i);
-                        int mi = (int) cand[1];
-                        TransitionModeInfo m = modes.get(mi);
-                        if (transitionInService[t][mi] >= m.numServers) continue;
-                        if (!isTimedModeSchedulable(m, committed)) continue;
-                        transitionInService[t][mi]++;
-                        int[][] enab = m.enablingConditions;
-                        for (int p = 0; p < numP; p++) {
-                            for (int c = 0; c < numClasses; c++) {
-                                committed[p][c] += enab[p][c];
-                            }
-                        }
+                    while (clocks.size() < target) {
                         TransitionFiring tf = new TransitionFiring(t, mi);
-                        tf.schedule(cand[0]);
+                        tf.schedule(sampleTransitionFiringTime(t, mi));
+                        clocks.add(tf);
+                        transitionInService[t][mi]++;
                         // Track dependent clocks so they can be resampled on a marking change.
                         if (m.firingDep != null) inflightDependent.add(tf);
                     }
                 }
             }
-        }
-
-        /** Whether two transition modes have identical enabling (input arc) conditions. */
-        private boolean sameEnablingConditions(TransitionModeInfo a, TransitionModeInfo b) {
-            for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
-                for (int classIdx = 0; classIdx < numClasses; classIdx++) {
-                    if (a.enablingConditions[placeListIdx][classIdx]
-                            != b.enablingConditions[placeListIdx][classIdx]) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        }
-
-        /**
-         * Enabling degree of a timed mode against the tokens still available after
-         * subtracting those already committed to in-flight firings of the same
-         * transition. Returns 0 when inhibited or when the mode has no input arc.
-         */
-        private int availableEnablingDegree(TransitionModeInfo mode, int[][] committed) {
-            for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
-                for (int classIdx = 0; classIdx < numClasses; classIdx++) {
-                    int maxTokens = mode.inhibitingConditions[placeListIdx][classIdx];
-                    if (maxTokens < Integer.MAX_VALUE
-                            && placeAvail(placeListIdx, classIdx) >= maxTokens) {
-                        return 0;
-                    }
-                }
-            }
-            int degree = Integer.MAX_VALUE;
-            boolean hasInputArc = false;
-            for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
-                for (int classIdx = 0; classIdx < numClasses; classIdx++) {
-                    int required = mode.enablingConditions[placeListIdx][classIdx];
-                    if (required > 0) {
-                        hasInputArc = true;
-                        int avail = placeAvail(placeListIdx, classIdx)
-                                - committed[placeListIdx][classIdx];
-                        int d = avail / required;
-                        if (d < degree) degree = d;
-                    }
-                }
-            }
-            if (!hasInputArc) return 0;
-            return (degree == Integer.MAX_VALUE) ? 0 : degree;
-        }
-
-        /**
-         * Whether a timed transition mode can start another firing given the tokens
-         * already committed to in-flight firings: no inhibiting threshold is reached
-         * and every input arc is covered by the uncommitted tokens
-         * {@code placeTokens - committed}. Returns false for a mode with no input arc.
-         */
-        private boolean isTimedModeSchedulable(TransitionModeInfo mode, int[][] committed) {
-            boolean hasInputArc = false;
-            for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
-                for (int classIdx = 0; classIdx < numClasses; classIdx++) {
-                    int maxTokens = mode.inhibitingConditions[placeListIdx][classIdx];
-                    if (maxTokens < Integer.MAX_VALUE
-                            && placeAvail(placeListIdx, classIdx) >= maxTokens) {
-                        return false;
-                    }
-                    int required = mode.enablingConditions[placeListIdx][classIdx];
-                    if (required > 0) {
-                        hasInputArc = true;
-                        if (placeAvail(placeListIdx, classIdx)
-                                - committed[placeListIdx][classIdx] < required) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return hasInputArc;
         }
 
         /**
@@ -7900,12 +10758,12 @@ public final class Solver_ssj {
             lastOrbitUpdateTime[queueIdx][classId] = currentTime;
         }
 
-        /** Body translated in PART 8 (Kotlin line 11149). */
+        /** See {@code updateBusyStatsImpl}. */
         private void updateBusyStats(int svcIdx, int classId) {
             updateBusyStatsImpl(svcIdx, classId);
         }
 
-        /** Updates time-weighted queue stats. Kotlin line 12645. */
+        /** Updates time-weighted queue stats. */
         private void updateQueueStats(int queueIdx, int classId) {
             // Flush the Markov reward integral for the joint state that held over
             // the interval ending now, before this cell's queue length changes.
@@ -7922,6 +10780,227 @@ public final class Solver_ssj {
                 totalQueueTime[queueIdx][classId] += effectiveQueueLength * elapsed;
                 lastQueueUpdateTime[queueIdx][classId] = currentTime;
             }
+        }
+
+        /**
+         * Declares the busy period targets: every service node on its own, each of
+         * them per class, and any station set declared through
+         * LDESOptions.busyPeriodSubnets, again in total and per class.
+         */
+        private void initBusyPeriods() {
+            LDESOptions ldesOptions = (options instanceof LDESOptions)
+                    ? (LDESOptions) options : null;
+            bpOrders = (ldesOptions != null) ? ldesOptions.busyPeriodOrders : 0;
+            if (bpOrders <= 0) {
+                return;
+            }
+            List<int[]> members = new ArrayList<int[]>();
+            List<Integer> filters = new ArrayList<Integer>();
+            List<String> names = new ArrayList<String>();
+            List<int[]> sets = new ArrayList<int[]>();
+            List<String> setNames = new ArrayList<String>();
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                sets.add(new int[]{svcIdx});
+                setNames.add(sn.nodenames.get(serviceNodes.get(svcIdx)));
+            }
+            if (ldesOptions.busyPeriodSubnets != null) {
+                for (int[] stations : ldesOptions.busyPeriodSubnets) {
+                    // declared in station indexes, tracked in service-node indexes
+                    List<Integer> svc = new ArrayList<Integer>();
+                    StringBuilder nm = new StringBuilder();
+                    for (int s = 0; s < stations.length; s++) {
+                        int svcIdx = serviceStations.indexOf(stations[s]);
+                        if (svcIdx < 0) {
+                            throw new RuntimeException("solver_ssj: station " + stations[s]
+                                    + " of a busy period subnetwork is not a service station");
+                        }
+                        svc.add(svcIdx);
+                        if (nm.length() > 0) {
+                            nm.append("+");
+                        }
+                        nm.append(sn.nodenames.get(serviceNodes.get(svcIdx)));
+                    }
+                    int[] arr = new int[svc.size()];
+                    for (int t = 0; t < arr.length; t++) {
+                        arr[t] = svc.get(t);
+                    }
+                    sets.add(arr);
+                    setNames.add(nm.toString());
+                }
+            }
+            for (int si = 0; si < sets.size(); si++) {
+                members.add(sets.get(si));
+                filters.add(-1);
+                names.add(setNames.get(si));
+                for (int k = 0; k < numClasses; k++) {
+                    members.add(sets.get(si));
+                    filters.add(k);
+                    names.add(setNames.get(si) + ":" + sn.classnames.get(k));
+                }
+            }
+            int nt = members.size();
+            bpStations = new int[nt][];
+            bpClass = new int[nt];
+            bpNames = new String[nt];
+            bpJobs = new int[nt];
+            bpEntryTime = new double[nt][bpOrders];
+            bpPendingExit = new double[nt][bpOrders];
+            bpPendingList = new int[2 * nt * bpOrders];
+            bpTally = new Tally[nt][bpOrders];
+            List<List<Integer>> byNode = new ArrayList<List<Integer>>();
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                byNode.add(new ArrayList<Integer>());
+            }
+            for (int ti = 0; ti < nt; ti++) {
+                bpStations[ti] = members.get(ti);
+                bpClass[ti] = filters.get(ti);
+                bpNames[ti] = names.get(ti);
+                for (int n = 0; n < bpOrders; n++) {
+                    bpEntryTime[ti][n] = Double.NaN;
+                    bpPendingExit[ti][n] = Double.NaN;
+                    bpTally[ti][n] = new Tally("Busy period " + bpNames[ti] + " order " + (n + 1));
+                }
+                for (int s = 0; s < bpStations[ti].length; s++) {
+                    byNode.get(bpStations[ti][s]).add(ti);
+                }
+            }
+            bpStationTargets = new int[numServiceNodes][];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                List<Integer> lst = byNode.get(svcIdx);
+                bpStationTargets[svcIdx] = new int[lst.size()];
+                for (int t = 0; t < lst.size(); t++) {
+                    bpStationTargets[svcIdx][t] = lst.get(t);
+                }
+            }
+        }
+
+        /**
+         * Records the level crossings of the busy period targets holding service node
+         * queueIdx after its class-classId population moved by delta (+1 or -1). A
+         * unit step flips exactly one order: the level just reached on an arrival,
+         * the level just left on a departure.
+         */
+        private void trackBusyPeriods(int queueIdx, int classId, int delta) {
+            if (bpOrders <= 0) {
+                return;
+            }
+            double now = ssjSim.time();
+            if (now > bpLastEventTime) {
+                // every exit still open from an earlier instant is now definitive
+                commitBusyPeriodExits();
+                bpLastEventTime = now;
+            }
+            int[] targets = bpStationTargets[queueIdx];
+            for (int t = 0; t < targets.length; t++) {
+                int ti = targets[t];
+                if (bpClass[ti] >= 0 && bpClass[ti] != classId) {
+                    continue;
+                }
+                bpJobs[ti] += delta;
+                int order = (delta > 0) ? bpJobs[ti] : bpJobs[ti] + 1;
+                if (order < 1 || order > bpOrders) {
+                    continue;
+                }
+                if (delta > 0) {
+                    if (Double.isNaN(bpPendingExit[ti][order - 1])) {
+                        bpEntryTime[ti][order - 1] = now;
+                    } else {
+                        // the level came back at the same instant, so the drop was a
+                        // move inside the target and the period never ended
+                        bpPendingExit[ti][order - 1] = Double.NaN;
+                    }
+                } else {
+                    // held back until the instant is over: a job leaving one member of
+                    // the target for another one drops and restores the count at the
+                    // same time, which is not the end of a busy period
+                    bpPendingExit[ti][order - 1] = now;
+                    if (2 * bpPendingCount + 2 > bpPendingList.length) {
+                        // a target may drop, be restored and drop again within one
+                        // instant, so the list is not bounded by the target count
+                        bpPendingList = Arrays.copyOf(bpPendingList, 2 * bpPendingList.length);
+                    }
+                    bpPendingList[2 * bpPendingCount] = ti;
+                    bpPendingList[2 * bpPendingCount + 1] = order - 1;
+                    bpPendingCount++;
+                }
+            }
+        }
+
+        /**
+         * Closes the busy periods whose exit is no longer contradicted by a same-instant
+         * arrival. A period of zero duration is an artifact of a simultaneous pair of
+         * events, not an observation, so it is dropped.
+         */
+        private void commitBusyPeriodExits() {
+            for (int p = 0; p < bpPendingCount; p++) {
+                int ti = bpPendingList[2 * p];
+                int n = bpPendingList[2 * p + 1];
+                double exit = bpPendingExit[ti][n];
+                if (Double.isNaN(exit)) {
+                    continue;
+                }
+                double entry = bpEntryTime[ti][n];
+                // an entry that is NaN belongs to a period straddling the warmup end
+                if (!Double.isNaN(entry) && exit > entry) {
+                    bpTally[ti][n].add(exit - entry);
+                }
+                bpEntryTime[ti][n] = Double.NaN;
+                bpPendingExit[ti][n] = Double.NaN;
+            }
+            bpPendingCount = 0;
+        }
+
+        /**
+         * Discards the busy periods observed during the warmup. A period in progress
+         * at the reset has an unknown start, so its entry time is invalidated and the
+         * period is dropped when it ends.
+         */
+        private void resetBusyPeriods() {
+            if (bpOrders <= 0) {
+                return;
+            }
+            for (int ti = 0; ti < bpTally.length; ti++) {
+                for (int n = 0; n < bpOrders; n++) {
+                    bpTally[ti][n].init();
+                    bpEntryTime[ti][n] = Double.NaN;
+                    bpPendingExit[ti][n] = Double.NaN;
+                }
+            }
+            bpPendingCount = 0;
+        }
+
+        /**
+         * Copies the measured busy periods into the result: mean duration and number
+         * of completed periods, one row per target and one column per order.
+         */
+        private void collectBusyPeriods(LDESResult result) {
+            if (bpOrders <= 0 || bpTally == null) {
+                return;
+            }
+            commitBusyPeriodExits();
+            int nt = bpTally.length;
+            Matrix mean = new Matrix(nt, bpOrders);
+            Matrix count = new Matrix(nt, bpOrders);
+            for (int ti = 0; ti < nt; ti++) {
+                for (int n = 0; n < bpOrders; n++) {
+                    int obs = bpTally[ti][n].numberObs();
+                    mean.set(ti, n, obs > 0 ? bpTally[ti][n].average() : 0.0);
+                    count.set(ti, n, obs);
+                }
+            }
+            result.busyPeriodMean = mean;
+            result.busyPeriodCount = count;
+            result.busyPeriodNames = new ArrayList<String>(Arrays.asList(bpNames));
+            List<int[]> stations = new ArrayList<int[]>();
+            for (int ti = 0; ti < nt; ti++) {
+                int[] st = new int[bpStations[ti].length];
+                for (int s = 0; s < st.length; s++) {
+                    st[s] = serviceStations.get(bpStations[ti][s]);
+                }
+                stations.add(st);
+            }
+            result.busyPeriodStations = stations;
+            result.busyPeriodClass = Arrays.copyOf(bpClass, nt);
         }
 
         /**
@@ -8017,20 +11096,18 @@ public final class Solver_ssj {
             rewardLastUpdateTime = currentTime;
         }
 
-        /** Body translated in PART 8 (Kotlin line 11195). */
+        /** See {@code updatePSBusyStatsImpl}. */
         private void updatePSBusyStats(int svcIdx) {
             updatePSBusyStatsImpl(svcIdx);
         }
 
-        // closeLoggers() — translated in PART 6 (Kotlin lines 6229-6239).
-
-        /** Body translated in PART 8 (Kotlin line 11106). */
+        /** See {@code resetStatisticsImpl}. */
         private void resetStatistics() {
             resetStatisticsImpl();
         }
 
         /** End-of-simulation event used by transient mode to stop {@link Simulator} at
-         *  the configured time horizon.  Body translated in PART 8 (Kotlin line 11235). */
+         *  the configured time horizon. */
         private final class EndOfSimulation extends SimEvent {
             @Override
             protected double slotPhase() {
@@ -8042,10 +11119,6 @@ public final class Solver_ssj {
                 endOfSimulationActions();
             }
         }
-
-    // ===================================================================
-    // PART 4 — Kotlin lines 4501-6000
-    // ===================================================================
 
         /**
          * Compute MSER-5 truncation point for a list of observations.
@@ -8095,7 +11168,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * MSER-5 truncation post-processing (Kotlin lines 4517-4566).
+         * MSER-5 truncation post-processing.
          */
         private void applyMSER5Truncation() {
             if (!mserEnabled || queueLengthObservations == null) return;
@@ -8167,13 +11240,22 @@ public final class Solver_ssj {
             routingRng = new MRG32k3a();
             pasRng = new MRG32k3a();
             if (seed > 0) {
-                routingRng.setSeed(new long[] { seed, seed + 1, seed + 2,
-                        seed + 3, seed + 4, seed + 5 });
-                pasRng.setSeed(new long[] { seed + 7000, seed + 7001, seed + 7002,
-                        seed + 7003, seed + 7004, seed + 7005 });
+                // The routing stream must occupy a seed band of its own. It used
+                // to take { seed .. seed+5 }, the very vector the arrival stream
+                // of source 0 class 0 takes below (offset 0), so every routing
+                // draw WAS the uniform that generated the interarrival time: a
+                // probabilistic split then handed the short gaps to the first
+                // destination and the long ones to the last, biasing their queue
+                // lengths in opposite directions. Every MRG stream's six seeds are
+                // now hashed from (seed, offset) by LdesStreamSeeds, because equally
+                // spaced seed vectors make MRG32k3a streams linearly dependent.
+                routingRng.setSeed(LdesStreamSeeds.mrg32k3a(seed, ROUTING_SEED_BASE));
+                pasRng.setSeed(LdesStreamSeeds.mrg32k3a(seed, 7000));
                 siroRng = new Random(seed + 99999);
+                forkDegreeRng = new Random(seed + 88888);
             } else {
                 siroRng = new Random();
+                forkDegreeRng = new Random();
             }
 
             // Determine arrival process types from sn data structure
@@ -8216,9 +11298,11 @@ public final class Solver_ssj {
                             || procType == ProcessType.HYPEREXP || procType == ProcessType.COXIAN
                             || procType == ProcessType.COX2 || procType == ProcessType.MAP
                             || procType == ProcessType.MMPP2 || procType == ProcessType.BMAP
-                            || procType == ProcessType.MMAP || procType == ProcessType.ME
+                            || ProcessType.isMarked(procType) || procType == ProcessType.ME
                             || procType == ProcessType.RAP
-                            || procType == ProcessType.NHPP) {
+                            || procType == ProcessType.NHPP
+                            || procType == ProcessType.NNPP
+                            || procType == ProcessType.MAPT) {
                         if (seed > 0) {
                             long offset = ((long) srcIdx * numClasses + k) * 10 + 2000;
                             arrivalRng[srcIdx][k] = new Random(seed + offset);
@@ -8306,6 +11390,80 @@ public final class Solver_ssj {
                 }
             }
 
+            // Initialize NNPP arrival streams from arrivalProc: a fresh state per
+            // (source, class) at every (re)initialisation, so each run starts at t = 0.
+            arrivalNNPP = new jline.lang.processes.NNPP.Stream[numSources][numClasses];
+            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    if (arrivalProcessType[srcIdx][k] == ProcessType.NNPP) {
+                        MatrixCell cell = arrivalProc[srcIdx][k];
+                        if (cell == null || cell.size() < 7) {
+                            throw new LineInternalException(ErrorId.internal("Invariant"),
+                                    "LDES: the NNPP arrival slot at source " + srcIdx
+                                    + ", class " + k + " is malformed (expected the 7-entry cell"
+                                    + " {majBreakpoints, majRates, cyclic, dispersion, kind,"
+                                    + " params, horizon}).");
+                        }
+                        arrivalNNPP[srcIdx][k] =
+                                jline.lang.processes.NNPP.fromProcess(cell).newStream();
+                    }
+                }
+            }
+
+            // Initialize MAPt arrival schedules and their phase state
+            arrivalMAPt = new MAPtSchedule[numSources][numClasses];
+            arrivalMAPtPhase = new int[numSources][numClasses];
+            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    if (arrivalProcessType[srcIdx][k] == ProcessType.MAPT) {
+                        arrivalMAPt[srcIdx][k] = unpackMAPtSchedule(arrivalProc[srcIdx][k]);
+                    }
+                }
+            }
+
+            // Initialize MMAPt/MPHt arrival schedules and their phase state. One unpack
+            // serves both families: an MPHt reaches sn.proc already lowered to MMAPt form.
+            // BMMAPT is EXCLUDED even though isMarkedSchedule matches it: its slot carries a
+            // batch axis and a different stride, so it gets its own unpack below.
+            arrivalMMAPt = new MMAPtSchedule[numSources][numClasses];
+            arrivalMMAPtPhase = new int[numSources][numClasses];
+            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    ProcessType pt = arrivalProcessType[srcIdx][k];
+                    if (ProcessType.isMarkedSchedule(pt) && pt != ProcessType.BMMAPT) {
+                        arrivalMMAPt[srcIdx][k] = unpackMMAPtSchedule(arrivalProc[srcIdx][k]);
+                    }
+                }
+            }
+
+            // Initialize BMMAPt arrival schedules and their phase state.
+            arrivalBMMAPt = new BMMAPtSchedule[numSources][numClasses];
+            arrivalBMMAPtPhase = new int[numSources][numClasses];
+            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    if (arrivalProcessType[srcIdx][k] == ProcessType.BMMAPT) {
+                        BMMAPtSchedule sched = unpackBMMAPtSchedule(arrivalProc[srcIdx][k]);
+                        if (sched == null) {
+                            throw new RuntimeException("LDES: the BMMAPt arrival slot at source "
+                                    + srcIdx + ", class " + k + " is malformed (expected "
+                                    + "[breakpoints, K, B, D0_1..n, blocks, cyclic]).");
+                        }
+                        arrivalBMMAPt[srcIdx][k] = sched;
+                        // A BMMAPt carries its own batch sizes, so an explicit batch law on
+                        // the same class would silently multiply them. Mutually exclusive by
+                        // construction, exactly as for a BMAP.
+                        if (sn.arrivalbatch != null && k < sn.arrivalbatch.size()
+                                && sn.arrivalbatch.get(k) != null) {
+                            throw new RuntimeException("LDES: class "
+                                    + sn.jobclasses.get(k).getName() + " has both a BMMAPt "
+                                    + "arrival, which carries its own batch sizes, and an "
+                                    + "explicit Source.setArrivalBatch law. The two are "
+                                    + "mutually exclusive; drop one.");
+                        }
+                    }
+                }
+            }
+
             // Arrival generators for each source and class
             arrivalGens = new RandomVariateGen[numSources][numClasses];
             for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
@@ -8317,9 +11475,7 @@ public final class Solver_ssj {
                     MRG32k3a stream = new MRG32k3a();
                     if (seed > 0) {
                         long offset = ((long) srcIdx * numClasses + k) * 10;
-                        stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                seed + offset + 2, seed + offset + 3,
-                                seed + offset + 4, seed + offset + 5 });
+                        stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                     }
 
                     if (procType == ProcessType.DET) {
@@ -8333,6 +11489,9 @@ public final class Solver_ssj {
                         }
                     } else if (procType == ProcessType.EXP && lambdas[srcIdx][k] > 0) {
                         gen = new umontreal.ssj.randvar.ExponentialGen(stream, lambdas[srcIdx][k]);
+                    } else if (procType == ProcessType.LOGLOGISTIC || procType == ProcessType.MASSATORIGIN) {
+                        gen = declaredLawGen(sourceStations.get(srcIdx), k, procType,
+                                lambdas[srcIdx][k], sn.scv.get(sourceStations.get(srcIdx), k), stream);
                     } else {
                         gen = createNonMarkovianArrivalGen(procType, proc,
                                 lambdas[srcIdx][k],
@@ -8355,6 +11514,14 @@ public final class Solver_ssj {
                     Map<jline.lang.JobClass, ProcessType> rmap =
                             (sn.procid != null) ? sn.procid.get(station) : null;
                     ProcessType pt = (rmap != null) ? rmap.get(jobClass) : null;
+                    if (pt == ProcessType.NNPP) {
+                        // An NNPP is an arrival-process construct (thinning of a
+                        // wall-clock intensity); it has no service-time meaning.
+                        throw new LineUnsupportedException(ErrorId.unsupported("NNPP"),
+                                "LDES: NNPP is supported only as a Source arrival process, not"
+                                + " as the service process of station '" + station.getName()
+                                + "' class '" + jobClass.getName() + "'.");
+                    }
                     serviceProcessType[svcIdx][k] = (pt != null) ? pt : ProcessType.DISABLED;
                 }
             }
@@ -8377,6 +11544,30 @@ public final class Solver_ssj {
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
                 for (int k = 0; k < numClasses; k++) {
                     ProcessType pt = serviceProcessType[svcIdx][k];
+                    if (pt == ProcessType.PHT) {
+                        if (servicePHt == null) {
+                            servicePHt = new PHtSchedule[numServiceNodes][numClasses];
+                        }
+                        servicePHt[svcIdx][k] = unpackPHtSchedule(serviceProc[svcIdx][k]);
+                    }
+                    if (pt == ProcessType.MAPT) {
+                        if (serviceMAPt == null) {
+                            serviceMAPt = new MAPtSchedule[numServiceNodes][numClasses];
+                            serviceMAPtPhase = new int[numServiceNodes][numClasses];
+                        }
+                        serviceMAPt[svcIdx][k] = unpackMAPtSchedule(serviceProc[svcIdx][k]);
+                    }
+                    // BMMAPT is EXCLUDED: as a SERVICE process it is a bulk server, whose
+                    // firing clock lives in the batch-service state rather than in a per-job
+                    // duration draw. Letting it through here would give every job its own
+                    // batch-blind service time and lose the bulk completions entirely.
+                    if (ProcessType.isMarkedSchedule(pt) && pt != ProcessType.BMMAPT) {
+                        if (serviceMMAPt == null) {
+                            serviceMMAPt = new MMAPtSchedule[numServiceNodes][numClasses];
+                            serviceMMAPtPhase = new int[numServiceNodes][numClasses];
+                        }
+                        serviceMMAPt[svcIdx][k] = unpackMMAPtSchedule(serviceProc[svcIdx][k]);
+                    }
                     if (pt == ProcessType.NHPP) {
                         serviceSchedule[svcIdx][k] =
                                 unpackRateSchedule(serviceProc[svcIdx][k]);
@@ -8395,9 +11586,11 @@ public final class Solver_ssj {
                     if (procType == ProcessType.PH || procType == ProcessType.APH
                             || procType == ProcessType.HYPEREXP || procType == ProcessType.COXIAN
                             || procType == ProcessType.COX2 || procType == ProcessType.MAP
-                            || procType == ProcessType.MMPP2 || procType == ProcessType.MMAP
+                            || procType == ProcessType.MMPP2 || ProcessType.isMarked(procType)
                             || procType == ProcessType.ME || procType == ProcessType.RAP
-                            || procType == ProcessType.NHPP) {
+                            || procType == ProcessType.NHPP
+                            || procType == ProcessType.PHT
+                            || procType == ProcessType.MAPT) {
                         if (seed > 0) {
                             long offset = ((long) (numSources + svcIdx) * numClasses + k) * 10 + 1000;
                             serviceRng[svcIdx][k] = new Random(seed + offset);
@@ -8421,9 +11614,7 @@ public final class Solver_ssj {
                     MRG32k3a stream = new MRG32k3a();
                     if (seed > 0) {
                         long offset = ((long) (numSources + svcIdx) * numClasses + k) * 10 + 1000;
-                        stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                seed + offset + 2, seed + offset + 3,
-                                seed + offset + 4, seed + offset + 5 });
+                        stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                     }
 
                     if (procType == ProcessType.DET) {
@@ -8438,6 +11629,9 @@ public final class Solver_ssj {
                     } else if (procType == ProcessType.EXP
                             && mus[svcIdx][k] > 0 && mus[svcIdx][k] < Double.MAX_VALUE) {
                         gen = new umontreal.ssj.randvar.ExponentialGen(stream, mus[svcIdx][k]);
+                    } else if (procType == ProcessType.LOGLOGISTIC || procType == ProcessType.MASSATORIGIN) {
+                        gen = declaredLawGen(serviceStations.get(svcIdx), k, procType,
+                                mus[svcIdx][k], sn.scv.get(serviceStations.get(svcIdx), k), stream);
                     } else {
                         gen = createNonMarkovianArrivalGen(procType, proc,
                                 mus[svcIdx][k],
@@ -8508,9 +11702,7 @@ public final class Solver_ssj {
                             if (seed > 0) {
                                 long offset = ((long) (numSources + numServiceNodes + svcIdx)
                                         * numClasses + k) * 10 + 3000;
-                                stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                        seed + offset + 2, seed + offset + 3,
-                                        seed + offset + 4, seed + offset + 5 });
+                                stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                             }
                             setupGens[svcIdx][k] = createSetupDelayoffGen(setupDist, stream);
                         }
@@ -8532,9 +11724,7 @@ public final class Solver_ssj {
                             if (seed > 0) {
                                 long offset = ((long) (numSources + numServiceNodes + svcIdx)
                                         * numClasses + k) * 10 + 4000;
-                                stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                        seed + offset + 2, seed + offset + 3,
-                                        seed + offset + 4, seed + offset + 5 });
+                                stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                             }
                             delayoffGens[svcIdx][k] = createSetupDelayoffGen(delayoffDist, stream);
                         }
@@ -8542,11 +11732,118 @@ public final class Solver_ssj {
                 }
             }
 
-            // Initialize antithetic variates generators if enabled
-            initializeAntitheticGenerators();
+            initializeHeterogeneousServers();
+            assertFlatStationsSupported();
+        }
 
-            // Initialize control variates tracking if enabled
-            initializeControlVariates();
+        /**
+         * Refuses, by name and before any state is built, the flat-model station
+         * configurations this engine cannot simulate faithfully. The kinds and
+         * wording are those of {@code ldes_engine_reject} in the native engine
+         * (cpp/include/line/solvers/ldes/ldes_engine.h), so both engines refuse the
+         * same models with the same {@code LINE:unsupported:<Kind>} id.
+         * <ul>
+         * <li>HeteroServers under a SHARING discipline (PS, DPS, GPS, LPS and the
+         * priority variants): the PS rate computation never consults the server
+         * types, so the pools used to be silently flattened into one multiserver,
+         * a different system. Under PAS the controller picks the server itself and
+         * has no pool to pick from.</li>
+         * <li>DepartureDiscipline: a non-Normal (FIFO) depository at a Place, which
+         * no engine implements.</li>
+         * <li>SyncCall: a class expecting a reply signal visiting a sharing or
+         * infinite-server station, where there is no server slot to hold across
+         * the call, so the call would be served as though it were asynchronous.</li>
+         * </ul>
+         */
+        private void assertFlatStationsSupported() {
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (numServerTypes == null || numServerTypes[svcIdx] <= 0) {
+                    continue;
+                }
+                SchedStrategy sc = schedStrategies[svcIdx];
+                String name = sn.stations.get(serviceStations.get(svcIdx)).getName();
+                if (isSharingDiscipline(sc)) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("HeteroServers"),
+                            "SolverLDES: station '" + name + "' declares heterogeneous server pools under a"
+                                    + " sharing discipline, which no engine allocates per pool; use a queueing"
+                                    + " discipline");
+                }
+                if (sc == SchedStrategy.PAS) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("HeteroServers"),
+                            "SolverLDES: station '" + name + "' declares heterogeneous server pools under "
+                                    + SchedStrategy.toText(sc)
+                                    + ", whose controller picks the server itself and has no pool to pick from");
+                }
+            }
+            if (sn.nodes != null) {
+                for (jline.lang.nodes.Node node : sn.nodes) {
+                    if (!(node instanceof jline.lang.nodes.Place)) {
+                        continue;
+                    }
+                    jline.lang.nodes.Place place = (jline.lang.nodes.Place) node;
+                    for (jline.lang.JobClass jc : sn.jobclasses) {
+                        jline.lang.constant.DepartureDiscipline d = place.getDepartureDiscipline(jc);
+                        if (d != null && d != jline.lang.constant.DepartureDiscipline.Normal) {
+                            throw new LineUnsupportedException(ErrorId.unsupported("DepartureDiscipline"),
+                                    "SolverLDES: station '" + place.getName() + "' sets a non-NORMAL depository"
+                                            + " departure discipline, which no engine implements");
+                        }
+                    }
+                }
+            }
+            if (sn.syncreply != null && !sn.syncreply.isEmpty()) {
+                for (int r = 0; r < sn.nclasses && r < sn.syncreply.getNumRows(); r++) {
+                    if (sn.syncreply.get(r, 0) < 0) {
+                        continue;
+                    }
+                    jline.lang.JobClass jc = sn.jobclasses.get(r);
+                    for (int i = 0; i < sn.nstations; i++) {
+                        jline.lang.nodes.Station st = sn.stations.get(i);
+                        if (sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Source) {
+                            continue;
+                        }
+                        if (Double.isNaN(sn.rates.get(i, r)) || !isRoutedTo(sn, (int) sn.stationToNode.get(i), r)) {
+                            continue; // class never visits here (a declared service it is never routed to does not count)
+                        }
+                        SchedStrategy sc = sn.sched.get(st);
+                        if (isSharingDiscipline(sc) || sc == SchedStrategy.INF) {
+                            throw new LineUnsupportedException(ErrorId.unsupported("SyncCall"),
+                                    "SolverLDES: class '" + jc.getName() + "' makes a synchronous call at station '"
+                                            + st.getName() + "', which has no server slot to hold across it");
+                        }
+                    }
+                }
+            }
+        }
+
+        /** The sharing family the native engine's {@code is_ps_family} names. */
+        /**
+     * Whether routing can deliver a class-{@code r} job to node {@code ind}: some
+     * entry of the column (ind, r) of {@code sn.rtnodes} is positive. A service
+     * time declared for a class the routing never sends to a station is not a
+     * visit, so it must not trigger a refusal. With no routing matrix every
+     * declared service counts.
+     */
+    private static boolean isRoutedTo(NetworkStruct sn, int ind, int r) {
+        if (sn.rtnodes == null || sn.rtnodes.isEmpty()) {
+            return true;
+        }
+        int col = ind * sn.nclasses + r;
+        if (col >= sn.rtnodes.getNumCols()) {
+            return true;
+        }
+        for (int row = 0; row < sn.rtnodes.getNumRows(); row++) {
+            if (sn.rtnodes.get(row, col) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSharingDiscipline(SchedStrategy sc) {
+            return sc == SchedStrategy.PS || sc == SchedStrategy.DPS || sc == SchedStrategy.GPS
+                    || sc == SchedStrategy.LPS || sc == SchedStrategy.PSPRIO || sc == SchedStrategy.DPSPRIO
+                    || sc == SchedStrategy.GPSPRIO;
         }
 
         /**
@@ -8572,6 +11869,33 @@ public final class Solver_ssj {
          * constructions in this file, {@code firingGenFromMeanScv} and
          * {@code createImpatienceGenerator}.
          */
+        private RandomVariateGen declaredLawGen(int ist, int k, ProcessType procType,
+                                                double momRate, double momScv, MRG32k3a stream) {
+            jline.lang.processes.Distribution d = null;
+            if (sn.stations != null && ist >= 0 && ist < sn.stations.size()) {
+                jline.lang.nodes.Station st = sn.stations.get(ist);
+                jline.lang.JobClass jc = sn.jobclasses.get(k);
+                if (st instanceof jline.lang.nodes.Source) {
+                    d = ((jline.lang.nodes.Source) st).getArrivalDistribution(jc);
+                } else if (st instanceof jline.lang.nodes.ServiceStation) {
+                    d = ((jline.lang.nodes.ServiceStation) st).getServiceProcess(jc);
+                }
+            }
+            if ((procType == ProcessType.LOGLOGISTIC && d instanceof jline.lang.processes.LogLogistic)
+                    || (procType == ProcessType.MASSATORIGIN && d instanceof jline.lang.processes.MassAtOrigin)) {
+                return new DistributionGen(stream, d);
+            }
+            // No live Network behind the struct: a LogLogistic is still fixed by a
+            // finite mean and SCV; a MassAtOrigin is not (p0 and the inner law trade off).
+            if (procType == ProcessType.LOGLOGISTIC && momRate > 0 && momRate < Double.MAX_VALUE
+                    && momScv > 0 && Double.isFinite(momScv)) {
+                return new DistributionGen(stream,
+                        jline.lang.processes.LogLogistic.fitMeanAndSCV(1.0 / momRate, momScv));
+            }
+            throw new RuntimeException("LDES: cannot recover the declared " + ProcessType.toText(procType)
+                    + " law at station " + ist + ", class " + k + " to sample it exactly.");
+        }
+
         private RandomVariateGen createNonMarkovianArrivalGen(ProcessType procType,
                                                               MatrixCell proc,
                                                               double momRate,
@@ -8633,7 +11957,7 @@ public final class Solver_ssj {
                     int phases = d0.getNumRows();
                     double lambda = -d0.get(0, 0);
                     if (phases > 0 && lambda > 0.0) {
-                        gen = new umontreal.ssj.randvar.ErlangGen(stream, phases, lambda);
+                        gen = erlangGen(stream, phases, lambda);
                     }
                 } else if (proc != null && proc.size() >= 2) {
                     double mean = proc.get(0).get(0, 0);
@@ -8641,7 +11965,7 @@ public final class Solver_ssj {
                     if (mean > 0 && scv > 0) {
                         int shape = Math.max((int) (1.0 / scv), 1);
                         double scale = mean / shape;
-                        gen = new umontreal.ssj.randvar.ErlangGen(stream, shape, 1.0 / scale);
+                        gen = erlangGen(stream, shape, 1.0 / scale);
                     }
                 }
             } else if (procType == ProcessType.POISSON) {
@@ -8674,6 +11998,17 @@ public final class Solver_ssj {
                     double mean = proc.get(0).get(0, 0);
                     gen = new ShiftedGeometricGen(stream, 1.0 / mean);
                 }
+            } else if (procType == ProcessType.DUNIFORM) {
+                // DiscreteUniform is stored as {mean, SCV}, as Geometric is, so the
+                // bounds are recovered from the pair; see duniformBounds. The lattice
+                // spacing is one, which is what makes it a legal slotted-mode law at
+                // a slot length of one.
+                double mean = (proc != null && proc.size() >= 1)
+                        ? proc.get(0).get(0, 0) : (momRate > 0 ? 1.0 / momRate : 0.0);
+                double scv = (proc != null && proc.size() >= 2)
+                        ? proc.get(1).get(0, 0) : momScv;
+                double[] ab = duniformBounds(mean, scv, "a station or source");
+                gen = new DiscreteUniformGen(stream, ab[0], ab[1]);
             } else if (procType == ProcessType.DMAP) {
                 // Discrete-time MAP. The feature set declares DMAP, so a station
                 // carrying one must reach the sampler rather than fall through to
@@ -8691,133 +12026,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Initialize antithetic variates generators (Kotlin lines 5025-5111).
-         */
-        @SuppressWarnings("unchecked")
-        private void initializeAntitheticGenerators() {
-            if (!useAntitheticVariates) {
-                antitheticArrivalGens = new RandomVariateGen[numSources][numClasses];
-                antitheticServiceGens = new RandomVariateGen[numServiceNodes][numClasses];
-                antitheticArrivalRng = new Random[numSources][numClasses];
-                antitheticServiceRng = new Random[numServiceNodes][numClasses];
-                return;
-            }
-
-            long antitheticSeedOffset = 50000L;
-
-            antitheticArrivalGens = new RandomVariateGen[numSources][numClasses];
-            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    ProcessType procType = arrivalProcessType[srcIdx][k];
-                    RandomVariateGen gen = null;
-                    MRG32k3a stream = new MRG32k3a();
-                    if (seed > 0) {
-                        long offset = ((long) srcIdx * numClasses + k) * 10 + antitheticSeedOffset;
-                        stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                seed + offset + 2, seed + offset + 3,
-                                seed + offset + 4, seed + offset + 5 });
-                    }
-                    umontreal.ssj.rng.AntitheticStream antiStream =
-                            new umontreal.ssj.rng.AntitheticStream(stream);
-                    if (procType == ProcessType.EXP && lambdas[srcIdx][k] > 0) {
-                        gen = new umontreal.ssj.randvar.ExponentialGen(antiStream,
-                                lambdas[srcIdx][k]);
-                    }
-                    antitheticArrivalGens[srcIdx][k] = gen;
-                }
-            }
-
-            antitheticServiceGens = new RandomVariateGen[numServiceNodes][numClasses];
-            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    ProcessType procType = serviceProcessType[svcIdx][k];
-                    RandomVariateGen gen = null;
-                    MRG32k3a stream = new MRG32k3a();
-                    if (seed > 0) {
-                        long offset = ((long) numSources * numClasses
-                                + (long) svcIdx * numClasses + k) * 10 + antitheticSeedOffset;
-                        stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                seed + offset + 2, seed + offset + 3,
-                                seed + offset + 4, seed + offset + 5 });
-                    }
-                    umontreal.ssj.rng.AntitheticStream antiStream =
-                            new umontreal.ssj.rng.AntitheticStream(stream);
-                    if (procType == ProcessType.EXP
-                            && mus[svcIdx][k] > 0 && mus[svcIdx][k] < Double.MAX_VALUE) {
-                        gen = new umontreal.ssj.randvar.ExponentialGen(antiStream,
-                                mus[svcIdx][k]);
-                    }
-                    antitheticServiceGens[svcIdx][k] = gen;
-                }
-            }
-
-            antitheticArrivalRng = new Random[numSources][numClasses];
-            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    ProcessType procType = arrivalProcessType[srcIdx][k];
-                    if (procType == ProcessType.PH || procType == ProcessType.APH
-                            || procType == ProcessType.MAP || procType == ProcessType.MMPP2
-                            || procType == ProcessType.MMAP) {
-                        Random rng = new Random();
-                        if (seed > 0) {
-                            rng.setSeed(seed + antitheticSeedOffset
-                                    + (long) (srcIdx * numClasses + k) * 100);
-                        }
-                        antitheticArrivalRng[srcIdx][k] = rng;
-                    }
-                }
-            }
-
-            antitheticServiceRng = new Random[numServiceNodes][numClasses];
-            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    ProcessType procType = serviceProcessType[svcIdx][k];
-                    if (procType == ProcessType.PH || procType == ProcessType.APH
-                            || procType == ProcessType.MAP || procType == ProcessType.MMPP2
-                            || procType == ProcessType.MMAP) {
-                        Random rng = new Random();
-                        if (seed > 0) {
-                            rng.setSeed(seed + antitheticSeedOffset
-                                    + (long) (numSources * numClasses
-                                            + svcIdx * numClasses + k) * 100);
-                        }
-                        antitheticServiceRng[svcIdx][k] = rng;
-                    }
-                }
-            }
-        }
-
-        /**
-         * Initialize control variates tracking structures (Kotlin lines 5116-5139).
-         */
-        private void initializeControlVariates() {
-            arrivalSampleSum = new double[numSources][numClasses];
-            arrivalSampleCount = new long[numSources][numClasses];
-            serviceSampleSum = new double[numServiceNodes][numClasses];
-            serviceSampleCount = new long[numServiceNodes][numClasses];
-
-            arrivalExpectedMean = new double[numSources][numClasses];
-            for (int srcIdx = 0; srcIdx < numSources; srcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    arrivalExpectedMean[srcIdx][k] = (lambdas[srcIdx][k] > 0)
-                            ? 1.0 / lambdas[srcIdx][k] : 0.0;
-                }
-            }
-
-            serviceExpectedMean = new double[numServiceNodes][numClasses];
-            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
-                for (int k = 0; k < numClasses; k++) {
-                    serviceExpectedMean[svcIdx][k] =
-                            (mus[svcIdx][k] > 0 && mus[svcIdx][k] < Double.MAX_VALUE)
-                                    ? 1.0 / mus[svcIdx][k] : 0.0;
-                }
-            }
-
-            initializeHeterogeneousServers();
-        }
-
-        /**
-         * Initialize heterogeneous server support (Kotlin lines 5146-5262).
+         * Initialize heterogeneous server support.
          */
         @SuppressWarnings("unchecked")
         private void initializeHeterogeneousServers() {
@@ -8830,6 +12039,7 @@ public final class Solver_ssj {
             heteroServiceGens = new RandomVariateGen[numServiceNodes][][];
             heteroMus = new double[numServiceNodes][][];
             heteroServiceProcType = new ProcessType[numServiceNodes][][];
+            heteroServiceDeclared = new boolean[numServiceNodes][][];
             heteroServiceProc = new MatrixCell[numServiceNodes][][];
             heteroServiceRng = new Random[numServiceNodes][][];
             heteroServiceMapSampler = new Map_sample.MapSampler[numServiceNodes][][];
@@ -8847,6 +12057,7 @@ public final class Solver_ssj {
                 heteroServiceGens[svcIdx] = new RandomVariateGen[0][0];
                 heteroMus[svcIdx] = new double[0][];
                 heteroServiceProcType[svcIdx] = new ProcessType[0][];
+                heteroServiceDeclared[svcIdx] = new boolean[0][];
                 heteroServiceProc[svcIdx] = new MatrixCell[0][];
                 heteroServiceRng[svcIdx] = new Random[0][];
                 heteroServiceMapSampler[svcIdx] = new Map_sample.MapSampler[0][];
@@ -8954,6 +12165,7 @@ public final class Solver_ssj {
                 Map<Integer, Map<Integer, ProcessType>> stationProcId =
                         snp.heteroprocid;
                 heteroServiceProcType[svcIdx] = new ProcessType[nTypes][numClasses];
+                heteroServiceDeclared[svcIdx] = new boolean[nTypes][numClasses];
                 for (int typeId = 0; typeId < nTypes; typeId++) {
                     for (int classId = 0; classId < numClasses; classId++) {
                         ProcessType pt = null;
@@ -8963,6 +12175,7 @@ public final class Solver_ssj {
                         }
                         heteroServiceProcType[svcIdx][typeId][classId] =
                                 (pt != null) ? pt : ProcessType.EXP;
+                        heteroServiceDeclared[svcIdx][typeId][classId] = (pt != null);
                     }
                 }
 
@@ -9011,7 +12224,7 @@ public final class Solver_ssj {
 
         /**
          * Service-time generator for a specific (svcIdx, typeId, classId) triple
-         * (Kotlin lines 5267-5308).
+         *.
          */
         private RandomVariateGen createHeteroServiceGenerator(int svcIdx, int typeId, int classId) {
             double rate = heteroMus[svcIdx][typeId][classId];
@@ -9023,9 +12236,7 @@ public final class Solver_ssj {
             MRG32k3a stream = new MRG32k3a();
             if (seed > 0) {
                 long offset = ((long) svcIdx * 1000L + (long) typeId * 100L + classId) + 7000;
-                stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                        seed + offset + 2, seed + offset + 3,
-                        seed + offset + 4, seed + offset + 5 });
+                stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
             }
 
             if (procType == ProcessType.DET) {
@@ -9037,7 +12248,7 @@ public final class Solver_ssj {
                     Matrix d0 = proc.get(0);
                     int nPhases = d0.getNumCols();
                     double phaseRate = rate * nPhases;
-                    return new umontreal.ssj.randvar.ErlangGen(stream, nPhases, phaseRate);
+                    return erlangGen(stream, nPhases, phaseRate);
                 }
                 return null;
             } else if (procType == ProcessType.HYPEREXP
@@ -9055,7 +12266,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Initialize per-station state variables (Kotlin lines 5310-5463).
+         * Initialize per-station state variables.
          */
         @SuppressWarnings("unchecked")
         private void initializeState() {
@@ -9097,6 +12308,7 @@ public final class Solver_ssj {
             totalQueueTime = new double[numServiceNodes][numClasses];
             lastQueueUpdateTime = new double[numServiceNodes][numClasses];
             currentQueueLength = new int[numServiceNodes][numClasses];
+            initBusyPeriods();
 
             // Markov reward setup
             this.hasReward = (sn.reward != null && !sn.reward.isEmpty());
@@ -9285,7 +12497,8 @@ public final class Solver_ssj {
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
                 SchedStrategy s = schedStrategies[svcIdx];
                 isPreemptiveScheduling[svcIdx] = isPreemptiveLCFSScheduling(s)
-                        || isPreemptiveFCFSScheduling(s) || isSizeBasedPreemptiveScheduling(s);
+                        || isPreemptiveFCFSScheduling(s) || isSizeBasedPreemptiveScheduling(s)
+                        || s == SchedStrategy.RR;
             }
             preemptedJobHistory = new HashMap<PreemptionKey, PreemptionRecord>();
 
@@ -9320,8 +12533,114 @@ public final class Solver_ssj {
 
             initializePollingState();
 
-            // Needs isLoadDependent/hasCd, so it must follow the two calls above.
+            // Needs isPollingStation/isBatchServiceStation, so it must follow the call
+            // above, and numServerTypes, which initializeHeterogeneousServers has set.
+            initializeServerParallelism();
+
+            // Needs isBatchServiceStation, so it must follow initializePollingState.
+            initializeGlobalDependence();
+
+            // A station rate that is not a constant of the run, whatever declares it:
+            // the in-service departure registry is kept for all three.
+            hasSd = hasLld || hasCd || hasGd;
+            // A global dependence re-times the infinite-server completions too, and
+            // reaches them only through the delay-job registry.
+            trackDelayJobs = hasRemovalSignals || hasGd;
+
+            // Needs isLoadDependent/hasCd/hasGd, so it must follow the calls above.
             assertScheduleServiceSupported();
+            assertMatrixScheduleServiceSupported();
+        }
+
+        /**
+         * Rejects the station configurations for which a time-inhomogeneous MATRIX-schedule
+         * service (PHt or MAPt) is not simulable by this engine.
+         *
+         * <p>Both durations are sampled by walking a phase process forward from the SERVICE
+         * START epoch, which is exact only while service is delivered continuously at unit
+         * rate. Processor sharing and its variants deliver a varying share, preemption
+         * interrupts the walk, and a load- or class-dependent rate rescales it; none of those
+         * can be recovered from a start epoch alone. Unlike an NHPP rate there is no
+         * operational-time transform to fall back on, because tau = int mu du presumes a
+         * SCALAR rate and a PHt or MAPt varies its matrix entries independently.
+         *
+         * <p>Failing loudly is deliberate: the alternative is a silently wrong sample path.
+         */
+        private void assertMatrixScheduleServiceSupported() {
+            if (servicePHt == null && serviceMAPt == null && serviceMMAPt == null) {
+                return;
+            }
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    ProcessType pt = serviceProcessType[svcIdx][k];
+                    // BMMAPT is skipped even though isMarkedSchedule matches it: as a
+                    // SERVICE process it is a bulk server, and the BMSP block imposes
+                    // its own stricter guard set (single server, single class, FCFS,
+                    // plus load dependence and heterogeneous pools). Checking it here
+                    // too would fire only when some OTHER schedule family happened to
+                    // be present, since the early return above keys on those arrays.
+                    if (pt != ProcessType.PHT && pt != ProcessType.MAPT
+                            && !ProcessType.isMarkedSchedule(pt)) {
+                        continue;
+                    }
+                    if (pt == ProcessType.BMMAPT) {
+                        continue;
+                    }
+                    String family = ProcessType.toText(pt);
+                    String stationName =
+                            sn.stations.get(serviceStations.get(svcIdx)).getName();
+                    String className = sn.jobclasses.get(k).getName();
+                    SchedStrategy sched = schedStrategies[svcIdx];
+                    boolean shared = isPSScheduling(sched) || sched == SchedStrategy.LPS
+                            || sched == SchedStrategy.GPS || sched == SchedStrategy.DPS;
+                    boolean preemptive = sched == SchedStrategy.FCFSPR
+                            || sched == SchedStrategy.FCFSPI || sched == SchedStrategy.LCFSPR
+                            || sched == SchedStrategy.LCFSPI
+                            || sched == SchedStrategy.FCFSPRPRIO
+                            || sched == SchedStrategy.FCFSPIPRIO
+                            || sched == SchedStrategy.LCFSPRPRIO
+                            || sched == SchedStrategy.LCFSPIPRIO
+                            || sched == SchedStrategy.SRPT || sched == SchedStrategy.PSJF
+                            || sched == SchedStrategy.FB || sched == SchedStrategy.LRPT
+                            || sched == SchedStrategy.SETF;
+                    if (shared || preemptive) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + sched.name()), 
+                                "LDES: " + family + " service is not supported at station '"
+                                + stationName
+                                + "' for class '" + className + "' under " + sched
+                                + ". A time-inhomogeneous matrix schedule is sampled by walking"
+                                + " its phase process from the service start epoch, which is"
+                                + " exact only while service runs continuously at unit rate; a"
+                                + " shared or preemptive discipline breaks that, and there is no"
+                                + " operational-time transform for a matrix schedule. Use INF"
+                                + " or a non-preemptive FCFS/LCFS-family discipline.");
+                    }
+                    if (isLoadDependent[svcIdx]) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("LoadDependence"), 
+                                "LDES: " + family + " service is not supported at station '"
+                                + stationName
+                                + "' for class '" + className + "' with load dependence: the"
+                                + " rate rescaling cannot be applied to a phase walk taken from"
+                                + " the service start epoch.");
+                    }
+                    if (hasGd) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("GlobalDependence"), 
+                                "LDES: " + family + " service is not supported at station '"
+                                + stationName
+                                + "' for class '" + className + "' with a global dependence"
+                                + " (Network.setGlobalDependence): the rate rescaling cannot be"
+                                + " applied to a phase walk taken from the service start epoch.");
+                    }
+                    if (numServerTypes[svcIdx] > 0) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("HeteroServers"), 
+                                "LDES: " + family + " service is not supported at station '"
+                                + stationName
+                                + "' for class '" + className + "' with heterogeneous server"
+                                + " types: that path has no " + family + " branch and would"
+                                + " sample a zero duration.");
+                    }
+                }
+            }
         }
 
         /**
@@ -9352,7 +12671,7 @@ public final class Solver_ssj {
                     String stationName =
                             sn.stations.get(serviceStations.get(svcIdx)).getName();
                     String className = sn.jobclasses.get(k).getName();
-                    throw new RuntimeException(
+                    throw new LineUnsupportedException(ErrorId.unsupported("NHPP"), 
                             "LDES: NHPP service is not supported at station '"
                             + stationName + "' for class '" + className + "' with"
                             + " heterogeneous server types. A per-server-type"
@@ -9364,13 +12683,16 @@ public final class Solver_ssj {
         }
 
         /**
-         * Initialize impatience support (Kotlin lines 5469-5557).
+         * Initialize impatience support.
          */
         @SuppressWarnings("unchecked")
         private void initializeImpatienceSupport() {
             // Reneging statistics
             renegedCustomers = new int[numServiceNodes][numClasses];
             totalRenegingWaitTime = new double[numServiceNodes][numClasses];
+            signalRemovedCustomers = new int[numServiceNodes][numClasses];
+            reServedCustomers = new int[numServiceNodes][numClasses];
+            rsrdReserved = new boolean[numServiceNodes];
 
             // Balking statistics
             balkedCustomers = new int[numServiceNodes][numClasses];
@@ -9396,6 +12718,10 @@ public final class Solver_ssj {
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
                 Arrays.fill(retrialMaxAttemptsConfig[svcIdx], -1);
             }
+            retrialConstantPolicy = new boolean[numServiceNodes][numClasses];
+            constantRetrialPending = new boolean[numServiceNodes][numClasses];
+            orbitImpatienceGens = new RandomVariateGen[numServiceNodes][numClasses];
+            orbitAbandoned = new int[numServiceNodes][numClasses];
 
             // Read impatience configuration from NetworkStruct
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
@@ -9418,9 +12744,7 @@ public final class Solver_ssj {
                         MRG32k3a stream = new MRG32k3a();
                         if (seed > 0) {
                             long offset = ((long) svcIdx * numClasses + k) * 10 + 50000;
-                            stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                    seed + offset + 2, seed + offset + 3,
-                                    seed + offset + 4, seed + offset + 5 });
+                            stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                         }
 
                         Matrix muMat = null;
@@ -9466,9 +12790,7 @@ public final class Solver_ssj {
                         MRG32k3a stream = new MRG32k3a();
                         if (seed > 0) {
                             long offset = ((long) svcIdx * numClasses + k) * 10 + 60000;
-                            stream.setSeed(new long[] { seed + offset, seed + offset + 1,
-                                    seed + offset + 2, seed + offset + 3,
-                                    seed + offset + 4, seed + offset + 5 });
+                            stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
                         }
 
                         Matrix muMat = null;
@@ -9499,6 +12821,29 @@ public final class Solver_ssj {
                             if (rmap != null) maxAtt = rmap.get(jobClass);
                         }
                         retrialMaxAttemptsConfig[svcIdx][k] = (maxAtt != null) ? maxAtt : -1;
+
+                        Integer policy = null;
+                        if (sn.retrialPolicy != null) {
+                            Map<jline.lang.JobClass, Integer> rmap = sn.retrialPolicy.get(station);
+                            if (rmap != null) policy = rmap.get(jobClass);
+                        }
+                        retrialConstantPolicy[svcIdx][k] = policy != null
+                                && policy == jline.lang.constant.RetrialPolicy.CONSTANT;
+
+                        MatrixCell orbitProc = null;
+                        if (sn.orbitImpatience != null) {
+                            Map<jline.lang.JobClass, MatrixCell> omap = sn.orbitImpatience.get(station);
+                            if (omap != null) orbitProc = omap.get(jobClass);
+                        }
+                        if (orbitProc != null && orbitProc.size() >= 2) {
+                            MRG32k3a ostream = new MRG32k3a();
+                            if (seed > 0) {
+                                long offset = ((long) svcIdx * numClasses + k) * 10 + 60001;
+                                ostream.setSeed(LdesStreamSeeds.mrg32k3a(seed, offset));
+                            }
+                            orbitImpatienceGens[svcIdx][k] = new MapSampleGen(ostream, orbitProc,
+                                    new Random((long) ostream.nextInt(0, Integer.MAX_VALUE)));
+                        }
                     }
                 }
             }
@@ -9506,7 +12851,7 @@ public final class Solver_ssj {
 
         /**
          * Random variate generator for impatience (patience/retrial) distributions
-         * (Kotlin lines 5564-5688).
+         *.
          */
         private RandomVariateGen createImpatienceGenerator(ProcessType procType,
                                                            Matrix muMatrix,
@@ -9531,11 +12876,12 @@ public final class Solver_ssj {
                 }
                 return null;
             } else if (procType == ProcessType.ERLANG) {
-                if (proc != null && proc.size() >= 2) {
-                    int k = (int) proc.get(0).get(0, 0);
-                    double lambda = proc.get(1).get(0, 0);
-                    if (k > 0 && lambda > 0) {
-                        return new umontreal.ssj.randvar.ErlangGen(stream, k, lambda);
+                // proc is the {D0, D1} PH representation, not the (k, lambda) parameters, so the
+                // phase count and phase rate come from the mean and SCV (scv = 1/k exactly).
+                if (rate > 0 && rate < Double.MAX_VALUE && scv > 0) {
+                    int k = (int) FastMath.round(1.0 / scv);
+                    if (k > 0) {
+                        return erlangGen(stream, k, k * rate);
                     }
                 }
                 return null;
@@ -9554,11 +12900,12 @@ public final class Solver_ssj {
                 }
                 return null;
             } else if (procType == ProcessType.UNIFORM) {
-                if (proc != null && proc.size() >= 2) {
-                    double minVal = proc.get(0).get(0, 0);
-                    double maxVal = proc.get(1).get(0, 0);
-                    if (maxVal > minVal) {
-                        return new umontreal.ssj.randvar.UniformGen(stream, minVal, maxVal);
+                // Uniform is not Markovian, so no proc is stored: rebuild [a, b] from the mean and SCV.
+                if (rate > 0 && rate < Double.MAX_VALUE && scv > 0) {
+                    double mean = 1.0 / rate;
+                    double half = FastMath.sqrt(3.0 * scv) * mean;
+                    if (half > 0) {
+                        return new umontreal.ssj.randvar.UniformGen(stream, mean - half, mean + half);
                     }
                 }
                 return null;
@@ -9634,7 +12981,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Initialize polling scheduling support (Kotlin lines 5694-5750).
+         * Initialize polling scheduling support.
          */
         @SuppressWarnings("unchecked")
         private void initializePollingState() {
@@ -9643,14 +12990,20 @@ public final class Solver_ssj {
                 isPollingStation[svcIdx] = (schedStrategies[svcIdx] == SchedStrategy.POLLING);
             }
 
-            // Detect Batch Markovian Service Process (BMSP) stations: a BMAP
+            // Detect Batch Markovian Service Process (BMSP) stations: a BMAP or a BMMAPt
             // assigned as a station's service process turns it into a bulk
             // (batch) server. Supported only in the canonical M/BMSP/1 regime
             // (single server, single class, FCFS); every other combination is
             // rejected here rather than silently producing zero service time.
+            //
+            // MEMBERSHIP through ProcessType.isBatch, not equality with BMAP: a BMMAPt is a
+            // bulk server too, and an equality test would leave it to the per-job service
+            // path, which draws one duration per job and loses the batch completions.
             isBatchServiceStation = new boolean[numServiceNodes];
             batchServiceClass = new int[numServiceNodes];
             batchServiceSampler = new Map_sample.BmapSampler[numServiceNodes];
+            batchServiceSchedule = new BMMAPtSchedule[numServiceNodes];
+            batchServiceSchedulePhase = new int[numServiceNodes];
             batchServiceRng = new Random[numServiceNodes];
             batchPendingSize = new int[numServiceNodes];
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
@@ -9658,14 +13011,16 @@ public final class Solver_ssj {
                 int bmapClass = -1;
                 int enabledCount = 0;
                 boolean anyBmap = false;
+                boolean scheduled = false;
                 for (int k = 0; k < numClasses; k++) {
                     ProcessType pt = serviceProcessType[svcIdx][k];
                     if (pt != ProcessType.DISABLED) {
                         enabledCount++;
                     }
-                    if (pt == ProcessType.BMAP) {
+                    if (ProcessType.isBatch(pt)) {
                         anyBmap = true;
                         bmapClass = k;
+                        scheduled = (pt == ProcessType.BMMAPT);
                     }
                 }
                 if (!anyBmap) {
@@ -9673,50 +13028,77 @@ public final class Solver_ssj {
                 }
                 int stationIdx = serviceStations.get(svcIdx);
                 String stName = sn.stations.get(stationIdx).getName();
+                String bsFamily = scheduled ? "BMMAPt" : "BMAP";
                 if (isDelayNode.get(svcIdx).booleanValue()) {
-                    throw new RuntimeException("LDES: BMAP service (batch Markovian "
+                    throw new LineUnsupportedException(ErrorId.unsupported(bsFamily), "LDES: " + bsFamily + " service (batch Markovian "
                             + "service process) is not supported at the infinite-server "
                             + "station '" + stName + "'. Batch service requires a "
                             + "single-server FCFS queue.");
                 }
                 if (numServers[svcIdx] != 1) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' requires a single server; multiserver bulk "
                             + "service is not supported.");
                 }
                 if (schedStrategies[svcIdx] != SchedStrategy.FCFS) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + schedStrategies[svcIdx].name()), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' requires FCFS scheduling.");
                 }
                 if (enabledCount != 1) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiClass"), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' requires exactly one job class; multiclass "
                             + "bulk service is not supported.");
                 }
                 if (isPASStation[svcIdx] || isPreemptiveScheduling[svcIdx]
                         || isPollingStation[svcIdx]) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + schedStrategies[svcIdx].name()), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' is incompatible with PAS/preemptive/polling "
                             + "scheduling.");
                 }
                 if (hasSetupDelayoff[svcIdx]) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' is incompatible with server setup/delayoff.");
                 }
                 if (sn.immfeed != null && stationIdx < sn.immfeed.getNumRows()
                         && bmapClass < sn.immfeed.getNumCols()
                         && sn.immfeed.get(stationIdx, bmapClass) > 0.0) {
-                    throw new RuntimeException("LDES: BMAP service (BMSP) at station '"
+                    throw new LineUnsupportedException(ErrorId.unsupported("ImmediateFeedback"), "LDES: " + bsFamily + " service (BMSP) at station '"
                             + stName + "' is incompatible with immediate feedback.");
                 }
                 MatrixCell proc = serviceProc[svcIdx][bmapClass];
-                if (proc == null || proc.size() < 3) {
+                if (scheduled) {
+                    // A BMMAPt bulk server. The firing clock is a matrix SCHEDULE, so it is
+                    // walked in wall-clock time from the instant the clock is armed, and the
+                    // phase is carried across firings. Its mark is DISCARDED: a marked
+                    // completion drives no class switch, exactly as for an MMAPt service.
+                    BMMAPtSchedule sched = unpackBMMAPtSchedule(proc);
+                    if (sched == null) {
+                        throw new RuntimeException("LDES: BMMAPt service process at station '"
+                                + stName + "' is malformed (expected [breakpoints, K, B, "
+                                + "D0_1..n, blocks, cyclic]).");
+                    }
+                    if (isLoadDependent[svcIdx]) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("LoadDependence"), "LDES: BMMAPt service (BMSP) at station '"
+                                + stName + "' is not supported with load dependence: the rate "
+                                + "rescaling cannot be applied to a phase walk taken from the "
+                                + "instant the firing clock was armed.");
+                    }
+                    if (numServerTypes[svcIdx] > 0) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("HeteroServers"), "LDES: BMMAPt service (BMSP) at station '"
+                                + stName + "' is not supported with heterogeneous server "
+                                + "types; a bulk server is a single server by construction.");
+                    }
+                    batchServiceSchedule[svcIdx] = sched;
+                    batchServiceSchedulePhase[svcIdx] = 0;
+                } else if (proc == null || proc.size() < 3) {
                     throw new RuntimeException("LDES: BMAP service process at station '"
                             + stName + "' is malformed (expected D0, D1_total, D1, ...).");
                 }
                 isBatchServiceStation[svcIdx] = true;
                 batchServiceClass[svcIdx] = bmapClass;
-                batchServiceSampler[svcIdx] = new Map_sample.BmapSampler(proc);
+                if (!scheduled) {
+                    batchServiceSampler[svcIdx] = new Map_sample.BmapSampler(proc);
+                }
                 if (seed > 0) {
                     long offset = ((long) svcIdx) * 131L + 700000L;
                     batchServiceRng[svcIdx] = new Random(seed + offset);
@@ -9773,16 +13155,16 @@ public final class Solver_ssj {
                         // empty station, make the server lap ~1e8 times per unit time.
                         // Leaving the generator null marks the leg as costing no time,
                         // which pollingInitiateSwitchover walks straight through.
-                        if (switchoverDist != null && !switchoverDist.isImmediate()) {
-                            double rate = switchoverDist.rate();
-                            if (rate > 0 && rate < Double.MAX_VALUE) {
+                        // A Disabled switchover, or one of zero mean, is likewise a
+                        // zero-time leg, as in the native engine.
+                        if (switchoverDist != null && !switchoverDist.isImmediate()
+                                && !switchoverDist.isDisabled()) {
+                            double mean = switchoverDist.getMean();
+                            if (mean > 0 && mean < Double.MAX_VALUE) {
                                 MRG32k3a stream = new MRG32k3a();
-                                stream.setSeed(new long[] {
-                                        seed + 5000 + (long) svcIdx * 100L + k,
-                                        seed + 5001, seed + 5002,
-                                        seed + 5003, seed + 5004, seed + 5005 });
-                                pollingSwitchoverGens[svcIdx][k] =
-                                        new umontreal.ssj.randvar.ExponentialGen(stream, rate);
+                                stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, 5000 + (long) svcIdx * 100L + k));
+                                pollingSwitchoverGens[svcIdx][k] = createSwitchoverGen(
+                                        switchoverDist, stream, svcIdx, k);
                             }
                         }
                     }
@@ -9790,10 +13172,387 @@ public final class Solver_ssj {
                     pollingType[svcIdx] = PollingType.EXHAUSTIVE;
                 }
             }
+
+            // Round robin: the time slice of each class, any law LDES can sample
+            // (a Det quantum included, which has no state-space form)
+            rrQuantumGens = new RandomVariateGen[numServiceNodes][];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (schedStrategies[svcIdx] != SchedStrategy.RR) continue;
+                jline.lang.nodes.Node node = sn.nodes.get(serviceNodes.get(svcIdx));
+                jline.lang.NodeParam nodeParam = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
+                QueueNodeParam qnp = (nodeParam instanceof QueueNodeParam) ? (QueueNodeParam) nodeParam : null;
+                rrQuantumGens[svcIdx] = new RandomVariateGen[numClasses];
+                for (int k = 0; k < numClasses; k++) {
+                    jline.lang.processes.Distribution qd = (qnp != null && qnp.rrQuantum != null)
+                            ? qnp.rrQuantum.get(sn.jobclasses.get(k)) : null;
+                    if (qd == null) {
+                        throw new jline.io.LineInputException(ErrorId.input("Model"), "LDES: round-robin station '"
+                                + sn.nodenames.get(serviceNodes.get(svcIdx)) + "' has no quantum for class '"
+                                + sn.classnames.get(k) + "'.");
+                    }
+                    MRG32k3a stream = new MRG32k3a();
+                    stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, 4400000L + (long) svcIdx * numClasses + k));
+                    try {
+                        rrQuantumGens[svcIdx][k] = createSwitchoverGen(qd, stream, svcIdx, k);
+                    } catch (LineUnsupportedException e) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_RR"),
+                                "LDES: the quantum of round-robin station '"
+                                + sn.nodenames.get(serviceNodes.get(svcIdx)) + "', class '"
+                                + sn.classnames.get(k) + "' has a " + qd.getName()
+                                + " distribution, which LDES cannot sample.");
+                    }
+                }
+            }
+            initializePollingExtensions();
         }
 
         /**
-         * Initialize load-dependent service support (Kotlin lines 5757-5789).
+         * Reads the polling table, load-dependent order and visit timer of each
+         * polling station, refusing what State.pollingInfo refuses.
+         */
+        private void initializePollingExtensions() {
+            pollingExt = new boolean[numServiceNodes];
+            pollingRing = new int[numServiceNodes][];
+            pollingPos = new int[numServiceNodes];
+            pollingLegGens = new RandomVariateGen[numServiceNodes][];
+            pollingOrderOf = new PollingOrder[numServiceNodes];
+            pollingThrClass = new int[numServiceNodes];
+            pollingThrL = new int[numServiceNodes];
+            pollingTimerOf = new PollingTimer[numServiceNodes];
+            pollingTimerPreemptOf = new boolean[numServiceNodes];
+            pollingTimerGens = new RandomVariateGen[numServiceNodes][numClasses];
+            pollingPolled = new boolean[numServiceNodes][numClasses];
+            pollingTrtExpiry = new double[numServiceNodes][numClasses];
+            pollingVisitTimerEvt = new PollingVisitTimer[numServiceNodes];
+            pollingTimerExpired = new boolean[numServiceNodes];
+            pollingInServiceDep = new PollingDeparture[numServiceNodes];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (!isPollingStation[svcIdx]) continue;
+                int nodeIdx = serviceNodes.get(svcIdx);
+                jline.lang.nodes.Node node = sn.nodes.get(nodeIdx);
+                jline.lang.NodeParam nodeParam = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
+                if (!(nodeParam instanceof QueueNodeParam)) continue;
+                QueueNodeParam qnp = (QueueNodeParam) nodeParam;
+                String stName = node.getName();
+                int stationIdx = serviceStations.get(svcIdx);
+                List<Integer> polledList = new ArrayList<Integer>();
+                for (int k = 0; k < numClasses; k++) {
+                    double rate = (sn.rates != null) ? sn.rates.get(stationIdx, k) : Double.NaN;
+                    pollingPolled[svcIdx][k] = !Double.isNaN(rate) && rate > 0;
+                    if (pollingPolled[svcIdx][k]) polledList.add(k);
+                }
+                boolean table = qnp.pollingTable != null && !qnp.pollingTable.isEmpty();
+                PollingOrder order = (qnp.pollingOrder == null) ? PollingOrder.CYCLIC : qnp.pollingOrder;
+                PollingTimer tmode = (qnp.pollingTimerScope == null) ? PollingTimer.NONE : qnp.pollingTimerScope;
+                boolean ld = order != PollingOrder.CYCLIC;
+                if (!table && !ld && tmode == PollingTimer.NONE) continue;
+                pollingExt[svcIdx] = true;
+                pollingOrderOf[svcIdx] = order;
+                pollingTimerOf[svcIdx] = tmode;
+                pollingTimerPreemptOf[svcIdx] = qnp.pollingTimerPreempt;
+                if (table && ld) {
+                    throw new LineInputException(ErrorId.input("Model"), "LDES: a polling table cannot be combined "
+                            + "with a load-dependent polling order (station '" + stName + "').");
+                }
+                // Ring of positions and the leg out of each one
+                int[] ring;
+                jline.lang.processes.Distribution[] legDist;
+                if (table) {
+                    int m = qnp.pollingTable.size();
+                    ring = new int[m];
+                    legDist = new jline.lang.processes.Distribution[m];
+                    boolean[] listed = new boolean[numClasses];
+                    for (int p = 0; p < m; p++) {
+                        int c = sn.jobclasses.indexOf(qnp.pollingTable.get(p));
+                        if (c < 0 || !pollingPolled[svcIdx][c]) {
+                            throw new LineInputException(ErrorId.input("Model"), "LDES: the polling table of station '"
+                                    + stName + "' lists a class that is not served there.");
+                        }
+                        ring[p] = c;
+                        listed[c] = true;
+                        jline.lang.processes.Distribution d = (qnp.pollingTableSw != null
+                                && p < qnp.pollingTableSw.size()) ? qnp.pollingTableSw.get(p) : null;
+                        if (d == null && qnp.switchoverTime != null) {
+                            d = qnp.switchoverTime.get(sn.jobclasses.get(c));
+                        }
+                        legDist[p] = d;
+                    }
+                    for (int c : polledList) {
+                        if (!listed[c]) {
+                            throw new LineInputException(ErrorId.input("Model"), "LDES: the polling table of station '"
+                                    + stName + "' must list every class served there at least once.");
+                        }
+                    }
+                } else if (ld) {
+                    // positions are the classes themselves; the leg out of buffer i is
+                    // the switchover of class i, paid only when the server moves away
+                    ring = new int[numClasses];
+                    legDist = new jline.lang.processes.Distribution[numClasses];
+                    for (int c = 0; c < numClasses; c++) {
+                        ring[c] = c;
+                        legDist[c] = (pollingPolled[svcIdx][c] && qnp.switchoverTime != null)
+                                ? qnp.switchoverTime.get(sn.jobclasses.get(c)) : null;
+                    }
+                } else {
+                    ring = new int[polledList.size()];
+                    legDist = new jline.lang.processes.Distribution[ring.length];
+                    for (int p = 0; p < ring.length; p++) {
+                        ring[p] = polledList.get(p);
+                        legDist[p] = (qnp.switchoverTime != null)
+                                ? qnp.switchoverTime.get(sn.jobclasses.get(ring[p])) : null;
+                    }
+                }
+                pollingRing[svcIdx] = ring;
+                pollingLegGens[svcIdx] = new RandomVariateGen[ring.length];
+                boolean anyTimedLeg = false;
+                for (int p = 0; p < ring.length; p++) {
+                    jline.lang.processes.Distribution d = legDist[p];
+                    if (d != null && !d.isImmediate() && !d.isDisabled()) {
+                        double mean = d.getMean();
+                        if (mean > 0 && mean < Double.MAX_VALUE) {
+                            MRG32k3a stream = new MRG32k3a();
+                            stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, 907000 + (long) svcIdx * 1000L + p));
+                            pollingLegGens[svcIdx][p] = createSwitchoverGen(d, stream, svcIdx, ring[p]);
+                            anyTimedLeg = true;
+                        }
+                    }
+                }
+                pollingPos[svcIdx] = 0;
+                pollingCurrentClass[svcIdx] = ring.length > 0 ? ring[0] : 0;
+                if (ld) {
+                    pollingPos[svcIdx] = polledList.isEmpty() ? 0 : polledList.get(0);
+                    pollingCurrentClass[svcIdx] = pollingPos[svcIdx];
+                }
+                if (order == PollingOrder.THRESHOLD) {
+                    int c = (qnp.pollingOrderClass != null) ? sn.jobclasses.indexOf(qnp.pollingOrderClass) : -1;
+                    if (c < 0 || !pollingPolled[svcIdx][c]) {
+                        throw new LineInputException(ErrorId.input("Model"), "LDES: the THRESHOLD polling order of station '"
+                                + stName + "' names a class that is not served there.");
+                    }
+                    pollingThrClass[svcIdx] = c;
+                    pollingThrL[svcIdx] = (qnp.pollingOrderThreshold != null) ? qnp.pollingOrderThreshold : 0;
+                }
+                if (tmode != PollingTimer.NONE) {
+                    for (int c : polledList) {
+                        jline.lang.processes.Distribution td = (qnp.pollingTimer != null)
+                                ? qnp.pollingTimer.get(sn.jobclasses.get(c)) : null;
+                        if (td == null || td.isDisabled()) {
+                            throw new LineInputException(ErrorId.input("Model"), "LDES: polling station '" + stName
+                                    + "' declares a visit timer without a law for class "
+                                    + sn.jobclasses.get(c).getName() + ".");
+                        }
+                        double mean = td.getMean();
+                        if (!td.isImmediate() && mean > 0 && mean < Double.MAX_VALUE) {
+                            MRG32k3a stream = new MRG32k3a();
+                            stream.setSeed(LdesStreamSeeds.mrg32k3a(seed, 905000 + (long) svcIdx * 100L + c));
+                            pollingTimerGens[svcIdx][c] = createSwitchoverGen(td, stream, svcIdx, c);
+                        }
+                    }
+                    if (tmode == PollingTimer.GLOBAL) {
+                        if (ld) {
+                            throw new LineInputException(ErrorId.input("Model"), "LDES: a GLOBAL (timed-token) polling "
+                                    + "timer needs a fixed visit order; it cannot be combined with a load-dependent "
+                                    + "polling order (station '" + stName + "').");
+                        }
+                        if (!anyTimedLeg) {
+                            throw new LineInputException(ErrorId.input("Model"), "LDES: a GLOBAL (timed-token) polling "
+                                    + "timer needs at least one timed switchover: with zero walk times the token "
+                                    + "would rotate in zero time (station '" + stName + "').");
+                        }
+                        // every token rotation timer runs from t = 0
+                        for (int c : polledList) {
+                            pollingTrtExpiry[svcIdx][c] = pollingSampleTimer(svcIdx, c);
+                        }
+                    }
+                }
+            }
+        }
+
+        /** A draw of the visit timer law of class c (0 for an Immediate law). */
+        private double pollingSampleTimer(int queueIdx, int c) {
+            RandomVariateGen g = pollingTimerGens[queueIdx][c];
+            return (g != null) ? Math.max(0.0, g.nextDouble()) : 0.0;
+        }
+
+        /**
+         * Generator for a polling switchover, drawing from the DECLARED law.
+         *
+         * <p>Every switchover used to be drawn as an exponential of the declared mean,
+         * whatever its family, so an Erlang-20 or deterministic switchover was simulated
+         * as Exp and the cycle-time variance (which the polling waiting time depends on
+         * through the second moment of the switchover) was wrong. The native engine
+         * samples the declared law, and so does this one now.</p>
+         *
+         * <p>The Markovian families are drawn from their (D0, D1) representation, with
+         * the auxiliary {@code Random} seeded off the switchover's own stream so the run
+         * stays reproducible; Det, Uniform, Gamma, Weibull, Lognormal and Pareto from
+         * their own parameters. Any other family is refused by name rather than
+         * silently replaced by an exponential.</p>
+         */
+        private RandomVariateGen createSwitchoverGen(jline.lang.processes.Distribution dist,
+                                                     MRG32k3a stream, int svcIdx, int classIdx) {
+            double mean = dist.getMean();
+            ProcessType pt = ProcessType.fromDistribution(dist);
+            if (pt == ProcessType.DET) {
+                return new ConstantGen(stream, mean);
+            }
+            if (pt == ProcessType.EXP) {
+                return new umontreal.ssj.randvar.ExponentialGen(stream, 1.0 / mean);
+            }
+            if (pt == ProcessType.ERLANG) {
+                Matrix d0 = ((jline.lang.processes.Markovian) dist).getProcess().get(0);
+                return erlangGen(stream, d0.getNumRows(), -d0.get(0, 0));
+            }
+            if (dist instanceof jline.lang.processes.Markovian) {
+                // HyperExp, PH, APH, Coxian, Cox2, ME, RAP (and a MAP, whose phase
+                // MapSampleGen restarts from its embedded stationary vector per draw).
+                MatrixCell proc = ((jline.lang.processes.Markovian) dist).getProcess();
+                if (proc != null && proc.size() >= 2 && !proc.get(0).hasNaN()) {
+                    Random rng = new Random((long) stream.nextInt(0, Integer.MAX_VALUE));
+                    if (pt == ProcessType.ME) {
+                        return new MeSampleGen(stream, proc, rng);
+                    }
+                    if (pt == ProcessType.RAP) {
+                        return new RapSampleGen(stream, proc, rng);
+                    }
+                    return new MapSampleGen(stream, proc, rng);
+                }
+            }
+            if (pt == ProcessType.UNIFORM) {
+                double a = ((Number) dist.getParam(1).getValue()).doubleValue();
+                double b = ((Number) dist.getParam(2).getValue()).doubleValue();
+                return new umontreal.ssj.randvar.UniformGen(stream, a, b);
+            }
+            if (pt == ProcessType.WEIBULL) {
+                // Weibull(shape r, scale alpha): F(x) = 1 - exp(-(x/alpha)^r).
+                double alpha = ((Number) dist.getParam(1).getValue()).doubleValue();
+                double r = ((Number) dist.getParam(2).getValue()).doubleValue();
+                return new umontreal.ssj.randvar.WeibullGen(stream, r, 1.0 / alpha, 0.0);
+            }
+            if (pt == ProcessType.GAMMA) {
+                // Gamma(shape, scale): SSJ takes the rate 1/scale.
+                double shape = ((Number) dist.getParam(1).getValue()).doubleValue();
+                double scale = ((Number) dist.getParam(2).getValue()).doubleValue();
+                return new umontreal.ssj.randvar.GammaGen(stream, shape, 1.0 / scale);
+            }
+            if (pt == ProcessType.LOGNORMAL) {
+                double mu = ((Number) dist.getParam(1).getValue()).doubleValue();
+                double sigma = ((Number) dist.getParam(2).getValue()).doubleValue();
+                return new umontreal.ssj.randvar.LognormalGen(stream, mu, sigma);
+            }
+            if (pt == ProcessType.PARETO) {
+                // Pareto(shape alpha, scale k): F(x) = 1 - (k/x)^alpha on x >= k.
+                double shape = ((Number) dist.getParam(1).getValue()).doubleValue();
+                double scale = ((Number) dist.getParam(2).getValue()).doubleValue();
+                return new umontreal.ssj.randvar.ParetoGen(stream, shape, scale);
+            }
+            throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"),
+                    "LDES: the switchover of polling station '"
+                    + sn.nodenames.get(serviceNodes.get(svcIdx)) + "', class '"
+                    + sn.classnames.get(classIdx) + "' has a " + dist.getName()
+                    + " distribution, which the polling switchover does not support.");
+        }
+
+        /**
+         * Reads {@code Queue.setServerParallelism} into a per-(station, class) count of
+         * the servers a job seizes at once.
+         *
+         * <p>A class-r job at such a station waits until n servers are simultaneously
+         * free, holds all n until it completes and occupies all n while it does, so the
+         * station runs at most floor(c/n) such jobs and its utilization is the occupied
+         * fraction of the pool rather than the fraction of jobs in service. This is
+         * JMT's {@code Server.serverNumRequired}, and {@code SaveHandlers} writes the
+         * JMT model from the same vector.</p>
+         *
+         * <p>The configurations in which a job holds no identifiable server are refused
+         * by name rather than served with the parallelism silently dropped: the sharing
+         * family and the infinite server hand out a fraction of the pool instead of a
+         * slot, a polling or PAS controller picks the server itself, a bulk server has
+         * only a station-level firing clock, and a heterogeneous pool binds a job to the
+         * one server type whose law it is served at, which n servers of mixed types
+         * cannot express. A setup/delayoff station is refused for the same reason: its
+         * slots power up one at a time, so "n free at once" is not a state it passes
+         * through.</p>
+         */
+        @SuppressWarnings("unchecked")
+        private void initializeServerParallelism() {
+            serverParallelism = new int[numServiceNodes][numClasses];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                Arrays.fill(serverParallelism[svcIdx], 1);
+                int stationIdx = serviceStations.get(svcIdx);
+                if (stationIdx >= sn.stations.size()) continue;
+                jline.lang.nodeparam.ServiceNodeParam snp =
+                        sn.getServiceParam(sn.stations.get(stationIdx));
+                if (snp == null || snp.serverparallelism == null) continue;
+                Matrix par = snp.serverparallelism;
+                for (int k = 0; k < numClasses && k < par.getNumCols(); k++) {
+                    int n = (int) Math.round(par.get(0, k));
+                    if (n > 1) {
+                        serverParallelism[svcIdx][k] = n;
+                        hasServerParallelism = true;
+                    }
+                }
+            }
+            if (!hasServerParallelism) return;
+
+            Map<Integer, int[]>[] held =
+                    (Map<Integer, int[]>[]) new Map<?, ?>[numServiceNodes];
+            parallelHeldServers = held;
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                parallelHeldServers[svcIdx] = new HashMap<Integer, int[]>();
+                int maxPar = 1;
+                for (int k = 0; k < numClasses; k++) {
+                    maxPar = Math.max(maxPar, serverParallelism[svcIdx][k]);
+                }
+                if (maxPar <= 1) continue;
+
+                String stationName =
+                        sn.stations.get(serviceStations.get(svcIdx)).getName();
+                String where = "LDES: station '" + stationName + "' declares server"
+                        + " parallelism (Queue.setServerParallelism)";
+                SchedStrategy sched = schedStrategies[svcIdx];
+                if (isDelayNode.get(svcIdx).booleanValue() || sched == SchedStrategy.INF) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " at an infinite server, which"
+                            + " never makes a job wait for a slot; drop the declaration"
+                            + " or give the station a finite server count.");
+                }
+                if (isPSScheduling(sched)) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " under " + sched + ", which"
+                            + " shares its whole capacity rather than handing out slots,"
+                            + " so a job cannot hold n of them; use a queueing"
+                            + " discipline, or a class weight to slow the class down.");
+                }
+                if (isPollingStation[svcIdx] || sched == SchedStrategy.PAS) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " under " + sched + ", whose"
+                            + " controller picks the server itself and has no pool to"
+                            + " seize n slots from.");
+                }
+                if (isBatchServiceStation[svcIdx]) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " at a bulk (BMSP) server, which"
+                            + " has only a station-level firing clock and no per-job"
+                            + " server to seize.");
+                }
+                if (numServerTypes[svcIdx] > 0) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " together with heterogeneous"
+                            + " server pools: a job is served at the law of the one pool"
+                            + " it occupies, which n servers of mixed types cannot"
+                            + " express.");
+                }
+                if (hasSetupDelayoff[svcIdx]) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("ServerParallelism"), where + " together with setup/delayoff:"
+                            + " the slots of such a station power up one at a time, so"
+                            + " 'n free at once' is not a state it passes through.");
+                }
+                if (maxPar > numServers[svcIdx]) {
+                    throw new LineInputException(ErrorId.input("Model"), where + " of " + maxPar + " above its "
+                            + numServers[svcIdx] + " servers, so the job could never"
+                            + " enter service.");
+                }
+            }
+        }
+
+        /**
+         * Initialize load-dependent service support.
          */
         private void initializeLoadDependentService() {
             boolean hasLldConfig = sn.lldscaling != null
@@ -9865,6 +13624,8 @@ public final class Solver_ssj {
             }
 
             cdFunctions = (SerializableFunction<Matrix, Matrix>[]) new SerializableFunction<?, ?>[numServiceNodes];
+            cdPeaks = new double[numServiceNodes];
+            cdPeaksClass = new double[numServiceNodes][];
 
             for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
                 int stationIdx = serviceStations.get(svcIdx);
@@ -9900,6 +13661,26 @@ public final class Solver_ssj {
                     hasCd = true;
                     cdFunctions[svcIdx] = eta;
                 }
+                // THE NORMALIZER IS DECLARED, NOT SWEPT. Do not probe the handle
+                // over an invented lattice (closed populations, a cutoff for open
+                // classes): that disagrees with the declared peak every analytic
+                // solver normalizes by, and on an open class is simply a guess.
+                // A dependence with no declared peak is a model defect, as it is
+                // in getLimitedClassDependencePeak and in the C++ engine.
+                if (beta != null || eta != null) {
+                    double peak = 1.0;
+                    if (beta != null) peak *= declaredPeak(sn.cdscalingpeak, station, "setClassDependence");
+                    if (eta != null) peak *= declaredPeak(sn.jdscalingpeak, station, "setJointDependence");
+                    cdPeaks[svcIdx] = peak;
+                    double[] pc = new double[sn.nclasses];
+                    for (int r = 0; r < sn.nclasses; r++) {
+                        double v = 1.0;
+                        if (beta != null) v *= chainPeak(sn.cdscalingpeak, station, r);
+                        if (eta != null) v *= chainPeak(sn.jdscalingpeak, station, r);
+                        pc[r] = v;
+                    }
+                    cdPeaksClass[svcIdx] = pc;
+                }
             }
 
             // Departure event tracking for dynamic re-scaling: the aggregate rate
@@ -9921,6 +13702,325 @@ public final class Solver_ssj {
         }
 
         /**
+         * Initializes the global (Whittle) dependence phi(n).
+         *
+         * <p>Unlike the per-station beta_{i,r}(n) of {@link #initializeClassDependence()},
+         * phi is read at the FULL (nstations x nclasses) population, so it couples the
+         * stations: a job moving anywhere in the network rescales every station's
+         * service rate at once. The factor is CACHED rather than evaluated at the point
+         * of use, because the work a sharing station delivered over an interval accrued
+         * at the scaling that held THROUGH it; {@link #flushGdRetiming()} books that
+         * interval before refreshing the cache.</p>
+         */
+        private void initializeGlobalDependence() {
+            gdFactors = new double[numServiceNodes][numClasses];
+            gdPeaks = new double[numServiceNodes][numClasses];
+            gdLastPopulation = new int[numServiceNodes][numClasses];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    gdFactors[svcIdx][k] = 1.0;
+                    gdPeaks[svcIdx][k] = 1.0;
+                    // -1 forces the first flush, which re-times whatever the initial
+                    // state placement scheduled at the neutral factor above.
+                    gdLastPopulation[svcIdx][k] = -1;
+                }
+            }
+            gdScaling = sn.gdscaling;
+            hasGd = gdScaling != null;
+            if (!hasGd) return;
+
+            if (sn.gdscalingpeak == null || sn.gdscalingpeak.isEmpty()) {
+                throw new LineInputException(ErrorId.input("Model"), "LDES: a global dependence (Network.setGlobalDependence)"
+                        + " requires an explicit peak scaling; utilization is normalized by it.");
+            }
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int stationIdx = serviceStations.get(svcIdx);
+                String stationName = sn.stations.get(stationIdx).getName();
+                if (isBatchServiceStation[svcIdx]) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("GlobalDependence"), "LDES: station '" + stationName + "' is a bulk (BMSP)"
+                            + " server, which has no per-job service time to rescale, so it cannot"
+                            + " carry a global dependence (Network.setGlobalDependence).");
+                }
+                if (schedStrategies[svcIdx] == SchedStrategy.PAS) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("GlobalDependence"), "LDES: station '" + stationName + "' is a"
+                            + " pass-and-swap station, whose single aggregate clock is armed from"
+                            + " its own list and carries no per-job service time to rescale, so it"
+                            + " cannot carry a global dependence (Network.setGlobalDependence).");
+                }
+                for (int k = 0; k < numClasses; k++) {
+                    double peak = sn.gdscalingpeak.get(stationIdx, k);
+                    if (!Double.isFinite(peak) || peak <= 0) {
+                        throw new RuntimeException("LDES: the global dependence peak at station '"
+                                + stationName + "' for class '" + sn.jobclasses.get(k).getName()
+                                + "' must be finite and positive.");
+                    }
+                    gdPeaks[svcIdx][k] = peak;
+                }
+            }
+
+            // The rate changes with a population that is not the station's own, so the
+            // completions in service have to be reschedulable exactly as they are under
+            // load or class dependence; share their registry.
+            if (sdDepartureEvents == null) {
+                // Generic array creation requires an unchecked cast; localize it.
+                @SuppressWarnings("unchecked")
+                Map<Integer, Event>[] depTmp = (Map<Integer, Event>[]) new Map<?, ?>[numServiceNodes];
+                sdDepartureEvents = depTmp;
+                @SuppressWarnings("unchecked")
+                Map<Integer, Customer>[] inSvcTmp = (Map<Integer, Customer>[]) new Map<?, ?>[numServiceNodes];
+                sdInServiceCustomers = inSvcTmp;
+                for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                    sdDepartureEvents[svcIdx] = new HashMap<Integer, Event>();
+                    sdInServiceCustomers[svcIdx] = new HashMap<Integer, Customer>();
+                }
+            }
+        }
+
+        /**
+         * Re-reads phi at the live population and caches the per-class factors.
+         *
+         * <p>The broadcast rule is the one SolverSSA and SolverCTMC apply: a 1x1 result
+         * is one scaling for the whole network, an (M x 1) column one scaling per
+         * station, and an (M x K) matrix one per station and class. A station that is
+         * not a service node (a Source) holds no jobs and contributes a zero row.</p>
+         */
+        private void refreshGdFactors() {
+            // Handed to a user closure, so it is a fresh matrix rather than a reused
+            // scratch one: a handle that keeps the reference must not see it change.
+            Matrix gdPopulation = new Matrix(sn.nstations, numClasses);
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int stationIdx = serviceStations.get(svcIdx);
+                for (int k = 0; k < numClasses; k++) {
+                    int n = currentQueueLength[svcIdx][k];
+                    gdPopulation.set(stationIdx, k, (double) n);
+                    gdLastPopulation[svcIdx][k] = n;
+                }
+            }
+
+            Matrix v = gdScaling.apply(gdPopulation);
+            if (v == null || v.isEmpty()) {
+                throw new RuntimeException(
+                        "LDES: the global dependence handle returned no scaling.");
+            }
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int stationIdx = serviceStations.get(svcIdx);
+                for (int k = 0; k < numClasses; k++) {
+                    double f;
+                    if (v.length() == 1) {
+                        f = v.get(0);
+                    } else if (v.getNumCols() == 1) {
+                        f = v.get(stationIdx, 0);
+                    } else {
+                        f = v.get(stationIdx, k);
+                    }
+                    if (!Double.isFinite(f) || f < 0) {
+                        throw new RuntimeException("LDES: the global dependence handle returned a"
+                                + " non-finite or negative scaling at station '"
+                                + sn.stations.get(stationIdx).getName() + "'.");
+                    }
+                    if (f <= 0 && currentQueueLength[svcIdx][k] > 0) {
+                        // A zero rate at a station that holds jobs is a stall with no
+                        // completion to schedule, which the sample path cannot carry.
+                        // A server that genuinely stops is Queue.setBreakdown.
+                        throw new RuntimeException("LDES: the global dependence handle returned a"
+                                + " zero scaling at station '"
+                                + sn.stations.get(stationIdx).getName() + "' for class '"
+                                + sn.jobclasses.get(k).getName() + "', which holds "
+                                + currentQueueLength[svcIdx][k] + " job(s); phi must be positive"
+                                + " wherever the station is busy. Use Queue.setBreakdown for a"
+                                + " server that stops.");
+                    }
+                    gdFactors[svcIdx][k] = f;
+                }
+            }
+        }
+
+        /** phi at the population in force, per service node and class; 1 without one. */
+        /**
+         * beta_r(n) (times eta(n)) of a class/joint-dependent PS station at the LIVE population. Sharing stations
+         * apply it as a speed of the work delivered, re-read at every reschedule; scaling the work once at arrival
+         * froze the rate at the population the job found, which biased class A by 4% (Tput 0.960 vs 0.996).
+         */
+        /** cdSpeed per (station, class) as last set by rescheduleAllPSDepartures: the rate in force since then. */
+        private double[][] psCdCache;
+
+        /**
+         * The factor the interval that just ended ran at. The work update integrates that interval, and its callers
+         * may already have written the new population, so the live value would overshoot (the C++ engine's ps_cd).
+         */
+        private double cdSpeedCached(int queueIdx, int classId) {
+            if (!hasCd || cdFunctions == null || cdFunctions[queueIdx] == null || classId < 0) return 1.0;
+            if (psCdCache == null || psCdCache[queueIdx] == null) return cdSpeed(queueIdx, classId);
+            return psCdCache[queueIdx][classId];
+        }
+
+        private double cdSpeed(int queueIdx, int classId) {
+            if (!hasCd || cdFunctions == null || cdFunctions[queueIdx] == null || classId < 0) return 1.0;
+            Matrix nvecCd = new Matrix(1, numClasses);
+            for (int c = 0; c < numClasses; c++) {
+                nvecCd.set(0, c, (double) currentQueueLength[queueIdx][c]);
+            }
+            Matrix bval = cdFunctions[queueIdx].apply(nvecCd);
+            double v = (bval.length() > 1) ? bval.get(classId) : bval.get(0);
+            return v > 1e-10 ? v : 0.0;
+        }
+
+        private double gdSpeed(int queueIdx, int classId) {
+            if (!hasGd || classId < 0) return 1.0;
+            return gdFactors[queueIdx][classId];
+        }
+
+        /** True when the live population has moved away from the one phi was read at. */
+        private boolean gdPopulationDiffers() {
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int[] last = gdLastPopulation[svcIdx];
+                int[] live = currentQueueLength[svcIdx];
+                for (int k = 0; k < numClasses; k++) {
+                    if (last[k] != live[k]) return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Re-times every completion in flight after the population has moved.
+         *
+         * <p>Called from the event loop between events, while the clock still reads the
+         * epoch of the event that just ran and before the next one is pulled, so a
+         * re-timed completion can still turn out to be the earliest event. Deferring to
+         * that boundary rather than hooking each population counter is what keeps the
+         * sweep off a half-updated station: a handler that moves a job between two
+         * stations, or that retires a completed job from the server registry, is done
+         * by the time the sweep runs, and no simulated time passes in between.</p>
+         *
+         * <p>A completion keeps its residual work and is RESCALED by old/new rate, as
+         * {@link #rescaleStateDepInServiceJobs(int)} does under load or class
+         * dependence, and only at a station whose own scaling actually moved. That is
+         * the time change CTMC applies when it scales the phase rates by phi(n), so it
+         * is the right law for any service distribution, not only the exponential
+         * one, and it is what the native C++ engine does (decided 2026-11-14; the
+         * engine resampled the completion before, which also re-drew the clocks of
+         * stations whose rate had not changed).</p>
+         */
+        private void flushGdRetiming() {
+            if (!hasGd || gdFactors == null || !gdPopulationDiffers()) return;
+
+            double now = ssjSim.time();
+            // Book the work every sharing station delivered over the interval that just
+            // ended; it accrued at the scaling still held in the cache.
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (isPSScheduling(schedStrategies[svcIdx])) {
+                    updatePSRemainingWork(svcIdx, now);
+                }
+            }
+
+            refreshGdFactors();
+
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (isPSScheduling(schedStrategies[svcIdx])) {
+                    rescheduleAllPSDepartures(svcIdx);
+                } else if (!isDelayNode.get(svcIdx).booleanValue()) {
+                    rescaleStateDepInServiceJobs(svcIdx);
+                }
+            }
+            rescaleGdDelayJobs();
+        }
+
+        /**
+         * Re-times the jobs in service at the infinite-server stations. A delay node
+         * has no server registry, so its jobs are reached through the delay-job map,
+         * which a global dependence keeps populated for exactly this reason.
+         */
+        private void rescaleGdDelayJobs() {
+            if (delayJobs.isEmpty()) return;
+            double now = ssjSim.time();
+            List<Long> jobIds = new ArrayList<Long>(delayJobs.keySet());
+            for (int i = 0; i < jobIds.size(); i++) {
+                Long jobId = jobIds.get(i);
+                DelayJob dj = delayJobs.get(jobId);
+                if (dj == null) continue;
+                int classId = dj.customer.classId;
+                double newRate = stateDepRate(dj.queueIdx, classId, -1);
+                if (newRate == dj.rate) continue;
+                Event ev = dj.departureEvent;
+                double newDelay = retimedDelay(dj.queueIdx, classId, ev.time(), now, dj.rate, newRate);
+                ev.cancel();
+                ev.schedule(newDelay);
+                delayJobs.put(jobId, new DelayJob(dj.queueIdx, dj.customer, ev, newRate));
+            }
+        }
+
+        /**
+         * The state-dependent service RATE factor a fresh requirement at (queueIdx,
+         * classId) is divided by in the present state: alpha(n) of a load
+         * dependence, beta_r(n) of a class or joint dependence and phi(n) of a global
+         * dependence, multiplied, with the same guards the generators apply (a
+         * non-positive factor is left unapplied). The sharing family reads its
+         * speeds in its own rate calculation and returns 1 here. A server type with
+         * a law of its own skips the class dependence, as generateHeteroServiceTime
+         * does.
+         */
+        private double stateDepRate(int queueIdx, int classId, int typeId) {
+            if (isPSScheduling(schedStrategies[queueIdx])) return 1.0;
+            double rate = 1.0;
+            if (isLoadDependent[queueIdx]) {
+                int totalJobs = getTotalCustomersAtStation(queueIdx);
+                double[] scalingArray = lldScaling[queueIdx];
+                if (totalJobs > 0 && scalingArray != null) {
+                    double f = scalingArray[Math.min(totalJobs - 1, scalingArray.length - 1)];
+                    if (f > 0) rate *= f;
+                }
+            }
+            boolean ownLaw = numServerTypes[queueIdx] > 0 && typeId >= 0
+                    && heteroServiceDeclared[queueIdx][typeId][classId]
+                    && heteroServiceProcType[queueIdx][typeId][classId] != ProcessType.DISABLED;
+            if (!ownLaw && hasCd && cdFunctions != null && cdFunctions[queueIdx] != null) {
+                Matrix nvecCd = new Matrix(1, numClasses);
+                for (int c = 0; c < numClasses; c++) {
+                    nvecCd.set(0, c, (double) currentQueueLength[queueIdx][c]);
+                }
+                Matrix bval = cdFunctions[queueIdx].apply(nvecCd);
+                double f = (bval.length() > 1) ? bval.get(classId) : bval.get(0);
+                if (f > 1e-10) rate *= f;
+            }
+            if (hasGd) {
+                double f = gdSpeed(queueIdx, classId);
+                if (f > 1e-10) rate *= f;
+            }
+            return rate;
+        }
+
+        /**
+         * Wall delay from now of a completion due at {@code dueTime} once the rate
+         * it was timed at moves from {@code oldRate} to {@code newRate}: the residual
+         * work is kept and stretched by old/new. On a time-varying (NHPP) rate the
+         * residual is measured in operational time and mapped back to the wall
+         * clock, so the scaling composes with mu(t) exactly.
+         */
+        private double retimedDelay(int queueIdx, int classId, double dueTime, double now,
+                                    double oldRate, double newRate) {
+            if (Double.isInfinite(dueTime)) return Double.POSITIVE_INFINITY;
+            double residual = serviceWorkBetween(queueIdx, classId, now, dueTime);
+            return serviceWallDelay(queueIdx, classId, residual * (oldRate / newRate));
+        }
+
+        /** Registers a completion for re-timing, with the rate it is timed at. */
+        private void trackSdDeparture(int queueIdx, int serverId, Event ev, Customer customer, int typeId) {
+            if (sdServiceRate == null) {
+                @SuppressWarnings("unchecked")
+                Map<Integer, Double>[] tmp = (Map<Integer, Double>[]) new Map<?, ?>[numServiceNodes];
+                sdServiceRate = tmp;
+            }
+            if (sdServiceRate[queueIdx] == null) {
+                sdServiceRate[queueIdx] = new HashMap<Integer, Double>();
+            }
+            Integer key = Integer.valueOf(serverId);
+            sdDepartureEvents[queueIdx].put(key, ev);
+            sdInServiceCustomers[queueIdx].put(key, customer);
+            sdServiceRate[queueIdx].put(key, Double.valueOf(stateDepRate(queueIdx, customer.classId, typeId)));
+        }
+
+        /**
          * Re-scale service times for in-service jobs at a state-dependent station,
          * whose aggregate rate changes with the population.
          */
@@ -9929,45 +14029,383 @@ public final class Solver_ssj {
 
             Map<Integer, Event> eventsMap = sdDepartureEvents[queueIdx];
             Map<Integer, Customer> customersMap = sdInServiceCustomers[queueIdx];
+            Map<Integer, Double> ratesMap = (sdServiceRate != null) ? sdServiceRate[queueIdx] : null;
 
-            if (eventsMap == null || eventsMap.isEmpty()) return;
+            if (eventsMap == null || eventsMap.isEmpty() || ratesMap == null) return;
 
+            double now = ssjSim.time();
+            Map<ServiceCompletionEvent, Double> parked =
+                    (hasAnyBreakdown && parkedCompletions != null) ? parkedCompletions[queueIdx] : null;
             List<Integer> serverIds = new ArrayList<Integer>(eventsMap.keySet());
             for (Integer serverId : serverIds) {
-                Event oldEvent = eventsMap.get(serverId);
-                if (oldEvent == null) continue;
+                Event ev = eventsMap.get(serverId);
+                if (ev == null) continue;
                 Customer customer = customersMap.get(serverId);
-                if (customer == null) continue;
+                Double oldRateObj = ratesMap.get(serverId);
+                if (customer == null || oldRateObj == null) continue;
                 int classId = customer.classId;
+                double oldRate = oldRateObj.doubleValue();
+                double newRate = stateDepRate(queueIdx, classId, customer.assignedServerType);
+                // Only a station whose own scaling moved is re-timed; an unchanged
+                // rate leaves the clock exactly where it was.
+                if (newRate == oldRate) continue;
+                ratesMap.put(serverId, Double.valueOf(newRate));
 
-                oldEvent.cancel();
-
-                // Resample the (memoryless) completion at the current population.
-                // Load-dependent stations use the standard generator, which
-                // re-applies the load-dependent factor alpha(n) at the present
-                // population; class-dependent stations use the heterogeneous generator.
-                double newServiceTime;
-                if (isLoadDependent[queueIdx] && !hasCd) {
-                    newServiceTime = generateServiceTime(queueIdx, classId);
-                } else {
-                    newServiceTime = generateHeteroServiceTime(queueIdx, classId,
-                            customer.assignedServerType);
+                // Keep the residual work and rescale it by old/new: the time change
+                // CTMC applies when it scales the phase rates, so the law is right
+                // for any service distribution and coincides with a resample only
+                // for the exponential one.
+                if (parked != null && ev instanceof ServiceCompletionEvent
+                        && parked.containsKey(ev)) {
+                    // A suspended completion holds its residual in the parked map.
+                    ServiceCompletionEvent sce = (ServiceCompletionEvent) ev;
+                    parked.put(sce, parked.get(sce) * (oldRate / newRate));
+                    continue;
                 }
-
-                Event newDepartureEvent = new Departure(queueIdx, serverId, customer);
-                newDepartureEvent.schedule(serviceWallDelay(queueIdx, classId, newServiceTime));
-
-                eventsMap.put(serverId, newDepartureEvent);
-
-                if (hasRemovalSignals) {
-                    inServiceJobs.put(new IntPair(queueIdx, serverId),
-                            new InServiceJob(customer, newDepartureEvent));
+                double newDelay = retimedDelay(queueIdx, classId, ev.time(), now, oldRate, newRate);
+                ev.cancel();
+                if (ev instanceof ServiceCompletionEvent) {
+                    // The residual is already wall time at the server's present speed
+                    // (degraded while down), so the breakdown hook must not apply it again.
+                    ((ServiceCompletionEvent) ev).scheduleRaw(newDelay);
+                } else {
+                    ev.schedule(newDelay);
                 }
             }
         }
 
+        // ==================== Server breakdown and repair ====================
+
         /**
-         * Initialize trace logging if verbose level is DEBUG (Kotlin lines 5937-5947).
+         * Builds the breakdown state and arms the first failure clock of every
+         * station configured with {@code Queue.setBreakdown}.
+         *
+         * <p>The server of such a station alternates between up and down: an up
+         * server fails after an Exp(breakdownMu) time whether or not it is serving,
+         * and a down server is restored after an Exp(repairMu) time. A job in
+         * service when the server fails is not lost, it holds its server and its
+         * residual work and resumes on repair, which is the preemptive-resume
+         * reading the CTMC state space also takes (see
+         * {@code State.afterEventStation}: the FAILURE and REPAIR transitions flip
+         * the status column and touch no job count). Jobs keep arriving and
+         * queueing while the server is down, subject to the station capacity.</p>
+         *
+         * <p>When a degraded down-server rate is configured the server keeps
+         * serving while down at that rate, which this engine realises as a speed
+         * factor {@code downRate/upRate} on the residual work: for the exponential
+         * service the CTMC expands, rescaling the completion rate and rescaling the
+         * residual clock are the same process.</p>
+         */
+        private void initializeBreakdown() {
+            hasAnyBreakdown = false;
+            hasBreakdownStation = new boolean[numServiceNodes];
+            breakdownDown = new boolean[numServiceNodes];
+            breakdownFailureRate = new double[numServiceNodes];
+            breakdownRepairRate = new double[numServiceNodes];
+            breakdownDownScale = new double[numServiceNodes][numClasses];
+            breakdownRng = new Random[numServiceNodes];
+            @SuppressWarnings("unchecked")
+            Map<ServiceCompletionEvent, Double>[] parked = new Map[numServiceNodes];
+            parkedCompletions = parked;
+
+            if (sn.hasbreakdown == null || sn.hasbreakdown.isEmpty()) {
+                return;
+            }
+
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int ind = serviceNodes.get(svcIdx);
+                if (ind >= sn.hasbreakdown.length() || sn.hasbreakdown.get(ind) != 1) {
+                    continue;
+                }
+                int ist = serviceStations.get(svcIdx);
+                String stName = sn.nodenames.get(ind);
+
+                double failureRate = (sn.breakdownMu != null && ist < sn.breakdownMu.getNumRows())
+                        ? sn.breakdownMu.get(ist, 0) : 0.0;
+                double repairRate = (sn.repairMu != null && ist < sn.repairMu.getNumRows())
+                        ? sn.repairMu.get(ist, 0) : 0.0;
+                if (!(failureRate > 0) || !Double.isFinite(failureRate)
+                        || !(repairRate > 0) || !Double.isFinite(repairRate)) {
+                    throw new RuntimeException("Station '" + stName + "' declares a breakdown but "
+                            + "carries no finite positive failure and repair rate.");
+                }
+                if (slotted) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Slotted"), "LDES slotted mode does not support the breakdown at "
+                            + "station '" + stName + "': the exponential failure and repair times are "
+                            + "not lattice-valued.");
+                }
+
+                for (int k = 0; k < numClasses; k++) {
+                    ProcessType pt = serviceProcessType[svcIdx][k];
+                    if (pt == ProcessType.MAPT || pt == ProcessType.PHT || pt == ProcessType.NHPP) {
+                        throw new RuntimeException("Station '" + stName + "' combines a breakdown with "
+                                + ProcessType.toText(pt) + " service. Suspending a job whose service "
+                                + "rate is itself a function of time would have to carry residual WORK "
+                                + "through the rate schedule, which the engine does not track.");
+                    }
+                    double downRate = (sn.downServiceRates != null
+                            && ist < sn.downServiceRates.getNumRows() && k < sn.downServiceRates.getNumCols())
+                            ? sn.downServiceRates.get(ist, k) : 0.0;
+                    if (downRate <= 0) {
+                        continue;
+                    }
+                    double upRate = sn.rates.get(ist, k);
+                    if (!Double.isFinite(upRate) || upRate <= 0) {
+                        throw new RuntimeException("Station '" + stName + "' declares a down-server "
+                                + "service rate for class '" + sn.jobclasses.get(k).getName() + "' but "
+                                + "has no finite up-server service rate to rescale.");
+                    }
+                    breakdownDownScale[svcIdx][k] = downRate / upRate;
+                }
+
+                // A PAS departure and a polling switchover carry no class, so a
+                // per-class degraded rate has nothing to select with.
+                SchedStrategy sched = schedStrategies[svcIdx];
+                if (sched == SchedStrategy.PAS || sched == SchedStrategy.OI
+                        || sched == SchedStrategy.POLLING) {
+                    double first = breakdownDownScale[svcIdx][0];
+                    for (int k = 1; k < numClasses; k++) {
+                        if (Math.abs(breakdownDownScale[svcIdx][k] - first) > 1e-12) {
+                            throw new RuntimeException("Station '" + stName + "' combines " + sched
+                                    + " with a class-dependent down-server rate. The completion this "
+                                    + "discipline schedules is not attributable to one class, so the "
+                                    + "degraded rate must be the same for every class.");
+                        }
+                    }
+                }
+
+                hasBreakdownStation[svcIdx] = true;
+                hasAnyBreakdown = true;
+                breakdownFailureRate[svcIdx] = failureRate;
+                breakdownRepairRate[svcIdx] = repairRate;
+                parkedCompletions[svcIdx] = new LinkedHashMap<ServiceCompletionEvent, Double>();
+                breakdownRng[svcIdx] = (seed > 0)
+                        ? new Random(seed + ((long) svcIdx) * 137L + 800000L)
+                        : new Random();
+            }
+
+            if (!hasAnyBreakdown) {
+                return;
+            }
+            // Servers start up, so the first event of each breakdown clock is a failure.
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                if (hasBreakdownStation[svcIdx]) {
+                    new ServerFailure(svcIdx).schedule(
+                            sampleBreakdownTime(svcIdx, breakdownFailureRate[svcIdx]));
+                }
+            }
+        }
+
+        /** Exponential failure or repair time drawn from the station's own stream. */
+        private double sampleBreakdownTime(int queueIdx, double rate) {
+            double u = breakdownRng[queueIdx].nextDouble();
+            if (u <= 0) {
+                u = Double.MIN_VALUE;
+            }
+            return -Math.log(u) / rate;
+        }
+
+        /** True at a station whose server is divided continuously among its jobs. */
+        private boolean isPSFamily(int queueIdx) {
+            SchedStrategy s = schedStrategies[queueIdx];
+            return s == SchedStrategy.PS || s == SchedStrategy.DPS || s == SchedStrategy.GPS
+                    || s == SchedStrategy.PSPRIO || s == SchedStrategy.DPSPRIO
+                    || s == SchedStrategy.GPSPRIO || s == SchedStrategy.LPS;
+        }
+
+        /**
+         * Configured speed of the down server for a class, as a fraction of
+         * nominal. 0 means the station does not serve at all while down.
+         */
+        private double breakdownScaleOf(int queueIdx, int classId) {
+            if (!hasAnyBreakdown || !hasBreakdownStation[queueIdx]) {
+                return 1.0;
+            }
+            return (classId >= 0) ? breakdownDownScale[queueIdx][classId]
+                    : breakdownDownScale[queueIdx][0];
+        }
+
+        /**
+         * Current speed of the server of a station for a class: nominal while up,
+         * the degraded fraction while down, 0 while down without degraded service.
+         * Used by the PS family, whose work accounting is time-driven rather than
+         * event-driven.
+         */
+        private double breakdownSpeed(int queueIdx, int classId) {
+            if (!hasAnyBreakdown || !hasBreakdownStation[queueIdx] || !breakdownDown[queueIdx]) {
+                return 1.0;
+            }
+            return breakdownScaleOf(queueIdx, classId);
+        }
+
+        /**
+         * Applies the server status to a completion being scheduled at a down
+         * station: parks it when the station does not serve while down, stretches
+         * it by the degraded speed otherwise.
+         *
+         * @return true when the event must not be scheduled by the caller
+         */
+        private boolean parkOrStretchWhileDown(ServiceCompletionEvent ev, double delay) {
+            if (!hasAnyBreakdown) {
+                return false;
+            }
+            int queueIdx = ev.breakdownQueueIdx();
+            if (queueIdx < 0 || queueIdx >= numServiceNodes
+                    || !hasBreakdownStation[queueIdx] || !breakdownDown[queueIdx]) {
+                return false;
+            }
+            double scale = breakdownScaleOf(queueIdx, ev.breakdownClassId());
+            if (scale > 0) {
+                ev.scheduleRaw(delay / scale);
+                return true;
+            }
+            parkedCompletions[queueIdx].put(ev, Math.max(0.0, delay));
+            return true;
+        }
+
+        /** Completions currently on the event list that belong to a station. */
+        private List<ServiceCompletionEvent> scheduledCompletionsAt(int queueIdx) {
+            List<ServiceCompletionEvent> found = new ArrayList<ServiceCompletionEvent>();
+            for (Event e : ssjSim.getEventList()) {
+                if (e instanceof ServiceCompletionEvent) {
+                    ServiceCompletionEvent sce = (ServiceCompletionEvent) e;
+                    if (sce.breakdownQueueIdx() == queueIdx) {
+                        found.add(sce);
+                    }
+                }
+            }
+            return found;
+        }
+
+        /**
+         * Flushes the work-weighted busy time of a station up to now, before its
+         * server speed changes. Every accumulator weighs the interval by
+         * breakdownSpeed, which is only correct if the speed held over the whole
+         * interval, so a status flip must settle the accounting first.
+         */
+        private void flushBusyStatsBeforeStatusFlip(int queueIdx) {
+            for (int k = 0; k < numClasses; k++) {
+                updateBusyStats(queueIdx, k);
+            }
+            if (isPSFamily(queueIdx)) {
+                updatePSBusyStats(queueIdx);
+            }
+            SchedStrategy sched = schedStrategies[queueIdx];
+            if (sched == SchedStrategy.PAS || sched == SchedStrategy.OI) {
+                updatePASBusyStats(queueIdx);
+            }
+        }
+
+        /** The server of a station fails: suspend or slow down what it is serving. */
+        private void handleServerFailure(int queueIdx) {
+            double now = ssjSim.time();
+            // Both accumulators weigh the elapsed interval by the CURRENT speed, so
+            // they must settle the up interval before the status flips.
+            flushBusyStatsBeforeStatusFlip(queueIdx);
+            boolean psFamily = isPSFamily(queueIdx);
+            if (psFamily) {
+                updatePSRemainingWork(queueIdx, now);
+            }
+            breakdownDown[queueIdx] = true;
+
+            if (psFamily) {
+                // Re-solve every completion at the down speed, which schedules
+                // nothing when the station stops serving while down.
+                rescheduleAllPSDepartures(queueIdx);
+            } else {
+                for (ServiceCompletionEvent ev : scheduledCompletionsAt(queueIdx)) {
+                    double residual = Math.max(0.0, ev.time() - now);
+                    ev.cancel();
+                    double scale = breakdownScaleOf(queueIdx, ev.breakdownClassId());
+                    if (scale > 0) {
+                        ev.scheduleRaw(residual / scale);
+                    } else {
+                        parkedCompletions[queueIdx].put(ev, residual);
+                    }
+                }
+            }
+
+            new ServerRepair(queueIdx).schedule(
+                    sampleBreakdownTime(queueIdx, breakdownRepairRate[queueIdx]));
+            logEvent("SERVER_FAILURE", serviceStations.get(queueIdx), -1,
+                    getTotalCustomersAtStation(queueIdx), 0);
+        }
+
+        /** The server of a station is repaired: resume what it was holding. */
+        private void handleServerRepair(int queueIdx) {
+            double now = ssjSim.time();
+            flushBusyStatsBeforeStatusFlip(queueIdx);
+            boolean psFamily = isPSFamily(queueIdx);
+            if (psFamily) {
+                // Settles the down interval at the down speed: zero work when the
+                // station did not serve at all while down.
+                updatePSRemainingWork(queueIdx, now);
+            }
+            breakdownDown[queueIdx] = false;
+
+            if (psFamily) {
+                rescheduleAllPSDepartures(queueIdx);
+            } else {
+                // Degraded service: the residual was stretched by the down speed and
+                // is now compressed back to nominal.
+                for (ServiceCompletionEvent ev : scheduledCompletionsAt(queueIdx)) {
+                    double scale = breakdownScaleOf(queueIdx, ev.breakdownClassId());
+                    if (scale <= 0 || scale == 1.0) {
+                        continue;
+                    }
+                    double residual = Math.max(0.0, ev.time() - now);
+                    ev.cancel();
+                    ev.scheduleRaw(residual * scale);
+                }
+                Map<ServiceCompletionEvent, Double> parked = parkedCompletions[queueIdx];
+                if (!parked.isEmpty()) {
+                    List<Map.Entry<ServiceCompletionEvent, Double>> resumed =
+                            new ArrayList<Map.Entry<ServiceCompletionEvent, Double>>(parked.entrySet());
+                    parked.clear();
+                    for (Map.Entry<ServiceCompletionEvent, Double> en : resumed) {
+                        en.getKey().scheduleRaw(en.getValue());
+                    }
+                }
+            }
+
+            new ServerFailure(queueIdx).schedule(
+                    sampleBreakdownTime(queueIdx, breakdownFailureRate[queueIdx]));
+            logEvent("SERVER_REPAIR", serviceStations.get(queueIdx), -1,
+                    getTotalCustomersAtStation(queueIdx), 0);
+        }
+
+        /** Failure of the server of a breakdown station. */
+        private final class ServerFailure extends SimEvent {
+            private final int queueIdx;
+
+            ServerFailure(int queueIdx) {
+                this.queueIdx = queueIdx;
+            }
+
+            @Override
+            public void actions() {
+                trackEvent();
+                handleServerFailure(queueIdx);
+            }
+        }
+
+        /** Repair of the server of a breakdown station. */
+        private final class ServerRepair extends SimEvent {
+            private final int queueIdx;
+
+            ServerRepair(int queueIdx) {
+                this.queueIdx = queueIdx;
+            }
+
+            @Override
+            public void actions() {
+                trackEvent();
+                handleServerRepair(queueIdx);
+            }
+        }
+
+        /**
+         * Initialize trace logging if verbose level is DEBUG.
          */
         private void initializeTracing() {
             if (options.verbose == VerboseLevel.DEBUG) {
@@ -9992,7 +14430,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Log a simulation event to the trace file (Kotlin lines 5958-5963).
+         * Log a simulation event to the trace file.
          */
         private void logEvent(String eventType, int stationIdx, int classId,
                               int queueLength, int busyServers) {
@@ -10005,7 +14443,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Close the trace writer (Kotlin lines 5968-5974).
+         * Close the trace writer.
          */
         private void closeTracing() {
             if (traceWriter != null) {
@@ -10018,7 +14456,7 @@ public final class Solver_ssj {
         // ==================== Logger Node Support ====================
 
         /**
-         * Initialize Logger nodes (Kotlin lines 5982- continues into PART 5).
+         * Initialize Logger nodes.
          */
         private void initializeLoggers() {
             if (loggerNodes.isEmpty()) return;
@@ -10032,21 +14470,27 @@ public final class Solver_ssj {
                 if (!(loggerNode instanceof jline.lang.nodes.Logger)) continue;
 
                 jline.lang.nodes.Logger logger = (jline.lang.nodes.Logger) loggerNode;
-                String fileName = (logger.fileName != null)
+                // The native engine's rule (ldes_engine.h): a Logger with no file name writes
+                // logger_<name>.csv, and one with no directory of its own writes into the
+                // model's log path, which is all a model.json Logger may carry (logPath).
+                String fileName = (logger.fileName != null && logger.fileName.length() > 0)
                         ? logger.fileName : ("logger_" + logger.getName() + ".csv");
                 String filePath = (logger.filePath != null) ? logger.filePath : "";
+                if (filePath.length() == 0 && logger.getModel() != null
+                        && logger.getModel().getLogPath() != null) {
+                    filePath = logger.getModel().getLogPath();
+                }
                 String loggerName = (logger.getName() != null) ? logger.getName() : "Logger";
 
                 // The remainder of the LoggerConfig construction (boolean flags,
-                // PrintWriter setup, header writing) is translated in PART 5
-                // (Kotlin lines 6001+).
+                // PrintWriter setup, header writing).
                 initializeLoggerConfigForNode(loggerNodeIdx, fileName, filePath, loggerName);
             }
         }
 
         /**
          * Builds a LoggerConfig record and writes the CSV header for a Logger
-         * node (Kotlin lines 5998-6035, "remainder of {@code initializeLoggers}").
+         * node.
          */
         private void initializeLoggerConfigForNode(int loggerNodeIdx, String fileName,
                                                    String filePath, String loggerName) {
@@ -10099,21 +14543,17 @@ public final class Solver_ssj {
         }
 
         // ==================================================================
-        // PART 5 TRANSLATION (Kotlin lines 6001-7500).
-        //
         // Routing infrastructure (initialization, destination selection for
         // PROB / RAND / RROBIN / WRROBIN / JSQ / SQ strategies, and
         // routing through pass-through nodes), Logger CSV writing,
         // PS-family rate calculations (PS, DPS, GPS, PSPRIO, DPSPRIO,
         // GPSPRIO), the {@code arriveAtPSQueue} entry point, and the
-        // {@code PSDeparture} inner event class.  Forward-reference stubs
-        // for methods called by these (resolved in PART 6+) are included
-        // at the bottom of this block.
+        // {@code PSDeparture} inner event class.
         // ==================================================================
 
         /**
          * Initialize routing strategies for each node and class
-         * (Kotlin lines 6044-6140).
+         *.
          */
         @SuppressWarnings("unchecked")
         private void initializeRouting() {
@@ -10152,6 +14592,7 @@ public final class Solver_ssj {
                     sqDByNodeClass[i][r] = sqD;
                 }
             }
+            sdrCoeffByNodeClass = new jline.api.pfqn.Pfqn_sdr.Coeff[I][R];
 
             for (int nodeIdx = 0; nodeIdx < I; nodeIdx++) {
                 jline.lang.nodes.Node node = (nodeIdx < sn.nodes.size())
@@ -10186,6 +14627,19 @@ public final class Solver_ssj {
                         Map<jline.lang.JobClass, Integer> kMap = param.d;
                         if (kMap != null && kMap.containsKey(jobClass)) {
                             sqDByNodeClass[nodeIdx][classIdx] = kMap.get(jobClass).intValue();
+                        }
+                    }
+
+                    // Get the SDR declaration and derive its coefficients once.
+                    // NodeParam.sdr is the NODE-indexed copy, which is what
+                    // eq. (10) is evaluated against here; NetworkStruct.sdr is
+                    // the station-indexed twin the product-form solver reads.
+                    if (routingStrategy == RoutingStrategy.SDR) {
+                        jline.lang.StateDepRouting decl =
+                                (param.sdr != null) ? param.sdr.get(jobClass) : null;
+                        if (decl != null) {
+                            sdrCoeffByNodeClass[nodeIdx][classIdx] =
+                                    jline.api.pfqn.Pfqn_sdr.pfqn_sdrcoeff(decl);
                         }
                     }
 
@@ -10231,7 +14685,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Log a job passage through a Logger node (Kotlin lines 6150-6212).
+         * Log a job passage through a Logger node.
          */
         private void logJobPassage(int loggerNodeIdx, int classId, long jobId) {
             LoggerConfig config = loggerConfigs.get(loggerNodeIdx);
@@ -10301,14 +14755,14 @@ public final class Solver_ssj {
             try {
                 writer.write(row.toString());
                 writer.newLine();
-            } catch (Exception e) {
-                // Silently ignore write errors to avoid disrupting simulation
+            } catch (java.io.IOException e) {
+                // a Logger trace is a side output: a failed write must not abort the simulation it records
             }
         }
 
         /**
          * Format a number with the specified decimal separator
-         * (Kotlin lines 6217-6224).
+         *.
          */
         private String formatNumber(double value, String decimalSeparator) {
             String formatted = Double.toString(value);
@@ -10319,7 +14773,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Close all Logger file writers (Kotlin lines 6229-6239).
+         * Close all Logger file writers.
          */
         private void closeLoggers() {
             for (Map.Entry<Integer, BufferedWriter> e : loggerWriters.entrySet()) {
@@ -10327,8 +14781,8 @@ public final class Solver_ssj {
                 try {
                     writer.flush();
                     writer.close();
-                } catch (Exception ex) {
-                    // Ignore close errors
+                } catch (java.io.IOException ex) {
+                    // end-of-run close of a side-output trace; the simulation results are unaffected
                 }
             }
             loggerWriters.clear();
@@ -10337,7 +14791,7 @@ public final class Solver_ssj {
         /**
          * Route a job through pass-through nodes (Logger, Router,
          * ClassSwitch, Cache) until reaching a service node or sink
-         * (Kotlin lines 6253-6296).
+         *.
          */
         private RoutingResult routeThroughPassthroughNodes(int fromNode, int classId, long jobId) {
             int currentNode = fromNode;
@@ -10383,7 +14837,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Apply class switch at a ClassSwitch node (Kotlin lines 6306-6325).
+         * Apply class switch at a ClassSwitch node.
          */
         private int applyClassSwitch(int csNodeIdx, int inClass) {
             double[][] csMatrix = classSwitchMatrices[csNodeIdx];
@@ -10407,7 +14861,7 @@ public final class Solver_ssj {
 
         /**
          * Select destination node and class, supporting class switching via
-         * routing matrix (Kotlin lines 6332-6378).
+         * routing matrix.
          */
         private RoutingResult selectDestinationWithClassSwitch(int fromNode, int classId) {
             // Self-looping classes route to reference station node
@@ -10419,51 +14873,94 @@ public final class Solver_ssj {
             int R = numClasses;
             int I = numNodes;
 
-            List<RoutingResult> destinations = new ArrayList<RoutingResult>();
+            // The routing strategy chooses the NODE, the switch distribution the CLASS: a
+            // strategy applied to (node,class) pairs would resample the class uniformly (RAND)
+            // or in turn (RROBIN) and destroy the class-switch probabilities.
+            List<Integer> destinations = new ArrayList<Integer>();
             List<Double> destProbs = new ArrayList<Double>();
-
             for (int toNode = 0; toNode < I; toNode++) {
+                double mass = 0.0;
                 for (int toClass = 0; toClass < R; toClass++) {
-                    double prob = sn.rtnodes.get(fromNode * R + classId, toNode * R + toClass);
-                    if (prob > 0) {
-                        destinations.add(new RoutingResult(toNode, toClass));
-                        destProbs.add(Double.valueOf(prob));
-                    }
+                    mass += sn.rtnodes.get(fromNode * R + classId, toNode * R + toClass);
+                }
+                if (mass > 0) {
+                    destinations.add(Integer.valueOf(toNode));
+                    destProbs.add(Double.valueOf(mass));
                 }
             }
 
             if (destinations.isEmpty()) {
                 return new RoutingResult(-1, classId);
             }
+
+            int toNode;
             if (destinations.size() == 1) {
-                return destinations.get(0);
-            }
-
-            RoutingStrategy routingStrategy = null;
-            if (nodeRoutingStrategies != null
-                    && fromNode >= 0 && fromNode < nodeRoutingStrategies.length
-                    && classId >= 0 && classId < nodeRoutingStrategies[fromNode].length) {
-                routingStrategy = nodeRoutingStrategies[fromNode][classId];
-            }
-
-            if (routingStrategy == RoutingStrategy.RAND) {
-                return selectRandomDestinationWithClass(destinations);
-            } else if (routingStrategy == RoutingStrategy.RROBIN) {
-                return selectRoundRobinDestinationWithClass(fromNode, classId, destinations);
-            } else if (routingStrategy == RoutingStrategy.WRROBIN) {
-                return selectWeightedRoundRobinDestinationWithClass(fromNode, classId, destinations);
-            } else if (routingStrategy == RoutingStrategy.JSQ) {
-                return selectJSQDestinationWithClass(destinations);
-            } else if (routingStrategy == RoutingStrategy.SQ) {
-                return selectSQDestinationWithClass(fromNode, classId, destinations);
+                toNode = destinations.get(0).intValue();
             } else {
-                return selectProbabilisticDestinationWithClass(destinations, destProbs);
+                RoutingStrategy routingStrategy = null;
+                if (nodeRoutingStrategies != null
+                        && fromNode >= 0 && fromNode < nodeRoutingStrategies.length
+                        && classId >= 0 && classId < nodeRoutingStrategies[fromNode].length) {
+                    routingStrategy = nodeRoutingStrategies[fromNode][classId];
+                }
+
+                if (routingStrategy == RoutingStrategy.RAND) {
+                    toNode = selectRandomDestination(destinations);
+                } else if (routingStrategy == RoutingStrategy.RROBIN) {
+                    toNode = selectRoundRobinDestination(fromNode, classId, destinations);
+                } else if (routingStrategy == RoutingStrategy.WRROBIN) {
+                    toNode = selectWeightedRoundRobinDestination(fromNode, classId, destinations);
+                } else if (routingStrategy == RoutingStrategy.JSQ) {
+                    toNode = selectJSQDestination(destinations);
+                } else if (routingStrategy == RoutingStrategy.SQ) {
+                    toNode = selectSQDestination(fromNode, classId, destinations);
+                } else if (routingStrategy == RoutingStrategy.SDR) {
+                    toNode = selectSDRDestination(fromNode, classId, destinations, destProbs);
+                } else {
+                    toNode = selectProbabilisticDestination(destinations, destProbs);
+                }
             }
+            return new RoutingResult(toNode, selectSwitchedClass(fromNode, classId, toNode));
+        }
+
+        /**
+         * Draw the arriving class at toNode from the class-switch row of the routing matrix.
+         *
+         * The class-switch probabilities of a ClassSwitch node, and any class switching an
+         * ordinary node declares in its routing matrix, are both encoded in sn.rtnodes, so
+         * conditioning that row on the chosen node is the general sampler.
+         */
+        private int selectSwitchedClass(int fromNode, int classId, int toNode) {
+            int R = numClasses;
+            double cumProb = 0.0;
+            int single = -1;
+            int count = 0;
+            for (int toClass = 0; toClass < R; toClass++) {
+                double prob = sn.rtnodes.get(fromNode * R + classId, toNode * R + toClass);
+                if (prob > 0) {
+                    cumProb += prob;
+                    single = toClass;
+                    count++;
+                }
+            }
+            // no draw when the class is determined, so a seeded run keeps its random stream
+            if (count <= 1) {
+                return single >= 0 ? single : classId;
+            }
+            double rand = routingRng.nextDouble() * cumProb;
+            double cumulative = 0.0;
+            for (int toClass = 0; toClass < R; toClass++) {
+                cumulative += sn.rtnodes.get(fromNode * R + classId, toNode * R + toClass);
+                if (rand <= cumulative) {
+                    return toClass;
+                }
+            }
+            return single;
         }
 
         /**
          * Select destination node based on routing strategy (no class switching)
-         * (Kotlin lines 6386-6428).
+         *.
          */
         private int selectDestinationDirect(int fromNode, int classId) {
             if (sn.isslc != null && sn.isslc.get(classId) == 1.0) {
@@ -10505,201 +15002,15 @@ public final class Solver_ssj {
                 return selectJSQDestination(destinations);
             } else if (routingStrategy == RoutingStrategy.SQ) {
                 return selectSQDestination(fromNode, classId, destinations);
+            } else if (routingStrategy == RoutingStrategy.SDR) {
+                return selectSDRDestination(fromNode, classId, destinations, destProbs);
             } else {
                 return selectProbabilisticDestination(destinations, destProbs);
             }
         }
 
         /**
-         * Probabilistic routing with class (Kotlin lines 6433-6448).
-         */
-        private RoutingResult selectProbabilisticDestinationWithClass(
-                List<RoutingResult> destinations, List<Double> probs) {
-            double cumProb = 0.0;
-            for (int i = 0; i < probs.size(); i++) cumProb += probs.get(i).doubleValue();
-            if (cumProb <= 0) return destinations.get(0);
-
-            double rand = routingRng.nextDouble() * cumProb;
-            double cumulative = 0.0;
-            for (int i = 0; i < destinations.size(); i++) {
-                cumulative += probs.get(i).doubleValue();
-                if (rand <= cumulative) return destinations.get(i);
-            }
-            return destinations.get(destinations.size() - 1);
-        }
-
-        /**
-         * Random routing with class (Kotlin lines 6453-6456).
-         */
-        private RoutingResult selectRandomDestinationWithClass(List<RoutingResult> destinations) {
-            int idx = (int) (routingRng.nextDouble() * destinations.size());
-            if (idx < 0) idx = 0;
-            if (idx > destinations.size() - 1) idx = destinations.size() - 1;
-            return destinations.get(idx);
-        }
-
-        /**
-         * Round-robin routing with class (Kotlin lines 6461-6464).
-         */
-        private RoutingResult selectRoundRobinDestinationWithClass(
-                int fromNode, int classId, List<RoutingResult> destinations) {
-            int counter = roundRobinCounters[fromNode][classId]++;
-            int idx = counter % destinations.size();
-            return destinations.get(idx);
-        }
-
-        /**
-         * Weighted round-robin routing with class (Kotlin lines 6471-6523).
-         */
-        private RoutingResult selectWeightedRoundRobinDestinationWithClass(
-                int fromNode, int classId, List<RoutingResult> destinations) {
-            double[] weights = null;
-            if (wrrobinWeights != null
-                    && fromNode >= 0 && fromNode < wrrobinWeights.length
-                    && classId >= 0 && classId < wrrobinWeights[fromNode].length) {
-                weights = wrrobinWeights[fromNode][classId];
-            }
-
-            if (weights == null || destinations.size() <= 1) {
-                int counter = roundRobinCounters[fromNode][classId]++;
-                int idx = counter % destinations.size();
-                return destinations.get(idx);
-            }
-
-            double[] rawWeights = new double[destinations.size()];
-            for (int i = 0; i < destinations.size(); i++) {
-                int destNode = destinations.get(i).destNode;
-                rawWeights[i] = (destNode >= 0 && destNode < weights.length)
-                        ? weights[destNode] : 0.0;
-            }
-
-            boolean allIntegers = true;
-            for (int i = 0; i < rawWeights.length; i++) {
-                double w = rawWeights[i];
-                if (w != Math.floor(w) || w < 0) { allIntegers = false; break; }
-            }
-
-            int[] intWeights = new int[rawWeights.length];
-            if (allIntegers) {
-                for (int i = 0; i < rawWeights.length; i++) {
-                    double w = rawWeights[i];
-                    int v = (int) w;
-                    if (w > 0 && v < 1) v = 1;
-                    intWeights[i] = v;
-                }
-            } else {
-                for (int i = 0; i < rawWeights.length; i++) {
-                    double w = rawWeights[i];
-                    int v = (int) (w * 1000);
-                    if (w > 0 && v < 1) v = 1;
-                    intWeights[i] = v;
-                }
-            }
-
-            int totalWeight = 0;
-            for (int i = 0; i < intWeights.length; i++) totalWeight += intWeights[i];
-            if (totalWeight <= 0) {
-                int counter = roundRobinCounters[fromNode][classId]++;
-                int idx = counter % destinations.size();
-                return destinations.get(idx);
-            }
-
-            int counter = roundRobinCounters[fromNode][classId] % totalWeight;
-            roundRobinCounters[fromNode][classId]++;
-
-            int cumulative = 0;
-            for (int i = 0; i < destinations.size(); i++) {
-                cumulative += intWeights[i];
-                if (counter < cumulative) return destinations.get(i);
-            }
-            return destinations.get(destinations.size() - 1);
-        }
-
-        /**
-         * Join-Shortest-Queue routing with class (Kotlin lines 6528-6556).
-         */
-        private RoutingResult selectJSQDestinationWithClass(List<RoutingResult> destinations) {
-            int minQueueLength = Integer.MAX_VALUE;
-            List<RoutingResult> tiedDests = new ArrayList<RoutingResult>();
-
-            for (RoutingResult dest : destinations) {
-                int destNode = dest.destNode;
-                if (destNode < 0 || destNode >= sn.nodeToStation.length()) continue;
-                int stationIdx = (int) sn.nodeToStation.get(destNode);
-                if (stationIdx < 0) continue;
-
-                int svcIdx = serviceStations.indexOf(Integer.valueOf(stationIdx));
-                if (svcIdx < 0) continue;
-
-                int queueLen = 0;
-                int[] qarr = currentQueueLength[svcIdx];
-                for (int k = 0; k < qarr.length; k++) queueLen += qarr[k];
-                if (queueLen < minQueueLength) {
-                    minQueueLength = queueLen;
-                    tiedDests.clear();
-                    tiedDests.add(dest);
-                } else if (queueLen == minQueueLength) {
-                    tiedDests.add(dest);
-                }
-            }
-
-            if (tiedDests.isEmpty()) return destinations.get(0);
-            if (tiedDests.size() == 1) return tiedDests.get(0);
-            int idx = (int) (routingRng.nextDouble() * tiedDests.size());
-            if (idx < 0) idx = 0;
-            if (idx > tiedDests.size() - 1) idx = tiedDests.size() - 1;
-            return tiedDests.get(idx);
-        }
-
-        /**
-         * Power-of-K-Choices routing with class (Kotlin lines 6561-6621).
-         */
-        private RoutingResult selectSQDestinationWithClass(
-                int fromNode, int classId, List<RoutingResult> destinations) {
-            int perClassK;
-            if (sqDByNodeClass != null
-                    && fromNode >= 0 && fromNode < sqDByNodeClass.length
-                    && classId >= 0 && classId < sqDByNodeClass[fromNode].length) {
-                perClassK = sqDByNodeClass[fromNode][classId];
-            } else {
-                perClassK = sqD;
-            }
-            int k = Math.min(perClassK, destinations.size());
-
-            List<RoutingResult> candidates = new ArrayList<RoutingResult>();
-            for (int i = 0; i < k; i++) {
-                int idx = (int) (routingRng.nextDouble() * destinations.size());
-                if (idx < 0) idx = 0;
-                if (idx > destinations.size() - 1) idx = destinations.size() - 1;
-                candidates.add(destinations.get(idx));
-            }
-
-            int minQueueLength = Integer.MAX_VALUE;
-            RoutingResult bestDest = candidates.get(0);
-
-            for (RoutingResult dest : candidates) {
-                int destNode = dest.destNode;
-                if (destNode < 0 || destNode >= sn.nodeToStation.length()) continue;
-                int stationIdx = (int) sn.nodeToStation.get(destNode);
-                if (stationIdx < 0) continue;
-
-                int svcIdx = serviceStations.indexOf(Integer.valueOf(stationIdx));
-                if (svcIdx < 0) continue;
-
-                int queueLen = 0;
-                int[] qarr = currentQueueLength[svcIdx];
-                for (int kk = 0; kk < qarr.length; kk++) queueLen += qarr[kk];
-                if (queueLen < minQueueLength) {
-                    minQueueLength = queueLen;
-                    bestDest = dest;
-                }
-            }
-
-            return bestDest;
-        }
-
-        /**
-         * Probabilistic routing (Kotlin lines 6627-6642).
+         * Probabilistic routing.
          */
         private int selectProbabilisticDestination(List<Integer> destinations, List<Double> probs) {
             double cumProb = 0.0;
@@ -10716,7 +15027,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Random uniform routing (Kotlin lines 6647-6650).
+         * Random uniform routing.
          */
         private int selectRandomDestination(List<Integer> destinations) {
             int idx = (int) (routingRng.nextDouble() * destinations.size());
@@ -10726,7 +15037,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Round-robin routing (Kotlin lines 6656-6660).
+         * Round-robin routing.
          */
         private int selectRoundRobinDestination(int fromNode, int classId,
                                                 List<Integer> destinations) {
@@ -10736,7 +15047,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Weighted round-robin routing (Kotlin lines 6667-6721).
+         * Weighted round-robin routing.
          */
         private int selectWeightedRoundRobinDestination(int fromNode, int classId,
                                                         List<Integer> destinations) {
@@ -10803,7 +15114,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Join-Shortest-Queue routing (Kotlin lines 6727-6757).
+         * Join-Shortest-Queue routing.
          */
         private int selectJSQDestination(List<Integer> destinations) {
             int minQueue = Integer.MAX_VALUE;
@@ -10839,7 +15150,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Power-of-K-Choices routing (Kotlin lines 6763-6814).
+         * Power-of-K-Choices routing.
          */
         private int selectSQDestination(int fromNode, int classId,
                                               List<Integer> destinations) {
@@ -10852,28 +15163,121 @@ public final class Solver_ssj {
                 perClassK = sqD;
             }
 
-            if (destinations.size() <= perClassK) {
+            // SQ(d) draws d candidates uniformly WITH replacement (manual 3.2,
+            // SSA's NRM): two draws can hit the same queue, so it is not JSQ even
+            // when d covers every destination. Sampling without replacement, and
+            // short-cutting to JSQ when d >= #destinations, returned results
+            // bit-identical to JSQ on two destinations.
+            if (destinations.isEmpty()) {
                 return selectJSQDestination(destinations);
             }
-
             List<Integer> candidates = new ArrayList<Integer>();
-            List<Integer> available = new ArrayList<Integer>(destinations);
-            for (int i = 0; i < perClassK; i++) {
-                if (available.isEmpty()) break;
-                int idx = (int) (routingRng.nextDouble() * available.size());
+            for (int i = 0; i < Math.max(perClassK, 1); i++) {
+                int idx = (int) (routingRng.nextDouble() * destinations.size());
                 if (idx < 0) idx = 0;
-                if (idx > available.size() - 1) idx = available.size() - 1;
-                candidates.add(available.remove(idx));
+                if (idx > destinations.size() - 1) idx = destinations.size() - 1;
+                candidates.add(destinations.get(idx));
             }
 
             return selectJSQDestination(candidates);
+        }
+
+        /**
+         * Krzesinski (1987) product-form state-dependent routing, eq. (10).
+         *
+         * <p>The dispatching node is the entry center e of the subnetwork
+         * Q(V,V). The probability of proceeding to the entry center of a branch
+         * is a function of the total branch and subnetwork populations, and the
+         * residual mass returns the customer to the departure center d, which
+         * the paper calls the busy form of waiting: a denied customer is not
+         * queued for admission, it goes round and is served again before
+         * retrying. When e == d that return rides the entry center's self-loop,
+         * which is part of the model rather than an artifact.</p>
+         *
+         * <p>Populations are read from {@code currentQueueLength}, the total
+         * jobs held by a service node. A node that holds no queue -- a Source, a
+         * Router, a Sink -- contributes zero, matching the reference, which
+         * reports a Source as zero rather than as the infinite reservoir
+         * {@code toMarginal} returns for it.</p>
+         *
+         * <p>Unlike JSQ and SQ(d), this routing keeps a product form of its own,
+         * so the sample path here has an exact counterpart in SolverNC. The two
+         * agree only if both read the SAME populations, which is why the vector
+         * below is indexed by NODE over every node, as
+         * {@code NodeParam.sdr} is, and not over the service nodes alone.</p>
+         */
+        private int selectSDRDestination(int fromNode, int classId,
+                                         List<Integer> destinations,
+                                         List<Double> destProbs) {
+            jline.api.pfqn.Pfqn_sdr.Coeff c = null;
+            if (sdrCoeffByNodeClass != null
+                    && fromNode >= 0 && fromNode < sdrCoeffByNodeClass.length
+                    && classId >= 0 && classId < sdrCoeffByNodeClass[fromNode].length) {
+                c = sdrCoeffByNodeClass[fromNode][classId];
+            }
+            // A routing named SDR with no declaration behind it is a malformed
+            // model that every loader refuses; falling back keeps the engine
+            // from dividing by an absent structure if one ever reaches it.
+            if (c == null) {
+                return selectProbabilisticDestination(destinations, destProbs);
+            }
+
+            double[] n = new double[numNodes];
+            for (int svcIdx = 0; svcIdx < numServiceNodes; svcIdx++) {
+                int nodeIdx = serviceNodes.get(svcIdx).intValue();
+                if (nodeIdx < 0 || nodeIdx >= numNodes) continue;
+                int total = 0;
+                int[] qarr = currentQueueLength[svcIdx];
+                for (int k = 0; k < qarr.length; k++) total += qarr[k];
+                n[nodeIdx] = total;
+            }
+
+            double[] P = jline.api.pfqn.Pfqn_sdr.pfqn_sdrprob(c, n);
+            double ped = jline.api.pfqn.Pfqn_sdr.pfqn_sdrped(P);
+            jline.lang.StateDepRouting sdr = c.sdr;
+
+            double[] mass = new double[destinations.size()];
+            double totalMass = 0.0;
+            for (int i = 0; i < destinations.size(); i++) {
+                int destNode = destinations.get(i).intValue();
+                double p = 0.0;
+                for (int b = 1; b < sdr.branch.length; b++) {
+                    if (sdr.entryOf[b] == destNode) {
+                        p += P[b];
+                    }
+                }
+                if (sdr.departure == destNode) {
+                    p += ped;
+                }
+                // eq. (10) returns zero at a branch closed to new arrivals; the
+                // clamp only guards the residual mass against round-off.
+                if (p < 0.0) p = 0.0;
+                mass[i] = p;
+                totalMass += p;
+            }
+
+            // The branch probabilities and the residual sum to one over the
+            // branch entries and the departure center, so this normalization is
+            // an identity whenever the declaration and the links agree. It is
+            // kept because the draw must stay a distribution even if they do not.
+            if (totalMass <= 0.0) {
+                return selectProbabilisticDestination(destinations, destProbs);
+            }
+
+            double rand = routingRng.nextDouble() * totalMass;
+            double cumulative = 0.0;
+            for (int i = 0; i < destinations.size(); i++) {
+                cumulative += mass[i];
+                if (rand <= cumulative) return destinations.get(i).intValue();
+            }
+            return destinations.get(destinations.size() - 1).intValue();
         }
 
         // ==================== PS Rate Calculations ====================
 
         /**
          * Dispatch to appropriate PS rate calculation
-         * (Kotlin lines 6828-6846).
+         *.
          */
         private double[] calculatePSRates(int queueIdx, SchedStrategy strategy,
                                           List<PSCustomer> jobs, double c) {
@@ -10898,7 +15302,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * PS: equal sharing (Kotlin lines 6855-6869).
+         * PS: equal sharing.
          */
         private double[] calculatePSBasicRates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -10912,7 +15316,7 @@ public final class Solver_ssj {
 
         /**
          * DPS: discriminatory PS - rate proportional to class weight
-         * (Kotlin lines 6878-6905).
+         *.
          */
         private double[] calculateDPSRates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -10938,7 +15342,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * GPS: generalized PS (by class) (Kotlin lines 6915-6951).
+         * GPS: generalized PS (by class).
          */
         private double[] calculateGPSRates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -10973,7 +15377,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * PSPRIO: PS with strict priorities (Kotlin lines 6962-7009).
+         * PSPRIO: PS with strict priorities.
          */
         private double[] calculatePSPRIORates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -11016,7 +15420,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * DPSPRIO: DPS with strict priorities (Kotlin lines 7020-7079).
+         * DPSPRIO: DPS with strict priorities.
          */
         private double[] calculateDPSPRIORates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -11074,7 +15478,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * GPSPRIO: GPS with strict priorities (Kotlin lines 7090-7160).
+         * GPSPRIO: GPS with strict priorities.
          */
         private double[] calculateGPSPRIORates(int queueIdx, List<PSCustomer> jobs, double c) {
             int n = jobs.size();
@@ -11144,7 +15548,7 @@ public final class Solver_ssj {
 
         /**
          * Update remaining service work for all PS jobs based on elapsed time
-         * (Kotlin lines 7171-7201).
+         *.
          */
         private void updatePSRemainingWork(int queueIdx, double currentTime) {
             double elapsedTime = currentTime - psLastUpdateTime[queueIdx];
@@ -11166,7 +15570,11 @@ public final class Solver_ssj {
 
             for (int idx = 0; idx < jobs.size(); idx++) {
                 PSCustomer job = jobs.get(idx);
-                double effectiveRate = rates[idx];
+                // A down server delivers no work, or the degraded fraction of it.
+                // The status is constant over the interval because a failure and a
+                // repair both flush this accounting before flipping it.
+                double effectiveRate = rates[idx] * breakdownSpeed(queueIdx, job.classId)
+                        * gdSpeed(queueIdx, job.classId) * cdSpeedCached(queueIdx, job.classId);
                 if (effectiveRate > 0) {
                     // Operational-time work delivered = share * int mu(u) du over
                     // the elapsed wall interval. The share is piecewise constant
@@ -11185,7 +15593,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Cancel and reschedule all PS departure events (Kotlin lines 7207-7241).
+         * Cancel and reschedule all PS departure events.
          */
         private void rescheduleAllPSDepartures(int queueIdx) {
             List<PSCustomer> jobs = psJobsInService[queueIdx];
@@ -11201,11 +15609,24 @@ public final class Solver_ssj {
             SchedStrategy strategy = schedStrategies[queueIdx];
             double c = getEffectivePSServerCount(queueIdx);
             double[] rates = calculatePSRates(queueIdx, strategy, jobs, c);
+            if (hasCd && cdFunctions != null && cdFunctions[queueIdx] != null) {
+                if (psCdCache == null) psCdCache = new double[numServiceNodes][];
+                if (psCdCache[queueIdx] == null) psCdCache[queueIdx] = new double[numClasses];
+                for (int k = 0; k < numClasses; k++) psCdCache[queueIdx][k] = cdSpeed(queueIdx, k);
+            }
 
             for (int idx = 0; idx < jobs.size(); idx++) {
                 PSCustomer job = jobs.get(idx);
-                double rate = rates[idx];
+                // phi scales the share the station delivers, so it multiplies the rate
+                // the completion is timed at, exactly as the breakdown speed does.
+                double rate = rates[idx] * breakdownSpeed(queueIdx, job.classId)
+                        * gdSpeed(queueIdx, job.classId) * cdSpeed(queueIdx, job.classId);
 
+                if (rate <= 0 && breakdownSpeed(queueIdx, job.classId) <= 0) {
+                    // Server down and not serving: the job holds its residual work,
+                    // including a zero residual, until the repair reschedules it.
+                    continue;
+                }
                 if (job.remainingServiceWork <= 1e-12) {
                     PSDeparture departureEvent = new PSDeparture(queueIdx, job);
                     departureEvent.schedule(1e-12);
@@ -11226,7 +15647,7 @@ public final class Solver_ssj {
         // ==================== PS Arrival Handler ====================
 
         /**
-         * Customer arrival at a PS-family queue (Kotlin lines 7255-7331).
+         * Customer arrival at a PS-family queue.
          * Two-arg overload: forkedJob defaults to null.
          */
         private boolean arriveAtPSQueue(int queueIdx, Customer customer) {
@@ -11234,7 +15655,7 @@ public final class Solver_ssj {
         }
 
         /**
-         * Customer arrival at a PS-family queue (Kotlin lines 7255-7331).
+         * Customer arrival at a PS-family queue.
          */
         private boolean arriveAtPSQueue(int queueIdx, Customer customer, ForkedJob forkedJob) {
             int classId = customer.classId;
@@ -11246,6 +15667,7 @@ public final class Solver_ssj {
             // Update queue length statistics
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Track total customers in service
             customersInService[queueIdx]++;
@@ -11253,7 +15675,9 @@ public final class Solver_ssj {
             // LPS: if at capacity, job waits in FCFS queue
             int lpsLimit = lpsLimits[queueIdx];
             if (lpsLimit > 0 && psJobsInService[queueIdx].size() >= lpsLimit) {
-                customer.serviceTime = generateServiceTime(queueIdx, classId);
+                if (!customer.presetResidual) {
+                    customer.serviceTime = generateServiceTime(queueIdx, classId);
+                }
                 customer.forkedJob = forkedJob;
                 waitQueues[queueIdx].add(customer);
 
@@ -11272,8 +15696,9 @@ public final class Solver_ssj {
                 return true;
             }
 
-            // Generate service requirement
-            double serviceRequirement = generateServiceTime(queueIdx, classId);
+            // Generate service requirement (an init_jobs residual is used as given)
+            double serviceRequirement = customer.presetResidual
+                    ? customer.serviceTime : generateServiceTime(queueIdx, classId);
 
             // Create PS customer
             PSCustomer psCustomer = new PSCustomer(
@@ -11281,11 +15706,13 @@ public final class Solver_ssj {
                     customer.priority,
                     customer.systemArrivalTime,
                     customer.queueArrivalTime,
-                    serviceRequirement,
+                    customer.presetElapsed + serviceRequirement,
                     serviceRequirement,
                     null,
                     forkedJob,
                     -1);
+            psCustomer.entryClass = customer.entryClass;
+            psCustomer.extId = customer.extId;
 
             // Update busy stats BEFORE adding the new job
             updatePSBusyStats(queueIdx);
@@ -11313,7 +15740,7 @@ public final class Solver_ssj {
         // ==================== PS Departure Event ====================
 
         /**
-         * Departure event for PS-family queues (Kotlin lines 7339-7481).
+         * Departure event for PS-family queues.
          */
         private final class PSDeparture extends SimEvent {
             private final int queueIdx;
@@ -11338,6 +15765,10 @@ public final class Solver_ssj {
 
                 // Remove departing customer
                 psJobsInService[queueIdx].remove(customer);
+                if (trackJobs && customer.extId >= 0) {
+                    jobDepartureLog.add(new double[]{customer.extId,
+                            serviceStations.get(queueIdx), classId, currentTime});
+                }
 
                 // Record queue response time
                 double queueResponseTime = currentTime - customer.queueArrivalTime;
@@ -11349,6 +15780,7 @@ public final class Solver_ssj {
 
                 updateQueueStats(queueIdx, classId);
                 currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
                 int stationIdx = serviceStations.get(queueIdx);
                 if (stationIdx < fcRegionIndices.size()
@@ -11384,11 +15816,13 @@ public final class Solver_ssj {
                             waitingCustomer.priority,
                             waitingCustomer.systemArrivalTime,
                             waitingCustomer.queueArrivalTime,
-                            waitingServiceReq,
+                            waitingCustomer.presetElapsed + waitingServiceReq,
                             waitingServiceReq,
                             null,
                             waitingCustomer.forkedJob,
                             -1);
+                    admittedPSCustomer.entryClass = waitingCustomer.entryClass;
+                    admittedPSCustomer.extId = waitingCustomer.extId;
                     updatePSBusyStats(queueIdx);
                     psJobsInService[queueIdx].add(admittedPSCustomer);
                 }
@@ -11406,12 +15840,13 @@ public final class Solver_ssj {
 
                 if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                     double systemResponseTime = currentTime - customer.systemArrivalTime;
-                    systemResponseTimeTally[classId].add(systemResponseTime);
-                    systemCompletedCustomers[classId]++;
+                    systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
+                    countSystemCompletion(entryOf(customer.entryClass, classId));
                 } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                     long parentJobId = nextJobId++;
+                    pendingOuterForkedJob = customer.forkedJob;
                     handleForkArrival(destNode, parentJobId, destClassId,
-                            customer.systemArrivalTime);
+                            customer.systemArrivalTime, customer.entryClass);
                 } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                     ForkedJob fj = customer.forkedJob;
                     if (fj != null) {
@@ -11423,10 +15858,11 @@ public final class Solver_ssj {
                                 fj.systemArrivalTime,
                                 currentTime,
                                 fj.randomRank);
+                        updatedForkedJob.entryClass = fj.entryClass;
                         handleJoinArrival(destNode, updatedForkedJob);
                     } else {
                         handleUnknownJoinArrival(destNode, destClassId,
-                                customer.systemArrivalTime);
+                                customer.systemArrivalTime, customer.entryClass);
                     }
                 } else if (destNode >= 0 && placeNodes.contains(Integer.valueOf(destNode))) {
                     handlePlaceArrival(destNode, destClassId, customer.systemArrivalTime);
@@ -11440,6 +15876,7 @@ public final class Solver_ssj {
                                 destClassId, classPrio[destClassId],
                                 customer.systemArrivalTime, currentTime,
                                 siroRng.nextDouble());
+                        nextCustomer.entryClass = customer.entryClass;
                         if (fj != null) {
                             ForkedJob nextForkedJob = new ForkedJob(
                                     fj.forkJobId,
@@ -11449,6 +15886,7 @@ public final class Solver_ssj {
                                     fj.systemArrivalTime,
                                     currentTime,
                                     fj.randomRank);
+                            nextForkedJob.entryClass = fj.entryClass;
                             arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                         } else {
                             arriveAtQueue(nextQueueIdx, nextCustomer);
@@ -11562,7 +16000,8 @@ public final class Solver_ssj {
                     double dmu = muCur - muPrev;
                     muPrev = muCur;
                     if (dmu > 0) {
-                        totalBusyTime[queueIdx][jobs.get(p).classId] += elapsed;
+                        totalBusyTime[queueIdx][jobs.get(p).classId] += elapsed
+                                * breakdownSpeed(queueIdx, jobs.get(p).classId);
                     }
                 }
             }
@@ -11608,6 +16047,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
             customersInService[queueIdx]++;
 
             pasList[queueIdx].add(customer);
@@ -11630,11 +16070,16 @@ public final class Solver_ssj {
         }
 
         /** Aggregate service-completion event for a PAS (pass-and-swap) station. */
-        private final class PASDeparture extends SimEvent {
+        private final class PASDeparture extends ServiceCompletionEvent {
             private final int queueIdx;
 
             PASDeparture(int queueIdx) {
                 this.queueIdx = queueIdx;
+            }
+
+            @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
             }
 
             @Override
@@ -11691,6 +16136,7 @@ public final class Solver_ssj {
 
                 updateQueueStats(queueIdx, classId);
                 currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
                 int stationIdx = serviceStations.get(queueIdx);
                 if (stationIdx < fcRegionIndices.size()
@@ -11733,12 +16179,13 @@ public final class Solver_ssj {
 
             if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                 double systemResponseTime = currentTime - customer.systemArrivalTime;
-                systemResponseTimeTally[classId].add(systemResponseTime);
-                systemCompletedCustomers[classId]++;
+                systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
+                countSystemCompletion(entryOf(customer.entryClass, classId));
             } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
+                pendingOuterForkedJob = customer.forkedJob;
                 handleForkArrival(destNode, parentJobId, destClassId,
-                        customer.systemArrivalTime);
+                        customer.systemArrivalTime, customer.entryClass);
             } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                 ForkedJob fj = customer.forkedJob;
                 if (fj != null) {
@@ -11750,10 +16197,11 @@ public final class Solver_ssj {
                             fj.systemArrivalTime,
                             currentTime,
                             fj.randomRank);
+                    updatedForkedJob.entryClass = fj.entryClass;
                     handleJoinArrival(destNode, updatedForkedJob);
                 } else {
                     handleUnknownJoinArrival(destNode, destClassId,
-                            customer.systemArrivalTime);
+                            customer.systemArrivalTime, customer.entryClass);
                 }
             } else if (destNode >= 0 && placeNodes.contains(Integer.valueOf(destNode))) {
                 handlePlaceArrival(destNode, destClassId, customer.systemArrivalTime);
@@ -11767,6 +16215,7 @@ public final class Solver_ssj {
                             destClassId, classPrio[destClassId],
                             customer.systemArrivalTime, currentTime,
                             siroRng.nextDouble());
+                    nextCustomer.entryClass = customer.entryClass;
                     if (fj != null) {
                         ForkedJob nextForkedJob = new ForkedJob(
                                 fj.forkJobId,
@@ -11776,6 +16225,7 @@ public final class Solver_ssj {
                                 fj.systemArrivalTime,
                                 currentTime,
                                 fj.randomRank);
+                        nextForkedJob.entryClass = fj.entryClass;
                         arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                     } else {
                         arriveAtQueue(nextQueueIdx, nextCustomer);
@@ -11784,23 +16234,10 @@ public final class Solver_ssj {
             }
         }
 
-        // ==================== Forward-reference stubs (PART 6+) ====================
-        //
-        // The following methods are called from the routing/PS code above
-        // but are translated in subsequent chunks (Kotlin lines 7501+).
-        // Stubs throw {@link UnsupportedOperationException} so that any
-        // accidental invocation prior to translation is detected loudly.
-
-        // selectDestination / handleForkArrival / handleJoinArrival /
-        // handleUnknownJoinArrival / arriveAtQueueForked translated in PART 8
-        // (Kotlin lines 11437-11935); the stubs are now redirector methods that
-        // call the implementations defined later in the file.
-
-        /** Forward stub — Kotlin line 12672. */
         /**
          * Handle a token arriving at a Place node.
          * Adds token to place and triggers check for enabled transitions.
-         * Kotlin line 12672.
+         *
          */
         private void handlePlaceArrival(int placeNodeIdx, int classId,
                                         double systemArrivalTime) {
@@ -11872,11 +16309,34 @@ public final class Solver_ssj {
             lastPlaceBusyUpdateTime[placeListIdx] = now;
         }
 
-        /** Starts service for waiting tokens of a queueing place while a server is free. */
+        /**
+         * Starts service for waiting tokens of a queueing place while a server is free.
+         *
+         * <p>THE DISCIPLINE CHOOSES WHICH TOKEN, and nothing else about the place: FCFS takes the token that
+         * has waited longest, LCFS the one that has waited least, SIRO one uniformly at random (index
+         * {@code min(n-1, floor(u*n))} off {@link #placeSiroRng}), and INF takes every one of them because it
+         * never runs out of servers. This is the native engine's {@code place_try_start} draw for draw.</p>
+         */
         private void tryStartPlaceService(int placeListIdx) {
             java.util.ArrayDeque<Integer> waiting = placeWaiting[placeListIdx];
+            SchedStrategy sched = placeSched[placeListIdx];
             while (placeBusy[placeListIdx] < placeNumServers[placeListIdx] && !waiting.isEmpty()) {
-                int classId = waiting.pollFirst().intValue();
+                int classId;
+                if (sched == SchedStrategy.LCFS) {
+                    classId = waiting.pollLast().intValue();
+                } else if (sched == SchedStrategy.SIRO) {
+                    int n = waiting.size();
+                    int at = Math.min(n - 1, (int) (placeSiroRng.nextDouble() * n));
+                    java.util.Iterator<Integer> it = waiting.iterator();
+                    Integer picked = it.next();
+                    for (int i = 0; i < at; i++) {
+                        picked = it.next();
+                    }
+                    it.remove();
+                    classId = picked.intValue();
+                } else {
+                    classId = waiting.pollFirst().intValue();
+                }
                 accruePlaceBusy(placeListIdx);
                 placeBusy[placeListIdx]++;
                 currentPlaceInService[placeListIdx][classId]++;
@@ -11959,7 +16419,7 @@ public final class Solver_ssj {
                     + "(supported: EXP, DET, IMMEDIATE, PH/APH/HyperExp/Coxian/Cox2/ME).");
         }
 
-        /** Generates a service time for queue/class. Kotlin line 12195. */
+        /** Generates a service time for queue/class. */
         private double generateServiceTime(int queueIdx, int classId) {
             ProcessType procType = serviceProcessType[queueIdx][classId];
 
@@ -11986,7 +16446,7 @@ public final class Solver_ssj {
                 RandomVariateGen gen = serviceGens[queueIdx][classId];
                 if (gen != null) {
                     baseServiceTime = gen.nextDouble();
-                } else if (procType == ProcessType.MMAP) {
+                } else if (ProcessType.isMarkedStationary(procType)) {
                     MatrixCell proc = serviceProc[queueIdx][classId];
                     Random rng = serviceRng[queueIdx][classId];
                     if (proc != null && rng != null && proc.size() >= 2) {
@@ -12006,7 +16466,7 @@ public final class Solver_ssj {
                             s = new Map_sample.MapSampler(proc.get(0), proc.get(1));
                             serviceMapSampler[queueIdx][classId] = s;
                         }
-                        baseServiceTime = s.next(rng);
+                        baseServiceTime = (spRec != null) ? s.next(rng, spTraceFill()) : s.next(rng);
                     }
                 } else if (procType == ProcessType.RAP) {
                     // Correlated rational service process: the conditional vector is
@@ -12044,9 +16504,56 @@ public final class Solver_ssj {
                     if (proc != null && rng != null && proc.size() >= 2) {
                         Matrix D0 = proc.get(0);
                         Matrix D1 = proc.get(1);
-                        double[] samples =
-                                jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng);
+                        double[] samples = (spRec != null)
+                                ? jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng, spTraceFill())
+                                : jline.api.mam.Map_sample.map_sample(D0, D1, 1L, rng);
                         baseServiceTime = samples[0];
+                    }
+                } else if (procType == ProcessType.PHT) {
+                    // Time-inhomogeneous phase-type. Unlike an NHPP service rate this cannot
+                    // be expressed in operational time, which presumes a SCALAR mu(t); the
+                    // duration is walked out from the service start epoch instead, which is
+                    // exact because assertMatrixScheduleServiceSupported admits only stations where
+                    // service, once started, runs continuously at unit rate.
+                    PHtSchedule phSched = (servicePHt != null)
+                            ? servicePHt[queueIdx][classId] : null;
+                    if (phSched != null && serviceRng[queueIdx][classId] != null) {
+                        baseServiceTime = samplePHtService(phSched, ssjSim.time(),
+                                serviceRng[queueIdx][classId]);
+                    }
+                } else if (procType == ProcessType.MAPT) {
+                    // Time-inhomogeneous MAP service: correlated AND non-stationary.
+                    // The walk starts at the SERVICE START epoch because the matrices
+                    // are functions of the wall clock, and it resumes from the phase
+                    // the previous service ended in, so the autocorrelation of a MAP
+                    // service process is preserved across services exactly as in the
+                    // homogeneous MAP branch above. Like PHt this is a wall-clock
+                    // duration rather than an operational-time budget, which is why
+                    // assertMatrixScheduleServiceSupported admits only stations where
+                    // service, once started, runs continuously at unit rate.
+                    MAPtSchedule mtSched = (serviceMAPt != null)
+                            ? serviceMAPt[queueIdx][classId] : null;
+                    if (mtSched != null && serviceRng[queueIdx][classId] != null) {
+                        double[] step = sampleMAPtInterval(mtSched, ssjSim.time(),
+                                serviceMAPtPhase[queueIdx][classId],
+                                serviceRng[queueIdx][classId]);
+                        baseServiceTime = step[0];
+                        serviceMAPtPhase[queueIdx][classId] = (int) step[1];
+                    }
+                } else if (ProcessType.isMarkedSchedule(procType)) {
+                    // Time-inhomogeneous MARKED service. Identical walk to the MAPt branch
+                    // above, and the same wall-clock restriction: it starts at the SERVICE
+                    // START epoch and resumes from the phase the previous service ended in.
+                    // The mark is DISCARDED, because a marked completion drives no class
+                    // switch; only a marked ARRIVAL carries its label into the model.
+                    MMAPtSchedule mkSched = (serviceMMAPt != null)
+                            ? serviceMMAPt[queueIdx][classId] : null;
+                    if (mkSched != null && serviceRng[queueIdx][classId] != null) {
+                        double[] step = sampleMMAPtInterval(mkSched, ssjSim.time(),
+                                serviceMMAPtPhase[queueIdx][classId],
+                                serviceRng[queueIdx][classId]);
+                        baseServiceTime = step[0];
+                        serviceMMAPtPhase[queueIdx][classId] = (int) step[1];
                     }
                 } else if (procType == ProcessType.NHPP) {
                     // Time-varying service rate mu(t). The service requirement is
@@ -12090,7 +16597,8 @@ public final class Solver_ssj {
             // were time scalings, and multiplied); the inversion is applied when the
             // table is wrapped as beta. A station with no class dependence has a
             // null entry and is left unscaled.
-            if (hasCd && cdFunctions != null && cdFunctions[queueIdx] != null) {
+            if (hasCd && cdFunctions != null && cdFunctions[queueIdx] != null
+                    && !isPSScheduling(schedStrategies[queueIdx])) {  // the PS family reads cdSpeed in its rates
                 Matrix nvecCd = new Matrix(1, numClasses);
                 for (int c = 0; c < numClasses; c++) {
                     nvecCd.set(0, c, (double) currentQueueLength[queueIdx][c]);
@@ -12102,21 +16610,36 @@ public final class Solver_ssj {
                 }
             }
 
+            // Apply the global (Whittle) dependence phi(n), read at the FULL network
+            // population rather than this station's own. It is a RATE scaling like
+            // beta above, so the requirement is divided by it; for an NHPP that
+            // requirement is an operational-time budget, and dividing it is exactly
+            // scaling mu(t) by phi. The PS family reads gdSpeed in its own rate
+            // calculation instead, so it is excluded here.
+            if (hasGd && !isPSScheduling(schedStrategies[queueIdx])) {
+                // The cache is the one the LAST population change was read at, so a
+                // draw taken part-way through a handler that has already moved the
+                // population reads a scaling that is about to be superseded. That is
+                // harmless: the flush at the end of the event re-times the completion
+                // at the refreshed scaling before any time passes. A zero cached
+                // scaling is left unapplied for the same reason; refreshGdFactors
+                // refuses a zero at a station that actually holds jobs.
+                double gdFactor = gdSpeed(queueIdx, classId);
+                if (gdFactor > 1e-10) {
+                    baseServiceTime = baseServiceTime / gdFactor;
+                }
+            }
+
             baseServiceTime = resolveZeroAtom(baseServiceTime, procType,
                     "service time at station " + queueIdx + " class " + classId);
             baseServiceTime = slotSnap(baseServiceTime, "service time at station "
                     + queueIdx + " class " + classId);
 
-            // Track sample for control variates if enabled and after warmup
-            if (useControlVariates && warmupDone && baseServiceTime > 0) {
-                serviceSampleSum[queueIdx][classId] += baseServiceTime;
-                serviceSampleCount[queueIdx][classId]++;
+            if (spRec != null) {
+                spCaptureService(queueIdx, classId, baseServiceTime);
             }
-
             return baseServiceTime;
         }
-
-        // ==================== PART 6 TRANSLATION (Kotlin lines 7548-8973) ====================
 
         /**
          * Customer arrives at a service node (Queue or Delay).
@@ -12124,7 +16647,7 @@ public final class Solver_ssj {
          * (classcap).  Returns true if customer was accepted, false if dropped
          * due to capacity exceeded.
          *
-         * <p>Kotlin overload with default {@code skipCapacityCheck = false}.
+         * <p>Overload with default {@code skipCapacityCheck = false}.
          */
         private boolean arriveAtQueue(int queueIdx, Customer customer) {
             return arriveAtQueue(queueIdx, customer, false);
@@ -12142,6 +16665,19 @@ public final class Solver_ssj {
         private boolean arriveAtQueue(int queueIdx, Customer customer, boolean skipCapacityCheck) {
             int classId = customer.classId;
 
+            // A closed class completes its passage on reaching its reference
+            // station: that crossing IS the system completion, and the time since
+            // the previous crossing is the cycle time (CN). Initial placements are
+            // not crossings. Mirrors `deliver` in the native engine.
+            if (!initializing && isClosedClass[classId]
+                    && serviceStations.get(queueIdx).intValue() == referenceStation[classId]) {
+                double now = ssjSim.time();
+                systemResponseTimeTally[classId].add(now - customer.systemArrivalTime);
+                countSystemCompletion(classId);
+                customer.systemArrivalTime = now;
+                customer.entryClass = classId;
+            }
+
             // Track arrivals for arrival rate calculation (including jobs that
             // will be dropped)
             if (warmupDone) {
@@ -12156,7 +16692,32 @@ public final class Solver_ssj {
                 logEvent("BALK", serviceStations.get(queueIdx), classId,
                         currentQueueLength[queueIdx][classId],
                         currentBusyServers[queueIdx][classId]);
+                spDrop(queueIdx, classId);
                 return false;
+            }
+
+            // A RETRIAL STATION HAS NO WAITING ROOM: a job of a retrial class that
+            // finds every server busy joins the orbit at once, whatever the
+            // capacity, as in MAM/CTMC/SSA and Section 5.3.5 of the manual. The
+            // orbit is part of the station population (QLen counts it) and the
+            // capacity bounds service plus orbit, so a full station loses the job.
+            if (hasRetrialConfig[queueIdx][classId] && !isDelayNode.get(queueIdx)
+                    && !retrialServerFree(queueIdx, classId)) {
+                if (getTotalCustomersAtStation(queueIdx) >= bufferCapacities[queueIdx]) {
+                    if (warmupDone) {
+                        droppedCustomers[queueIdx][classId]++;
+                    }
+                    logEvent("DROP_ORBIT_FULL", serviceStations.get(queueIdx), classId,
+                            currentQueueLength[queueIdx][classId],
+                            currentBusyServers[queueIdx][classId]);
+                    spDrop(queueIdx, classId);
+                    return false;
+                }
+                scheduleRetrial(queueIdx, customer, 0, retrialMaxAttemptsConfig[queueIdx][classId]);
+                logEvent("RETRIAL_ORBIT", serviceStations.get(queueIdx), classId,
+                        currentQueueLength[queueIdx][classId],
+                        currentBusyServers[queueIdx][classId]);
+                return true;
             }
 
             if (!skipCapacityCheck) {
@@ -12164,12 +16725,31 @@ public final class Solver_ssj {
                 int currentTotal = getTotalCustomersAtStation(queueIdx);
                 if (currentTotal >= bufferCapacities[queueIdx]) {
                     if (hasRetrialConfig[queueIdx][classId]) {
-                        int maxAttempts = retrialMaxAttemptsConfig[queueIdx][classId];
-                        scheduleRetrial(queueIdx, customer, 1, maxAttempts);
-                        logEvent("RETRIAL_CAPACITY", serviceStations.get(queueIdx), classId,
+                        // A retrial station's capacity bounds service AND orbit
+                        // (setOrbit: cap = nservers + maxOrbit), so a job that
+                        // finds it full finds the orbit full and is lost.
+                        if (warmupDone) {
+                            droppedCustomers[queueIdx][classId]++;
+                        }
+                        logEvent("DROP_ORBIT_FULL", serviceStations.get(queueIdx), classId,
                                 currentQueueLength[queueIdx][classId],
                                 currentBusyServers[queueIdx][classId]);
+                        spDrop(queueIdx, classId);
                         return false;
+                    }
+                    // A closed class cannot lose population: dropping the job
+                    // here silently leaks it out of the network and every mean
+                    // reported afterwards describes a different model. The C++
+                    // engine throws on this path (ldes_engine.h, deliver());
+                    // mirror it rather than diverging per engine.
+                    if (isClosedClass[classId]) {
+                        int stNodeIdx = (int) sn.stationToNode.get(serviceStations.get(queueIdx));
+                        throw new LineUnsupportedException(ErrorId.unsupported("FiniteCapacity"), "SolverLDES: a job of closed class '"
+                                + sn.classnames.get(classId) + "' was dropped at station '"
+                                + sn.nodenames.get(stNodeIdx) + "' because its finite buffer is "
+                                + "full; a closed class cannot lose population. LDES does not "
+                                + "implement blocking (WAITQ) at capped stations: use "
+                                + "SolverCTMC/SolverSSA, or remove the finite capacity.");
                     }
                     if (warmupDone) {
                         droppedCustomers[queueIdx][classId]++;
@@ -12177,6 +16757,7 @@ public final class Solver_ssj {
                     logEvent("DROP_CAPACITY", serviceStations.get(queueIdx), classId,
                             currentQueueLength[queueIdx][classId],
                             currentBusyServers[queueIdx][classId]);
+                    spDrop(queueIdx, classId);
                     return false;
                 }
 
@@ -12185,12 +16766,26 @@ public final class Solver_ssj {
                     int currentClassCount = currentQueueLength[queueIdx][classId];
                     if (currentClassCount >= classCapacities[queueIdx][classId]) {
                         if (hasRetrialConfig[queueIdx][classId]) {
-                            int maxAttempts = retrialMaxAttemptsConfig[queueIdx][classId];
-                            scheduleRetrial(queueIdx, customer, 1, maxAttempts);
-                            logEvent("RETRIAL_CLASS_CAPACITY", serviceStations.get(queueIdx),
+                            if (warmupDone) {
+                                droppedCustomers[queueIdx][classId]++;
+                            }
+                            logEvent("DROP_ORBIT_FULL", serviceStations.get(queueIdx),
                                     classId, currentQueueLength[queueIdx][classId],
                                     currentBusyServers[queueIdx][classId]);
+                            spDrop(queueIdx, classId);
                             return false;
+                        }
+                        // Same conservation rule as the station-capacity branch
+                        // above: a closed class must not leak population.
+                        if (isClosedClass[classId]) {
+                            int stNodeIdx = (int) sn.stationToNode.get(serviceStations.get(queueIdx));
+                            throw new LineUnsupportedException(ErrorId.unsupported("FiniteCapacity"), "SolverLDES: a job of closed class '"
+                                    + sn.classnames.get(classId) + "' was dropped at station '"
+                                    + sn.nodenames.get(stNodeIdx) + "' because its per-class "
+                                    + "buffer is full; a closed class cannot lose population. "
+                                    + "LDES does not implement blocking (WAITQ) at capped "
+                                    + "stations: use SolverCTMC/SolverSSA, or remove the "
+                                    + "finite capacity.");
                         }
                         if (warmupDone) {
                             droppedCustomers[queueIdx][classId]++;
@@ -12198,6 +16793,7 @@ public final class Solver_ssj {
                         logEvent("DROP_CLASS_CAPACITY", serviceStations.get(queueIdx),
                                 classId, currentQueueLength[queueIdx][classId],
                                 currentBusyServers[queueIdx][classId]);
+                        spDrop(queueIdx, classId);
                         return false;
                     }
                 }
@@ -12273,6 +16869,7 @@ public final class Solver_ssj {
             // Update queue length statistics
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Re-scale in-service jobs at class-dependent stations when queue length changes
             if ((hasCd || hasLld) && !isDelayNode.get(queueIdx).booleanValue()) {
@@ -12312,13 +16909,15 @@ public final class Solver_ssj {
                 currentBusyServers[queueIdx][classId]++;
                 lastBusyUpdateTime[queueIdx][classId] = ssjSim.time();
 
-                double serviceTime = generateServiceTime(queueIdx, classId);
+                double serviceTime = customer.presetResidual
+                        ? customer.serviceTime : generateServiceTime(queueIdx, classId);
                 Event departureEvent = new DelayDeparture(queueIdx, customer);
                 departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
-                if (hasRemovalSignals) {
+                if (trackDelayJobs) {
                     long jobId = nextDelayJobId++;
                     delayJobs.put(Long.valueOf(jobId),
-                            new DelayJob(queueIdx, customer, departureEvent));
+                            new DelayJob(queueIdx, customer, departureEvent,
+                            stateDepRate(queueIdx, classId, -1)));
                 }
             } else {
                 // Queue node: check if server is available (heterogeneous-aware)
@@ -12342,7 +16941,7 @@ public final class Solver_ssj {
                             scheduleRenegingEvent(queueIdx, customer);
                         }
                     } else {
-                        markServerBusy(queueIdx, freeServer, serverTypeId);
+                        markServerBusy(queueIdx, freeServer, serverTypeId, classId);
                         customersInService[queueIdx]++;
                         customer.assignedServerType = serverTypeId;
 
@@ -12351,11 +16950,7 @@ public final class Solver_ssj {
                         lastBusyUpdateTime[queueIdx][classId] = ssjSim.time();
 
                         double serviceTime;
-                        if (customer.serviceTime > 0) {
-                            serviceTime = customer.serviceTime;
-                        } else {
-                            serviceTime = generateHeteroServiceTime(queueIdx, classId, serverTypeId);
-                        }
+                        serviceTime = serviceTimeOnServer(queueIdx, customer, serverTypeId);
                         if (serviceTime < 0) {
                             throw new RuntimeException(
                                     "LDES: Service time is negative (" + serviceTime
@@ -12364,9 +16959,8 @@ public final class Solver_ssj {
                         }
                         Event departureEvent = new Departure(queueIdx, freeServer, customer);
                         departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
-                        if ((hasCd || hasLld) && sdDepartureEvents != null) {
-                            sdDepartureEvents[queueIdx].put(Integer.valueOf(freeServer), departureEvent);
-                            sdInServiceCustomers[queueIdx].put(Integer.valueOf(freeServer), customer);
+                        if (hasSd && sdDepartureEvents != null) {
+                            trackSdDeparture(queueIdx, freeServer, departureEvent, customer, serverTypeId);
                         }
                         if (hasRemovalSignals) {
                             inServiceJobs.put(new IntPair(queueIdx, freeServer),
@@ -12398,22 +16992,26 @@ public final class Solver_ssj {
          * once per downstream station.
          */
         private void handleNegativeSignalArrival(int queueIdx, int signalClassId,
-                                                 double systemArrivalTime) {
+                                                 double systemArrivalTime, int entryClass) {
             int stationIdx = serviceStations.get(queueIdx);
 
-            int totalJobs = getTotalCustomersAtStation(queueIdx);
+            // CATASTROPHE empties every class; targeted NEGATIVE narrows victims to signalTargetClass
+            int targetClass = isCatastropheSignal[signalClassId] ? -1 : signalTargetClass[signalClassId];
+            int eligibleJobs = (targetClass >= 0)
+                    ? currentQueueLength[queueIdx][targetClass]
+                    : getTotalCustomersAtStation(queueIdx);
 
-            if (totalJobs == 0) {
+            if (eligibleJobs == 0) {
                 logEvent("SIGNAL_MISS", stationIdx, signalClassId, 0, 0);
             } else {
                 int numToRemove;
                 if (isCatastropheSignal[signalClassId]) {
-                    numToRemove = totalJobs;
+                    numToRemove = eligibleJobs;
                 } else {
                     DiscreteDistribution dist = signalRemovalDist[signalClassId];
                     if (dist != null) {
                         int sampled = (int) dist.sample(1, siroRng)[0];
-                        numToRemove = Math.min(sampled, totalJobs);
+                        numToRemove = Math.min(sampled, eligibleJobs);
                     } else {
                         numToRemove = 1;
                     }
@@ -12426,10 +17024,16 @@ public final class Solver_ssj {
 
                 int removedCount = 0;
                 for (int rep = 0; rep < numToRemove; rep++) {
-                    if (getTotalCustomersAtStation(queueIdx) > 0) {
-                        int removedClassId = removeJobBySignalWithPolicy(queueIdx, policy);
+                    int remEligible = (targetClass >= 0)
+                            ? currentQueueLength[queueIdx][targetClass]
+                            : getTotalCustomersAtStation(queueIdx);
+                    if (remEligible > 0) {
+                        int removedClassId = removeJobBySignalWithPolicy(queueIdx, policy, targetClass);
                         if (removedClassId >= 0) {
                             removedCount++;
+                            if (warmupDone) {
+                                signalRemovedCustomers[queueIdx][removedClassId]++;
+                            }
                             logEvent("SIGNAL_KILL", stationIdx, signalClassId,
                                     getTotalCustomersAtStation(queueIdx), removedClassId);
                         }
@@ -12445,8 +17049,8 @@ public final class Solver_ssj {
             // completion rather than routing it to the next station.
             if (warmupDone) {
                 double respTime = ssjSim.time() - systemArrivalTime;
-                systemResponseTimeTally[signalClassId].add(respTime);
-                systemCompletedCustomers[signalClassId]++;
+                systemResponseTimeTally[entryOf(entryClass, signalClassId)].add(respTime);
+                countSystemCompletion(entryOf(entryClass, signalClassId));
             }
         }
 
@@ -12455,19 +17059,14 @@ public final class Solver_ssj {
          * semantics.
          */
         private void handleReplySignalArrival(int queueIdx, int signalClassId,
-                                              long replyJobId, double systemArrivalTime) {
-            handleReplySignalArrival(queueIdx, signalClassId, replyJobId, systemArrivalTime, null);
+                                              long replyJobId, double systemArrivalTime, int entryClass) {
+            handleReplySignalArrival(queueIdx, signalClassId, replyJobId, systemArrivalTime, entryClass, null);
         }
 
         private void handleReplySignalArrival(int queueIdx, int signalClassId,
-                                              long replyJobId, double systemArrivalTime,
+                                              long replyJobId, double systemArrivalTime, int entryClass,
                                               ForkedJob carriedFork) {
             int stationIdx = serviceStations.get(queueIdx);
-
-            // Count the Reply signal as a completion at this queue
-            if (warmupDone) {
-                completedCustomers[queueIdx][signalClassId]++;
-            }
 
             // Look up pending reply by job ID
             PendingReply pendingReply = pendingReplyMap.remove(Long.valueOf(replyJobId));
@@ -12476,9 +17075,26 @@ public final class Solver_ssj {
             long outerJobId = (parentJobId == null) ? -1L : parentJobId.longValue();
 
             if (pendingReply == null) {
+                // NO CALL TO ANSWER: the reply is an ORDINARY JOB of its class
+                // here, queued and served with the service this station declares
+                // for it, as MATLAB State.afterEventStation treats a REPLY at a
+                // station holding no block for it. It used to pass straight
+                // through, so a Delay giving the reply a think time reported
+                // QLen 0 and the M/M/1 fallback RespT 1/(1-TN) = 229.9.
                 logEvent("REPLY_MISS", stationIdx, signalClassId, 0, (int) replyJobId);
-                routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, outerJobId, carriedFork);
+                arriveSignalAsCustomer(queueIdx, signalClassId, systemArrivalTime, entryClass, outerJobId,
+                        signalClassId, carriedFork);
                 return;
+            }
+
+            // The reply ANSWERS ITS CALL: it arrives here and leaves in the same
+            // instant, taking the released server for zero time (MATLAB
+            // afterEventStationReply, with the reply's service Immediate). It is
+            // counted as an arrival AND a completion of its class here, as the
+            // native engine counts it.
+            if (warmupDone) {
+                arrivedCustomers[queueIdx][signalClassId]++;
+                countInEventCompletion(queueIdx, signalClassId);
             }
 
             int blockedQueueIdx = pendingReply.queueIdx;
@@ -12506,7 +17122,7 @@ public final class Solver_ssj {
 
             // Start next waiting customer (if any)
             if (!waitQueues[blockedQueueIdx].isEmpty()) {
-                Customer nextCustomer = waitQueues[blockedQueueIdx].poll();
+                Customer nextCustomer = pollServableWaiting(blockedQueueIdx);
                 int nextClassId = nextCustomer.classId;
 
                 cancelRenegingIfScheduled(blockedQueueIdx, nextCustomer);
@@ -12514,7 +17130,7 @@ public final class Solver_ssj {
                 ServerSelection serverSelection = findFreeServerForClass(blockedQueueIdx, nextClassId);
                 if (serverSelection.serverId >= 0) {
                     markServerBusy(blockedQueueIdx, serverSelection.serverId,
-                            serverSelection.serverTypeId);
+                            serverSelection.serverTypeId, nextClassId);
                     customersInService[blockedQueueIdx]++;
                     nextCustomer.assignedServerType = serverSelection.serverTypeId;
 
@@ -12522,12 +17138,7 @@ public final class Solver_ssj {
                     currentBusyServers[blockedQueueIdx][nextClassId]++;
 
                     double serviceTime;
-                    if (nextCustomer.serviceTime > 0) {
-                        serviceTime = nextCustomer.serviceTime;
-                    } else {
-                        serviceTime = generateHeteroServiceTime(blockedQueueIdx,
-                                nextClassId, serverSelection.serverTypeId);
-                    }
+                    serviceTime = serviceTimeOnServer(blockedQueueIdx, nextCustomer, serverSelection.serverTypeId);
                     Event departureEvent = new Departure(blockedQueueIdx,
                             serverSelection.serverId, nextCustomer);
                     departureEvent.schedule(serviceWallDelay(blockedQueueIdx, nextClassId, serviceTime));
@@ -12547,7 +17158,7 @@ public final class Solver_ssj {
 
             // The REPLY signal continues routing to its destination, carrying
             // the outer call it was nested in so that reply can be paired too.
-            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, outerJobId, carriedFork);
+            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, entryClass, outerJobId, carriedFork);
         }
 
         /**
@@ -12573,19 +17184,19 @@ public final class Solver_ssj {
         /**
          * Removes a job from the station using the specified removal policy.
          */
-        private int removeJobBySignalWithPolicy(int queueIdx, RemovalPolicy policy) {
+        private int removeJobBySignalWithPolicy(int queueIdx, RemovalPolicy policy, int targetClass) {
             SchedStrategy strategy = schedStrategies[queueIdx];
 
             if (isDelayNode.get(queueIdx).booleanValue()) {
-                return removeJobFromDelayBySignal(queueIdx);
+                return removeJobFromDelayBySignal(queueIdx, targetClass);
             } else if (isPSScheduling(strategy)) {
-                return removeJobFromPSBySignal(queueIdx);
+                return removeJobFromPSBySignal(queueIdx, targetClass);
             } else if (isPreemptiveScheduling[queueIdx]) {
-                return removeJobFromPreemptiveBySignal(queueIdx);
+                return removeJobFromPreemptiveBySignal(queueIdx, targetClass);
             } else if (isPollingStation[queueIdx]) {
-                return removeJobFromPollingBySignal(queueIdx);
+                return removeJobFromPollingBySignal(queueIdx, targetClass);
             } else {
-                return removeJobFromStandardQueueBySignalWithPolicy(queueIdx, policy);
+                return removeJobFromStandardQueueBySignalWithPolicy(queueIdx, policy, targetClass);
             }
         }
 
@@ -12593,9 +17204,26 @@ public final class Solver_ssj {
          * Removes a job from a standard queue using the specified policy.
          */
         private int removeJobFromStandardQueueBySignalWithPolicy(int queueIdx,
-                                                                 RemovalPolicy policy) {
-            int waitingCount = waitQueues[queueIdx].size();
-            int inServiceCount = customersInService[queueIdx];
+                                                                 RemovalPolicy policy,
+                                                                 int targetClass) {
+            List<Customer> waitList = new ArrayList<Customer>(waitQueues[queueIdx]);
+            List<Integer> eligWaitIdx = new ArrayList<Integer>();
+            for (int i = 0; i < waitList.size(); i++) {
+                if (targetClass < 0 || waitList.get(i).classId == targetClass) {
+                    eligWaitIdx.add(i);
+                }
+            }
+            List<Integer> eligSrvIds = new ArrayList<Integer>();
+            for (int sid = 0; sid < numServers[queueIdx]; sid++) {
+                if (serverBusy[queueIdx][sid]) {
+                    InServiceJob j = inServiceJobs.get(new IntPair(queueIdx, sid));
+                    if (j != null && (targetClass < 0 || j.customer.classId == targetClass)) {
+                        eligSrvIds.add(sid);
+                    }
+                }
+            }
+            int waitingCount = eligWaitIdx.size();
+            int inServiceCount = eligSrvIds.size();
             int totalJobs = waitingCount + inServiceCount;
 
             if (totalJobs == 0) return -1;
@@ -12605,21 +17233,59 @@ public final class Solver_ssj {
                 if (victimIdx < 0) victimIdx = 0;
                 if (victimIdx > totalJobs - 1) victimIdx = totalJobs - 1;
                 if (victimIdx < waitingCount) {
-                    return removeFromWaitingQueue(queueIdx, victimIdx);
+                    return removeFromWaitingQueue(queueIdx, eligWaitIdx.get(victimIdx));
                 } else {
-                    return removeFromInService(queueIdx, victimIdx - waitingCount);
+                    return removeFromInServiceById(queueIdx, eligSrvIds.get(victimIdx - waitingCount));
                 }
             } else if (policy == RemovalPolicy.FCFS) {
                 if (waitingCount > 0) {
-                    return removeFromWaitingQueueOldest(queueIdx);
+                    int oldestIdx = eligWaitIdx.get(0);
+                    double oldestTime = waitList.get(oldestIdx).queueArrivalTime;
+                    for (int k = 1; k < waitingCount; k++) {
+                        int idx = eligWaitIdx.get(k);
+                        if (waitList.get(idx).queueArrivalTime < oldestTime) {
+                            oldestTime = waitList.get(idx).queueArrivalTime;
+                            oldestIdx = idx;
+                        }
+                    }
+                    return removeFromWaitingQueue(queueIdx, oldestIdx);
                 } else {
-                    return removeFromInServiceOldest(queueIdx);
+                    int oldestSid = eligSrvIds.get(0);
+                    double oldestTime = inServiceJobs.get(new IntPair(queueIdx, oldestSid)).customer.systemArrivalTime;
+                    for (int k = 1; k < inServiceCount; k++) {
+                        int sid = eligSrvIds.get(k);
+                        double t = inServiceJobs.get(new IntPair(queueIdx, sid)).customer.systemArrivalTime;
+                        if (t < oldestTime) {
+                            oldestTime = t;
+                            oldestSid = sid;
+                        }
+                    }
+                    return removeFromInServiceById(queueIdx, oldestSid);
                 }
             } else if (policy == RemovalPolicy.LCFS) {
                 if (waitingCount > 0) {
-                    return removeFromWaitingQueueNewest(queueIdx);
+                    int newestIdx = eligWaitIdx.get(0);
+                    double newestTime = waitList.get(newestIdx).queueArrivalTime;
+                    for (int k = 1; k < waitingCount; k++) {
+                        int idx = eligWaitIdx.get(k);
+                        if (waitList.get(idx).queueArrivalTime > newestTime) {
+                            newestTime = waitList.get(idx).queueArrivalTime;
+                            newestIdx = idx;
+                        }
+                    }
+                    return removeFromWaitingQueue(queueIdx, newestIdx);
                 } else {
-                    return removeFromInServiceNewest(queueIdx);
+                    int newestSid = eligSrvIds.get(0);
+                    double newestTime = inServiceJobs.get(new IntPair(queueIdx, newestSid)).customer.systemArrivalTime;
+                    for (int k = 1; k < inServiceCount; k++) {
+                        int sid = eligSrvIds.get(k);
+                        double t = inServiceJobs.get(new IntPair(queueIdx, sid)).customer.systemArrivalTime;
+                        if (t > newestTime) {
+                            newestTime = t;
+                            newestSid = sid;
+                        }
+                    }
+                    return removeFromInServiceById(queueIdx, newestSid);
                 }
             }
             return -1;
@@ -12725,6 +17391,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -12743,14 +17410,15 @@ public final class Solver_ssj {
 
             // Start service for next customer in queue (if any)
             if (!waitQueues[queueIdx].isEmpty()) {
-                Customer nextCustomer = waitQueues[queueIdx].poll();
+                Customer nextCustomer = pollServableWaiting(queueIdx);
                 int nextClassId = nextCustomer.classId;
 
                 cancelRenegingIfScheduled(queueIdx, nextCustomer);
 
                 ServerSelection serverSelection = findFreeServerForClass(queueIdx, nextClassId);
                 if (serverSelection.serverId >= 0) {
-                    markServerBusy(queueIdx, serverSelection.serverId, serverSelection.serverTypeId);
+                    markServerBusy(queueIdx, serverSelection.serverId,
+                            serverSelection.serverTypeId, nextClassId);
                     customersInService[queueIdx]++;
                     nextCustomer.assignedServerType = serverSelection.serverTypeId;
 
@@ -12758,12 +17426,7 @@ public final class Solver_ssj {
                     currentBusyServers[queueIdx][nextClassId]++;
 
                     double serviceTime;
-                    if (nextCustomer.serviceTime > 0) {
-                        serviceTime = nextCustomer.serviceTime;
-                    } else {
-                        serviceTime = generateHeteroServiceTime(queueIdx, nextClassId,
-                                serverSelection.serverTypeId);
-                    }
+                    serviceTime = serviceTimeOnServer(queueIdx, nextCustomer, serverSelection.serverTypeId);
                     Event departureEvent = new Departure(queueIdx, serverSelection.serverId,
                             nextCustomer);
                     departureEvent.schedule(serviceWallDelay(queueIdx, nextClassId, serviceTime));
@@ -12813,6 +17476,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -12853,6 +17517,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -12871,14 +17536,15 @@ public final class Solver_ssj {
 
             // Start service for next customer in queue (if any)
             if (!waitQueues[queueIdx].isEmpty()) {
-                Customer nextCustomer = waitQueues[queueIdx].poll();
+                Customer nextCustomer = pollServableWaiting(queueIdx);
                 int nextClassId = nextCustomer.classId;
 
                 cancelRenegingIfScheduled(queueIdx, nextCustomer);
 
                 ServerSelection serverSelection = findFreeServerForClass(queueIdx, nextClassId);
                 if (serverSelection.serverId >= 0) {
-                    markServerBusy(queueIdx, serverSelection.serverId, serverSelection.serverTypeId);
+                    markServerBusy(queueIdx, serverSelection.serverId,
+                            serverSelection.serverTypeId, nextClassId);
                     customersInService[queueIdx]++;
                     nextCustomer.assignedServerType = serverSelection.serverTypeId;
 
@@ -12886,12 +17552,7 @@ public final class Solver_ssj {
                     currentBusyServers[queueIdx][nextClassId]++;
 
                     double serviceTime;
-                    if (nextCustomer.serviceTime > 0) {
-                        serviceTime = nextCustomer.serviceTime;
-                    } else {
-                        serviceTime = generateHeteroServiceTime(queueIdx, nextClassId,
-                                serverSelection.serverTypeId);
-                    }
+                    serviceTime = serviceTimeOnServer(queueIdx, nextCustomer, serverSelection.serverTypeId);
                     Event departureEvent = new Departure(queueIdx, serverSelection.serverId,
                             nextCustomer);
                     departureEvent.schedule(serviceWallDelay(queueIdx, nextClassId, serviceTime));
@@ -12909,14 +17570,27 @@ public final class Solver_ssj {
          * Removes a random job from a PS (Processor Sharing) queue.
          */
         private int removeJobFromPSBySignal(int queueIdx) {
+            return removeJobFromPSBySignal(queueIdx, -1);
+        }
+
+        private int removeJobFromPSBySignal(int queueIdx, int targetClass) {
             List<PSCustomer> jobs = psJobsInService[queueIdx];
             if (jobs.isEmpty()) return -1;
 
+            List<Integer> elig = new ArrayList<Integer>();
+            for (int i = 0; i < jobs.size(); i++) {
+                if (targetClass < 0 || jobs.get(i).classId == targetClass) {
+                    elig.add(i);
+                }
+            }
+            if (elig.isEmpty()) return -1;
+
             updatePSRemainingWork(queueIdx, ssjSim.time());
 
-            int victimIdx = (int) (siroRng.nextDouble() * jobs.size());
-            if (victimIdx < 0) victimIdx = 0;
-            if (victimIdx > jobs.size() - 1) victimIdx = jobs.size() - 1;
+            int pick = (int) (siroRng.nextDouble() * elig.size());
+            if (pick < 0) pick = 0;
+            if (pick > elig.size() - 1) pick = elig.size() - 1;
+            int victimIdx = elig.get(pick);
             PSCustomer victim = jobs.get(victimIdx);
 
             if (victim.scheduledDepartureEvent != null) {
@@ -12929,6 +17603,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -12950,9 +17625,14 @@ public final class Solver_ssj {
          * Removes a random job from a Delay node (infinite servers).
          */
         private int removeJobFromDelayBySignal(int queueIdx) {
+            return removeJobFromDelayBySignal(queueIdx, -1);
+        }
+
+        private int removeJobFromDelayBySignal(int queueIdx, int targetClass) {
             List<Map.Entry<Long, DelayJob>> queueDelayJobs = new ArrayList<Map.Entry<Long, DelayJob>>();
             for (Map.Entry<Long, DelayJob> entry : delayJobs.entrySet()) {
-                if (entry.getValue().queueIdx == queueIdx) {
+                if (entry.getValue().queueIdx == queueIdx
+                        && (targetClass < 0 || entry.getValue().customer.classId == targetClass)) {
                     queueDelayJobs.add(entry);
                 }
             }
@@ -12972,6 +17652,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -12994,12 +17675,25 @@ public final class Solver_ssj {
          * Removes a random job from a preemptive LCFS queue.
          */
         private int removeJobFromPreemptiveBySignal(int queueIdx) {
+            return removeJobFromPreemptiveBySignal(queueIdx, -1);
+        }
+
+        private int removeJobFromPreemptiveBySignal(int queueIdx, int targetClass) {
             List<PreemptiveCustomer> jobs = preemptiveJobsInService[queueIdx];
             if (jobs.isEmpty()) return -1;
 
-            int victimIdx = (int) (siroRng.nextDouble() * jobs.size());
-            if (victimIdx < 0) victimIdx = 0;
-            if (victimIdx > jobs.size() - 1) victimIdx = jobs.size() - 1;
+            List<Integer> elig = new ArrayList<Integer>();
+            for (int i = 0; i < jobs.size(); i++) {
+                if (targetClass < 0 || jobs.get(i).classId == targetClass) {
+                    elig.add(i);
+                }
+            }
+            if (elig.isEmpty()) return -1;
+
+            int pick = (int) (siroRng.nextDouble() * elig.size());
+            if (pick < 0) pick = 0;
+            if (pick > elig.size() - 1) pick = elig.size() - 1;
+            int victimIdx = elig.get(pick);
             PreemptiveCustomer victim = jobs.get(victimIdx);
 
             if (victim.scheduledDepartureEvent != null) {
@@ -13012,6 +17706,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -13035,10 +17730,15 @@ public final class Solver_ssj {
          * Removes a random job from a polling queue.
          */
         private int removeJobFromPollingBySignal(int queueIdx) {
-            // Collect all jobs across all class queues
+            return removeJobFromPollingBySignal(queueIdx, -1);
+        }
+
+        private int removeJobFromPollingBySignal(int queueIdx, int targetClass) {
+            // Collect all eligible jobs across class queues
             List<int[]> allClassIdxs = new ArrayList<int[]>();
             List<Customer> allJobs = new ArrayList<Customer>();
             for (int k = 0; k < numClasses; k++) {
+                if (targetClass >= 0 && k != targetClass) continue;
                 for (Customer customer : pollingQueues[queueIdx][k]) {
                     allClassIdxs.add(new int[] { k });
                     allJobs.add(customer);
@@ -13057,6 +17757,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -13070,10 +17771,6 @@ public final class Solver_ssj {
             return classId;
         }
 
-        /**
-         * Routes a signal to its next destination after processing at the
-         * current node.
-         */
         /**
          * Job id to give a customer entering class destClassId while carrying
          * inherited. A class that expects a reply starts a new synchronous
@@ -13195,30 +17892,36 @@ public final class Solver_ssj {
             long jobId = mintCallJobId(spawnCls, -1L, -1);
             Customer spawned = new Customer(spawnCls, classPrio[spawnCls], now, now,
                     siroRng.nextDouble(), -1.0, jobId, Double.POSITIVE_INFINITY, -1, null);
+            spawned.entryClass = spawnCls;
             logEvent("SPAWN", serviceStations.get(queueIdx), spawnCls,
                     currentQueueLength[queueIdx][spawnCls], 0);
             if (inherited != null) {
                 ForkedJob nextFork = new ForkedJob(inherited.forkJobId, inherited.parentJobId,
                         spawnCls, inherited.priority, inherited.systemArrivalTime,
                         now, inherited.randomRank);
+                nextFork.entryClass = inherited.entryClass;
                 arriveAtQueueForked(queueIdx, spawned, nextFork);
             } else {
                 arriveAtQueue(queueIdx, spawned);
             }
         }
 
+        /**
+         * Routes a signal to its next destination after processing at the
+         * current node.
+         */
         private void routeSignalToNextDestination(int queueIdx, int signalClassId,
-                                                  double systemArrivalTime) {
-            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, -1L);
+                                                  double systemArrivalTime, int entryClass) {
+            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, entryClass, -1L);
         }
 
         private void routeSignalToNextDestination(int queueIdx, int signalClassId,
-                                                  double systemArrivalTime, long carriedJobId) {
-            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, carriedJobId, null);
+                                                  double systemArrivalTime, int entryClass, long carriedJobId) {
+            routeSignalToNextDestination(queueIdx, signalClassId, systemArrivalTime, entryClass, carriedJobId, null);
         }
 
         private void routeSignalToNextDestination(int queueIdx, int signalClassId,
-                                                  double systemArrivalTime, long carriedJobId,
+                                                  double systemArrivalTime, int entryClass, long carriedJobId,
                                                   ForkedJob carriedFork) {
             int currentNode = serviceNodes.get(queueIdx).intValue();
             RoutingResult routingResult = selectDestination(currentNode, signalClassId);
@@ -13232,51 +17935,70 @@ public final class Solver_ssj {
             if (sinkNodes.contains(Integer.valueOf(destNode))) {
                 if (warmupDone) {
                     double respTime = ssjSim.time() - systemArrivalTime;
-                    systemResponseTimeTally[signalClassId].add(respTime);
-                    systemCompletedCustomers[signalClassId]++;
+                    systemResponseTimeTally[entryOf(entryClass, signalClassId)].add(respTime);
+                    countSystemCompletion(entryOf(entryClass, signalClassId));
                 }
                 return;
             }
             if (forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, destClassId, systemArrivalTime);
+                // A signal carrying a fork identity is the return leg of a
+                // sibling: the inner Fork must hand that identity back on its
+                // release, as at every departure site, or the outer Join never
+                // sees this sibling again.
+                pendingOuterForkedJob = carriedFork;
+                handleForkArrival(destNode, parentJobId, destClassId, systemArrivalTime, entryClass);
                 return;
             }
             // Route to next queue
             int nextQueueIdx = serviceNodes.indexOf(Integer.valueOf(destNode));
             if (nextQueueIdx >= 0) {
                 if (isNegativeSignal[destClassId] || isCatastropheSignal[destClassId]) {
-                    handleNegativeSignalArrival(nextQueueIdx, destClassId, systemArrivalTime);
+                    handleNegativeSignalArrival(nextQueueIdx, destClassId, systemArrivalTime, entryClass);
                 } else if (hasReplySignals && isReplySignal[destClassId]) {
                     // A reply that itself class-switches into another reply is
                     // the return leg of a nested call: it must unblock the
                     // outer caller rather than queue there as a customer.
-                    handleReplySignalArrival(nextQueueIdx, destClassId, carriedJobId, systemArrivalTime, carriedFork);
+                    handleReplySignalArrival(nextQueueIdx, destClassId, carriedJobId, systemArrivalTime, entryClass, carriedFork);
                 } else {
-                    long jobId = mintCallJobId(destClassId, carriedJobId, signalClassId);
-                    Customer customer = new Customer(
-                            destClassId, classPrio[destClassId],
-                            systemArrivalTime, ssjSim.time(),
-                            siroRng.nextDouble(),
-                            -1.0, jobId,
-                            Double.POSITIVE_INFINITY, -1, null);
-                    if (carriedFork != null) {
-                        // The signal was the return leg of a fork branch: the
-                        // continuation must reach the Join as a forked task or
-                        // the siblings are never matched.
-                        ForkedJob nextFork = new ForkedJob(
-                                carriedFork.forkJobId,
-                                carriedFork.parentJobId,
-                                destClassId,
-                                carriedFork.priority,
-                                carriedFork.systemArrivalTime,
-                                ssjSim.time(),
-                                carriedFork.randomRank);
-                        arriveAtQueueForked(nextQueueIdx, customer, nextFork);
-                    } else {
-                        arriveAtQueue(nextQueueIdx, customer);
-                    }
+                    arriveSignalAsCustomer(nextQueueIdx, destClassId, systemArrivalTime, entryClass, carriedJobId,
+                            signalClassId, carriedFork);
                 }
+            }
+        }
+
+        /**
+         * A signal's onward leg arriving at a service node as an ordinary
+         * customer of class destClassId, carrying the call id it inherited
+         * (minted afresh when destClassId itself issues a call) and, for the
+         * return leg of a fork branch, its fork identity.
+         */
+        private void arriveSignalAsCustomer(int nextQueueIdx, int destClassId, double systemArrivalTime, int entryClass,
+                                            long carriedJobId, int signalClassId, ForkedJob carriedFork) {
+            long jobId = mintCallJobId(destClassId, carriedJobId, signalClassId);
+            Customer customer = new Customer(
+                    destClassId, classPrio[destClassId],
+                    systemArrivalTime, ssjSim.time(),
+                    siroRng.nextDouble(),
+                    -1.0, jobId,
+                    Double.POSITIVE_INFINITY, -1, null);
+            customer.entryClass = entryClass;
+            if (carriedFork != null) {
+                // The signal was the return leg of a fork branch: the
+                // continuation must reach the Join as a forked task or
+                // the siblings are never matched.
+                ForkedJob nextFork = new ForkedJob(
+                        carriedFork.forkJobId,
+                        carriedFork.parentJobId,
+                        destClassId,
+                        carriedFork.priority,
+                        carriedFork.systemArrivalTime,
+                        ssjSim.time(),
+                        carriedFork.randomRank);
+                nextFork.entryClass = carriedFork.entryClass;
+                arriveAtQueueForked(nextQueueIdx, customer, nextFork);
+            } else {
+                arriveAtQueue(nextQueueIdx, customer);
             }
         }
 
@@ -13291,6 +18013,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -13305,7 +18028,17 @@ public final class Solver_ssj {
                 maxQueueLengthReached = totalAtStation;
             }
 
-            if (isSizeBasedPreemptiveScheduling(strategy)) {
+            if (strategy == SchedStrategy.RR) {
+                // Round robin: an arrival never preempts; it is served on a free
+                // server or joins the tail of the FCFS buffer.
+                ServerSelection serverSelection = findFreeServerForClass(queueIdx, classId);
+                if (serverSelection.serverId >= 0) {
+                    startPreemptiveService(queueIdx, customer, serverSelection.serverId,
+                            serverSelection.serverTypeId);
+                } else {
+                    waitQueues[queueIdx].add(customer);
+                }
+            } else if (isSizeBasedPreemptiveScheduling(strategy)) {
                 customer.serviceTime = generateServiceTime(queueIdx, classId);
 
                 boolean shouldPreempt = shouldPreemptForSizeBasedPolicy(queueIdx, customer, strategy);
@@ -13470,8 +18203,21 @@ public final class Solver_ssj {
         /**
          * Determines if an arriving customer should preempt a currently
          * serving job under FCFS preemptive scheduling.
+         *
+         * PLAIN FCFS-PR/PI NEVER PREEMPT. Preemption under the FCFS families is a
+         * PRIORITY act: the base rule serves in ARRIVAL ORDER, and the plain
+         * variants declare no priorities at all, so every class sits in one group
+         * and the arrival can only wait. Only FCFSPRPRIO/FCFSPIPRIO preempt, and
+         * only a STRICTLY lower-priority job (a larger `priority` value; LINE
+         * orders priorities ascending). LCFS-PR/PI is the opposite case and
+         * preempts unconditionally, because it keeps the NEWEST job in service.
          */
         private boolean shouldPreemptForFCFS(int queueIdx, Customer arrivingCustomer) {
+            SchedStrategy strategy = schedStrategies[queueIdx];
+            if (strategy == SchedStrategy.FCFSPR || strategy == SchedStrategy.FCFSPI) {
+                return false;
+            }
+
             ServerSelection serverSelection = findFreeServerForClass(queueIdx, arrivingCustomer.classId);
             if (serverSelection.serverId >= 0) return false;
 
@@ -13613,21 +18359,20 @@ public final class Solver_ssj {
             double currentTime = ssjSim.time();
 
             if (isSRPTScheduling(strategy)) {
-                PreemptiveCustomer jobWithMostWork = null;
-                double mostWork = -Double.MAX_VALUE;
-                for (PreemptiveCustomer it : jobsInService) {
-                    double key = it.remainingServiceWork - serviceWorkBetween(queueIdx, it.classId, it.serviceStartTime, currentTime);
-                    if (key > mostWork) {
-                        mostWork = key;
-                        jobWithMostWork = it;
-                    }
+                PreemptiveCustomer worst = srptLastInService(queueIdx, strategy, currentTime);
+                if (worst == null) {
+                    return false;
                 }
-                if (jobWithMostWork != null) {
-                    double currentRemaining = jobWithMostWork.remainingServiceWork
-                            - serviceWorkBetween(queueIdx, jobWithMostWork.classId, jobWithMostWork.serviceStartTime, currentTime);
-                    return arrivingCustomer.serviceTime < currentRemaining;
+                // SRPTPRIO ranks by class priority first (a lower value is a higher
+                // priority, as in the waiting-room comparator), then by remaining
+                // work: a higher-priority arrival displaces a lower-priority job
+                // whatever their sizes, which is what makes it a priority policy.
+                if (strategy == SchedStrategy.SRPTPRIO && arrivingCustomer.priority != worst.priority) {
+                    return arrivingCustomer.priority < worst.priority;
                 }
-                return false;
+                double currentRemaining = worst.remainingServiceWork
+                        - serviceWorkBetween(queueIdx, worst.classId, worst.serviceStartTime, currentTime);
+                return arrivingCustomer.serviceTime < currentRemaining;
             }
             if (isPSJFScheduling(strategy)) {
                 PreemptiveCustomer jobWithLargestOriginal = null;
@@ -13708,6 +18453,32 @@ public final class Solver_ssj {
         /**
          * Finds the job to preempt for size-based preemptive policies.
          */
+        /**
+         * The job in service that SRPT (or SRPTPRIO) ranks LAST, i.e. the one an
+         * arrival would displace: the most remaining work, and under SRPTPRIO the
+         * lowest priority (largest value) first.
+         */
+        private PreemptiveCustomer srptLastInService(int queueIdx, SchedStrategy strategy, double currentTime) {
+            PreemptiveCustomer worst = null;
+            double worstWork = -Double.MAX_VALUE;
+            for (PreemptiveCustomer it : preemptiveJobsInService[queueIdx]) {
+                double work = it.remainingServiceWork - serviceWorkBetween(queueIdx, it.classId, it.serviceStartTime, currentTime);
+                boolean later;
+                if (worst == null) {
+                    later = true;
+                } else if (strategy == SchedStrategy.SRPTPRIO && it.priority != worst.priority) {
+                    later = it.priority > worst.priority;
+                } else {
+                    later = work > worstWork;
+                }
+                if (later) {
+                    worst = it;
+                    worstWork = work;
+                }
+            }
+            return worst;
+        }
+
         private PreemptiveCustomer findJobToPreemptForSizeBasedPolicy(int queueIdx,
                                                                       Customer arrivingCustomer,
                                                                       SchedStrategy strategy) {
@@ -13715,16 +18486,7 @@ public final class Solver_ssj {
             double currentTime = ssjSim.time();
 
             if (isSRPTScheduling(strategy)) {
-                PreemptiveCustomer best = null;
-                double bestKey = -Double.MAX_VALUE;
-                for (PreemptiveCustomer it : jobsInService) {
-                    double key = it.remainingServiceWork - serviceWorkBetween(queueIdx, it.classId, it.serviceStartTime, currentTime);
-                    if (key > bestKey) {
-                        bestKey = key;
-                        best = it;
-                    }
-                }
-                return best;
+                return srptLastInService(queueIdx, strategy, currentTime);
             }
             if (isPSJFScheduling(strategy)) {
                 PreemptiveCustomer best = null;
@@ -13787,13 +18549,7 @@ public final class Solver_ssj {
             return null;
         }
 
-        // ==================== Forward-reference stubs (PART 7+) ====================
-        //
-        // The following methods/classes are called from the routing/preemptive
-        // code above but are translated in subsequent chunks (Kotlin lines
-        // 9000+).
-
-        /** Forward stub — Kotlin line 11984. */
+        /** A server chosen for a job: its slot and the pool (type) it belongs to. */
         private static final class ServerSelection {
             final int serverId;
             final int serverTypeId;
@@ -13803,13 +18559,71 @@ public final class Solver_ssj {
             }
         }
 
-        /** Body translated in PART 8 (see {@link #findFreeServerForClassImpl(int, int)}). */
+        /** See {@link #findFreeServerForClassImpl(int, int)}. */
         private ServerSelection findFreeServerForClass(int queueIdx, int classId) {
             return findFreeServerForClassImpl(queueIdx, classId);
         }
 
-        /** Marks a server as busy and updates heterogeneous tracking. Kotlin line 12170. */
-        private void markServerBusy(int queueIdx, int serverId, int typeId) {
+        /**
+         * Removes the waiting job a freed server takes next.
+         *
+         * <p>At a station with heterogeneous server pools this is the FIRST job, in the
+         * station's service order, that a free compatible server can take: a server does
+         * not skip the queue, it skips the jobs its pool cannot serve, and the jobs it
+         * skips keep their places. Taking the head and handing it back when its class
+         * has no free pool would leave the freed server idle behind a job it cannot
+         * serve, which is head-of-line blocking rather than a pool. Elsewhere, and when
+         * no waiting job is servable, this is the head, so the callers' existing
+         * put-back path is unchanged.</p>
+         */
+        private Customer pollServableWaiting(int queueIdx) {
+            PriorityQueue<Customer> wq = waitQueues[queueIdx];
+            if (numServerTypes == null || numServerTypes[queueIdx] == 0 || wq.size() <= 1) {
+                return wq.poll();
+            }
+            Customer head = wq.peek();
+            if (!getCompatibleServerTypes(queueIdx, head.classId).isEmpty()) {
+                return wq.poll();
+            }
+            // The heap holds the discipline's order in its comparator, not in its array.
+            Customer[] order = wq.toArray(new Customer[0]);
+            Arrays.sort(order, wq.comparator());
+            for (Customer c : order) {
+                if (!getCompatibleServerTypes(queueIdx, c.classId).isEmpty()) {
+                    wq.remove(c);
+                    return c;
+                }
+            }
+            return wq.poll();
+        }
+
+        /**
+         * Service time of a job starting on a server of pool {@code typeId}.
+         *
+         * <p>A size-based discipline draws a NOMINAL size at arrival to order the waiting
+         * room; at a pooled station the duration actually served is drawn from the law of
+         * the pool that takes the job, which is only known now. A pool declaring no law of
+         * its own for the class keeps the nominal draw, as the native engine does.</p>
+         */
+        private double serviceTimeOnServer(int queueIdx, Customer customer, int typeId) {
+            int classId = customer.classId;
+            boolean poolLaw = typeId >= 0 && numServerTypes[queueIdx] > 0
+                    && heteroServiceDeclared[queueIdx][typeId][classId];
+            if (customer.serviceTime > 0 && !poolLaw) {
+                return customer.serviceTime;
+            }
+            return generateHeteroServiceTime(queueIdx, classId, typeId);
+        }
+
+        /**
+         * Marks a server as busy and updates heterogeneous tracking.
+         *
+         * <p>The class matters because a job declaring server parallelism seizes n
+         * servers rather than one: the primary slot is the one the caller names and
+         * the further n-1 are taken here, so every path that starts a service also
+         * takes the whole set. Pass -1 for a completion that belongs to no class.</p>
+         */
+        private void markServerBusy(int queueIdx, int serverId, int typeId, int classId) {
             serverBusy[queueIdx][serverId] = true;
             if (numServerTypes[queueIdx] > 0) {
                 int effectiveTypeId = (typeId >= 0) ? typeId : serverToType[queueIdx][serverId];
@@ -13818,9 +18632,12 @@ public final class Solver_ssj {
                     busyCountPerType[queueIdx][effectiveTypeId]++;
                 }
             }
+            if (hasServerParallelism && classId >= 0) {
+                seizeParallelServers(queueIdx, serverId, classId);
+            }
         }
 
-        /** Marks a server as idle and updates heterogeneous tracking. Kotlin line 12183. */
+        /** Marks a server as idle and updates heterogeneous tracking. */
         private void markServerIdle(int queueIdx, int serverId) {
             serverBusy[queueIdx][serverId] = false;
             if (numServerTypes[queueIdx] > 0
@@ -13830,17 +18647,78 @@ public final class Solver_ssj {
                     busyCountPerType[queueIdx][typeId]--;
                 }
             }
+            if (hasServerParallelism) {
+                releaseParallelServers(queueIdx, serverId);
+            }
+        }
+
+        /** Servers a class-r job occupies at this station while it is in service. */
+        private int parallelismOf(int queueIdx, int classId) {
+            if (!hasServerParallelism || classId < 0) return 1;
+            return serverParallelism[queueIdx][classId];
+        }
+
+        /** Number of idle slots at a station, the pool a seizing job draws from. */
+        private int countFreeServers(int queueIdx) {
+            int free = 0;
+            for (int i = 0; i < serverBusy[queueIdx].length; i++) {
+                if (!serverBusy[queueIdx][i]) free++;
+            }
+            return free;
+        }
+
+        /**
+         * Seizes the n-1 further servers held beside the primary one by a job that
+         * declares server parallelism, and records them against the primary so that
+         * releasing it releases the whole set.
+         *
+         * <p>The caller has already passed the admission gate in
+         * {@link #findFreeServerForClassImpl(int, int)}, which refuses a station with
+         * fewer than n idle slots, so failing to find them here is an inconsistency
+         * rather than a busy station and is reported as one. Server parallelism is
+         * refused at heterogeneous pools, so the seized slots carry no type
+         * bookkeeping.</p>
+         */
+        private void seizeParallelServers(int queueIdx, int serverId, int classId) {
+            int need = serverParallelism[queueIdx][classId];
+            if (need <= 1) return;
+            int[] extras = new int[need - 1];
+            int taken = 0;
+            for (int i = 0; i < serverBusy[queueIdx].length && taken < need - 1; i++) {
+                if (i == serverId || serverBusy[queueIdx][i]) continue;
+                serverBusy[queueIdx][i] = true;
+                extras[taken++] = i;
+            }
+            if (taken < need - 1) {
+                throw new RuntimeException("LDES: station "
+                        + sn.stations.get(serviceStations.get(queueIdx)).getName()
+                        + " started a class-" + classId + " job holding " + need
+                        + " servers with only " + (taken + 1) + " free at time "
+                        + ssjSim.time() + ".");
+            }
+            parallelHeldServers[queueIdx].put(Integer.valueOf(serverId), extras);
+        }
+
+        /** Releases the servers held beside a primary one, if the job held any. */
+        private void releaseParallelServers(int queueIdx, int serverId) {
+            int[] extras = parallelHeldServers[queueIdx].remove(Integer.valueOf(serverId));
+            if (extras == null) return;
+            for (int i = 0; i < extras.length; i++) {
+                serverBusy[queueIdx][extras[i]] = false;
+            }
         }
 
         /**
          * Generates service time for heterogeneous servers.
          * Uses server-type-specific distribution if available.
          * Falls back to homogeneous generation if not heterogeneous or typeId is -1.
-         * Kotlin line 12338.
+         *
          */
         private double generateHeteroServiceTime(int queueIdx, int classId, int typeId) {
-            // If not heterogeneous or typeId is -1, use homogeneous generation
-            if (numServerTypes[queueIdx] == 0 || typeId < 0) {
+            // If not heterogeneous, typeId is -1, or the pool declares no law of its own
+            // for the class, the station's class-level law serves it (as in the C++ engine).
+            if (numServerTypes[queueIdx] == 0 || typeId < 0
+                    || !heteroServiceDeclared[queueIdx][typeId][classId]) {
                 return generateServiceTime(queueIdx, classId);
             }
 
@@ -13858,7 +18736,7 @@ public final class Solver_ssj {
             RandomVariateGen gen = heteroServiceGens[queueIdx][typeId][classId];
             if (gen != null) {
                 baseServiceTime = gen.nextDouble();
-            } else if (procType == ProcessType.MMAP) {
+            } else if (ProcessType.isMarkedStationary(procType)) {
                 // Use mmap_sample for MMAP distributions
                 MatrixCell proc = heteroServiceProc[queueIdx][typeId][classId];
                 Random rng = heteroServiceRng[queueIdx][typeId][classId];
@@ -13938,16 +18816,19 @@ public final class Solver_ssj {
                 }
             }
 
+            // Apply the global (Whittle) dependence, as the homogeneous generator does:
+            // a pooled station is scaled by phi exactly like a single-server one.
+            if (hasGd && !isPSScheduling(schedStrategies[queueIdx])) {
+                double gdFactor = gdSpeed(queueIdx, classId);
+                if (gdFactor > 1e-10) {
+                    baseServiceTime /= gdFactor;
+                }
+            }
+
             baseServiceTime = resolveZeroAtom(baseServiceTime, procType,
                     "service time at station " + queueIdx + " class " + classId);
             baseServiceTime = slotSnap(baseServiceTime, "service time at station "
                     + queueIdx + " class " + classId);
-
-            // Track sample for control variates if enabled and after warmup
-            if (useControlVariates && warmupDone && baseServiceTime > 0) {
-                serviceSampleSum[queueIdx][classId] += baseServiceTime;
-                serviceSampleCount[queueIdx][classId]++;
-            }
 
             return baseServiceTime;
         }
@@ -13955,7 +18836,7 @@ public final class Solver_ssj {
         /**
          * Initiates server setup (cold start) phase.
          * The server transitions to SETUP state and schedules a SetupCompletion event.
-         * Kotlin line 12509.
+         *
          */
         private void startServerSetup(int queueIdx, int serverId, int classId) {
             // Update server state to SETUP
@@ -13984,7 +18865,7 @@ public final class Solver_ssj {
         /**
          * Cancels an ongoing delayoff phase and returns the server to ACTIVE state.
          * This happens when a job arrives while the server is in the delayoff phase.
-         * Kotlin line 12573.
+         *
          */
         private void cancelDelayoff(int queueIdx, int serverId) {
             // Cancel the pending delayoff event
@@ -14013,7 +18894,7 @@ public final class Solver_ssj {
         /**
          * Starts service for a customer on a specific server.
          * Updates statistics and schedules a departure event.
-         * Kotlin line 12604.
+         *
          */
         private void startService(int queueIdx, int serverId, Customer customer, int serverTypeId) {
             int classId = customer.classId;
@@ -14022,7 +18903,7 @@ public final class Solver_ssj {
             cancelRenegingIfScheduled(queueIdx, customer);
 
             // Mark server as busy (with heterogeneous tracking)
-            markServerBusy(queueIdx, serverId, serverTypeId);
+            markServerBusy(queueIdx, serverId, serverTypeId, classId);
             customersInService[queueIdx]++;
 
             // Store assigned server type on customer
@@ -14035,20 +18916,15 @@ public final class Solver_ssj {
 
             // Generate or use existing service time (heterogeneous-aware)
             double serviceTime;
-            if (customer.serviceTime > 0) {
-                serviceTime = customer.serviceTime;
-            } else {
-                serviceTime = generateHeteroServiceTime(queueIdx, classId, serverTypeId);
-            }
+            serviceTime = serviceTimeOnServer(queueIdx, customer, serverTypeId);
 
             // Schedule departure event
             Departure departureEvent = new Departure(queueIdx, serverId, customer);
             departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
 
             // Track class-dependent departure for dynamic re-scaling
-            if ((hasCd || hasLld) && sdDepartureEvents != null) {
-                sdDepartureEvents[queueIdx].put(serverId, departureEvent);
-                sdInServiceCustomers[queueIdx].put(serverId, customer);
+            if (hasSd && sdDepartureEvents != null) {
+                trackSdDeparture(queueIdx, serverId, departureEvent, customer, serverTypeId);
             }
 
             // Track for signal-based removal (G-networks)
@@ -14058,9 +18934,9 @@ public final class Solver_ssj {
             }
         }
 
-        /** Departure event for a Queue (FCFS-family). Kotlin line 10378.
-         *  Body translated in PART 8 (see {@link #departureActions(int, int, Customer)}). */
-        private final class Departure extends SimEvent {
+        /** Departure event for a Queue (FCFS-family).
+         *  See {@link #departureActions(int, int, Customer)}. */
+        private final class Departure extends ServiceCompletionEvent {
             final int queueIdx;
             final int serverId;
             final Customer customer;
@@ -14069,10 +18945,26 @@ public final class Solver_ssj {
                 this.queueIdx = queueIdx;
                 this.serverId = serverId;
                 this.customer = customer;
+                if (trackServiceStart) {
+                    trackedService.put(customer, new TrackedService(queueIdx, this, ssjSim.time()));
+                }
+            }
+
+            @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
+            }
+
+            @Override
+            int breakdownClassId() {
+                return customer.classId;
             }
 
             @Override
             public void actions() {
+                if (trackServiceStart) {
+                    logTrackedDeparture(queueIdx, customer);
+                }
                 departureActions(queueIdx, serverId, customer);
             }
         }
@@ -14084,13 +18976,23 @@ public final class Solver_ssj {
          * instant (partial-batch truncation). If jobs remain the clock is
          * re-armed; otherwise the server idles until the next arrival.
          */
-        private final class BatchServiceDeparture extends SimEvent {
+        private final class BatchServiceDeparture extends ServiceCompletionEvent {
             final int queueIdx;
             final int classId;
 
             BatchServiceDeparture(int queueIdx, int classId) {
                 this.queueIdx = queueIdx;
                 this.classId = classId;
+            }
+
+            @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
+            }
+
+            @Override
+            int breakdownClassId() {
+                return classId;
             }
 
             @Override
@@ -14112,7 +19014,7 @@ public final class Solver_ssj {
             // arriveAtQueue before this call; == number present for a
             // single-class station.
             if (currentQueueLength[queueIdx][classId] == 1) {
-                markServerBusy(queueIdx, 0, -1);
+                markServerBusy(queueIdx, 0, -1, classId);
                 customersInService[queueIdx] = 1;
                 updateBusyStats(queueIdx, classId);
                 currentBusyServers[queueIdx][classId] = 1;
@@ -14122,13 +19024,37 @@ public final class Solver_ssj {
         }
 
         /** Draws the next (inter-firing time, batch size) pair from the station's
-         *  BMSP clock, retaining the modulating phase, and schedules the firing. */
+         *  BMSP clock, retaining the modulating phase, and schedules the firing.
+         *
+         *  <p>Two clocks answer here. A BMAP draws from its stationary sampler; a BMMAPt
+         *  walks its matrix schedule in WALL-CLOCK time from the instant the clock is armed,
+         *  which is the same convention an MMAPt service uses and is exact because a bulk
+         *  server is single-class FCFS and therefore fires continuously while non-empty. The
+         *  mark the walk returns is DISCARDED: a completion drives no class switch. */
         private void scheduleNextBatchService(int queueIdx, int classId) {
-            jline.api.mam.BmapSample sample =
-                    batchServiceSampler[queueIdx].next(batchServiceRng[queueIdx]);
-            batchPendingSize[queueIdx] = sample.getBatchSize();
+            double gap;
+            if (batchServiceSchedule != null && batchServiceSchedule[queueIdx] != null) {
+                double[] step = sampleBMMAPtInterval(batchServiceSchedule[queueIdx],
+                        ssjSim.time(), batchServiceSchedulePhase[queueIdx],
+                        batchServiceRng[queueIdx]);
+                gap = step[0];
+                batchServiceSchedulePhase[queueIdx] = (int) step[1];
+                batchPendingSize[queueIdx] = (step[3] > 0) ? (int) step[3] : 1;
+                if (!(gap > 0.0)) {
+                    // A non-cyclic schedule past its horizon fires no more: leave the server
+                    // armed but idle rather than scheduling a zero-delay firing that would
+                    // spin. The jobs present stay present, which is what "the process has
+                    // stopped" means for a bulk server.
+                    return;
+                }
+            } else {
+                jline.api.mam.BmapSample sample =
+                        batchServiceSampler[queueIdx].next(batchServiceRng[queueIdx]);
+                batchPendingSize[queueIdx] = sample.getBatchSize();
+                gap = sample.getInterarrivalTime();
+            }
             new BatchServiceDeparture(queueIdx, classId)
-                    .schedule(sample.getInterarrivalTime());
+                    .schedule(gap);
         }
 
         private void batchServiceDepartureActions(int queueIdx, int classId) {
@@ -14184,6 +19110,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -14211,22 +19138,22 @@ public final class Solver_ssj {
 
             if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                 double systemResponseTime = ssjSim.time() - customer.systemArrivalTime;
-                systemResponseTimeTally[classId].add(systemResponseTime);
+                systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
                 double systemTardiness = Math.max(0.0, ssjSim.time() - customer.absoluteDeadline);
                 systemTardinessTally[classId].add(systemTardiness);
-                systemCompletedCustomers[classId]++;
+                countSystemCompletion(entryOf(customer.entryClass, classId));
                 return;
             }
             if (destNode >= 0 && (forkNodes.contains(Integer.valueOf(destNode))
                     || joinNodes.contains(Integer.valueOf(destNode)))) {
-                throw new RuntimeException("LDES: batch (BMSP) service routing to a "
+                throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "LDES: batch (BMSP) service routing to a "
                         + "Fork/Join node is not supported.");
             }
             if (destNode >= 0
                     && ((hasNegativeSignals && isNegativeSignal[destClassId])
                         || (hasReplySignals && isReplySignal[destClassId])
                         || (hasCatastropheSignals && isCatastropheSignal[destClassId]))) {
-                throw new RuntimeException("LDES: batch (BMSP) service routing to a "
+                throw new LineUnsupportedException(ErrorId.unsupported("Signal"), "LDES: batch (BMSP) service routing to a "
                         + "signal class is not supported.");
             }
             if (destNode >= 0) {
@@ -14237,13 +19164,14 @@ public final class Solver_ssj {
                             customer.systemArrivalTime, ssjSim.time(),
                             siroRng.nextDouble(), -1.0, customer.jobId,
                             customer.absoluteDeadline, -1, null);
+                    nextCustomer.entryClass = customer.entryClass;
                     arriveAtQueue(nextQueueIdx, nextCustomer);
                 }
             }
         }
 
-        /** DelayDeparture event for a Delay (infinite-server) node. Kotlin line 10958.
-         *  Body translated in PART 8 (see {@link #delayDepartureActions(int, Customer)}). */
+        /** DelayDeparture event for a Delay (infinite-server) node.
+         *  See {@link #delayDepartureActions(int, Customer)}. */
         private final class DelayDeparture extends SimEvent {
             final int queueIdx;
             final Customer customer;
@@ -14251,23 +19179,19 @@ public final class Solver_ssj {
             DelayDeparture(int queueIdx, Customer customer) {
                 this.queueIdx = queueIdx;
                 this.customer = customer;
+                if (trackServiceStart) {
+                    trackedService.put(customer, new TrackedService(queueIdx, this, ssjSim.time()));
+                }
             }
 
             @Override
             public void actions() {
+                if (trackServiceStart) {
+                    logTrackedDeparture(queueIdx, customer);
+                }
                 delayDepartureActions(queueIdx, customer);
             }
         }
-
-    // ==================== PART 7 TRANSLATION (Kotlin lines 9001-10500) ====================
-
-        /**
-         * Forwards stub: helpers from later chunks.
-         */
-        /** Forward stub — Kotlin line 11457 (handleForkArrival already declared above). */
-        /** Forward stub — Kotlin line 11606 (arriveAtQueueForked already declared above). */
-        /** Forward stub — Kotlin line 11631 (handleJoinArrival already declared above). */
-        /** Forward stub — Kotlin line 11904 (handleUnknownJoinArrival already declared above). */
 
         /** Map key (queueIdx, queueArrivalTime, randomRank) — used by
          *  forkedCustomerMap. The rank is what tells sibling tasks apart:
@@ -14275,7 +19199,7 @@ public final class Solver_ssj {
          *  entering the same station share (queueIdx, queueArrivalTime) and
          *  one would overwrite the other, losing its forked identity and
          *  stalling the Join forever.
-         *  Forward declaration; the map itself is wired up in a later chunk. */
+         *  The map itself is {@code forkedCustomerMap}. */
         private static final class IntDoubleKey {
             final int a;
             final double b;
@@ -14297,11 +19221,11 @@ public final class Solver_ssj {
             }
         }
         /** Map: (queueIdx, queueArrivalTime) -> ForkedJob.
-         *  Populated by arriveAtQueueForked (translated in later chunk). */
+         *  Populated by arriveAtQueueForked. */
         private final Map<IntDoubleKey, ForkedJob> forkedCustomerMap =
                 new HashMap<IntDoubleKey, ForkedJob>();
 
-        /** Body translated in PART 8 (see {@link #findFreeServerImpl(int)}). */
+        /** See {@link #findFreeServerImpl(int)}. */
         private int findFreeServer(int queueIdx) {
             return findFreeServerImpl(queueIdx);
         }
@@ -14336,6 +19260,7 @@ public final class Solver_ssj {
             SchedStrategy strategy = schedStrategies[queueIdx];
             if (strategy == SchedStrategy.LCFSPR || strategy == SchedStrategy.LCFSPRPRIO ||
                     strategy == SchedStrategy.FCFSPR || strategy == SchedStrategy.FCFSPRPRIO ||
+                    strategy == SchedStrategy.RR ||
                     isPSJFScheduling(strategy) || isFBScheduling(strategy) || isLRPTScheduling(strategy) ||
                     isSRPTScheduling(strategy) || isFSPScheduling(strategy)) {
                 PreemptionKey customerKey = new PreemptionKey(queueIdx,
@@ -14347,18 +19272,8 @@ public final class Solver_ssj {
                 // For Erlang distributions, extract the shape parameter (number of phases)
                 if (distType == ProcessType.ERLANG) {
                     RandomVariateGen gen = serviceGens[queueIdx][job.classId];
-                    if (gen != null) {
-                        try {
-                            // Attempt to get the shape parameter from ErlangGen using reflection
-                            // ErlangGen has a 'k' field representing the number of phases
-                            java.lang.reflect.Field kField = gen.getClass().getDeclaredField("k");
-                            kField.setAccessible(true);
-                            Object val = kField.get(gen);
-                            phaseParam = (val instanceof Number) ? ((Number) val).intValue() : null;
-                        } catch (Exception e) {
-                            // If we can't access the field, just use null
-                            phaseParam = null;
-                        }
+                    if (gen instanceof umontreal.ssj.randvar.ErlangGen) {
+                        phaseParam = ((umontreal.ssj.randvar.ErlangGen) gen).getK();
                     }
                 }
 
@@ -14380,6 +19295,7 @@ public final class Solver_ssj {
                     job.randomRank,
                     newRemainingWork  // Preserve remaining work for SRPT comparisons
             );
+            preemptedCustomer.entryClass = job.entryClass;
             waitQueues[queueIdx].add(preemptedCustomer);
 
             // Update statistics (job leaves service but stays in queue)
@@ -14409,7 +19325,7 @@ public final class Solver_ssj {
             SchedStrategy strategy = schedStrategies[queueIdx];
 
             // Mark server busy (with heterogeneous tracking)
-            markServerBusy(queueIdx, serverId, serverTypeId);
+            markServerBusy(queueIdx, serverId, serverTypeId, classId);
             customersInService[queueIdx]++;
 
             // Store assigned server type on customer
@@ -14432,6 +19348,7 @@ public final class Solver_ssj {
 
             if (savedRecord != null && (strategy == SchedStrategy.LCFSPR
                     || strategy == SchedStrategy.LCFSPRPRIO
+                    || strategy == SchedStrategy.RR
                     || strategy == SchedStrategy.FCFSPR
                     || strategy == SchedStrategy.FCFSPRPRIO
                     || isSizeBasedPreemptiveScheduling(strategy))) {
@@ -14439,7 +19356,7 @@ public final class Solver_ssj {
                 // All size-based preemptive policies and PR variants are preemptive-resume
                 // Distribution type and phase parameter are tracked for PH distributions (no correction applied)
                 serviceTime = savedRecord.remainingWork;
-                totalRequirement = savedRecord.originalTotal;  // FIXED: use original total for statistics
+                totalRequirement = savedRecord.originalTotal;  // original total, for statistics
                 remainingWork = savedRecord.remainingWork;
                 elapsedTime = savedRecord.elapsedTime;
             } else {
@@ -14482,19 +19399,99 @@ public final class Solver_ssj {
                     serverId,
                     serverTypeId,
                     customer.absoluteDeadline);
+            preemptiveCustomer.entryClass = customer.entryClass;
+
+            // Round robin: a fresh time slice at every entry into service; the job
+            // leaves on completion or is preempted when the slice expires first.
+            double wallDelay = serviceWallDelay(queueIdx, classId, serviceTime);
+            RandomVariateGen qgen = (strategy == SchedStrategy.RR && rrQuantumGens != null
+                    && rrQuantumGens[queueIdx] != null) ? rrQuantumGens[queueIdx][classId] : null;
+            double quantum = (qgen != null) ? qgen.nextDouble() : Double.POSITIVE_INFINITY;
+            if (quantum < wallDelay) {
+                RRQuantumExpiry expiryEvent = new RRQuantumExpiry(queueIdx, serverId, preemptiveCustomer);
+                expiryEvent.schedule(quantum);
+                preemptiveCustomer.scheduledDepartureEvent = expiryEvent;
+                preemptiveJobsInService[queueIdx].add(preemptiveCustomer);
+                return;
+            }
 
             // Schedule departure
             PreemptiveDeparture departureEvent = new PreemptiveDeparture(queueIdx, serverId, preemptiveCustomer);
-            departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
+            departureEvent.schedule(wallDelay);
             preemptiveCustomer.scheduledDepartureEvent = departureEvent;
 
             // Track in service
             preemptiveJobsInService[queueIdx].add(preemptiveCustomer);
         }
 
-        /** PreemptiveDeparture event for preemptive LCFS family. Kotlin line 10751.
-         *  Body translated in PART 8 (see {@link #preemptiveDepartureActions(int, int, PreemptiveCustomer)}). */
-        private final class PreemptiveDeparture extends SimEvent {
+        /**
+         * Expiry of the time slice of a job in service at a round-robin station:
+         * the job is preempted with its residual work (preemptive resume, which is
+         * the phase-kept rule of a phase-type service), rejoins the TAIL of the
+         * buffer, and the head of the buffer enters service with a fresh slice.
+         * There is no switching overhead. A job alone at the station re-enters
+         * service at once with a new slice.
+         */
+        private final class RRQuantumExpiry extends SimEvent {
+            final int queueIdx;
+            final int serverId;
+            final PreemptiveCustomer customer;
+
+            RRQuantumExpiry(int queueIdx, int serverId, PreemptiveCustomer customer) {
+                this.queueIdx = queueIdx;
+                this.serverId = serverId;
+                this.customer = customer;
+            }
+
+            @Override
+            public void actions() {
+                rrQuantumExpiryActions(queueIdx, serverId, customer);
+            }
+        }
+
+        private void rrQuantumExpiryActions(int queueIdx, int serverId, PreemptiveCustomer job) {
+            trackEvent();
+            if (!preemptiveJobsInService[queueIdx].contains(job)) {
+                return;
+            }
+            double now = ssjSim.time();
+            double elapsed = serviceWorkBetween(queueIdx, job.classId, job.serviceStartTime, now);
+            double remaining = Math.max(0.0, job.remainingServiceWork - elapsed);
+            job.elapsedServiceTime += elapsed;
+            preemptiveJobsInService[queueIdx].remove(job);
+            preemptedJobHistory.put(new PreemptionKey(queueIdx, job.systemArrivalTime, job.queueArrivalTime),
+                    new PreemptionRecord(remaining, job.totalServiceRequirement, job.elapsedServiceTime,
+                            serviceProcessType[queueIdx][job.classId], null));
+            // The response-time clock keeps the arrival instant; the buffer order
+            // key moves to now, which puts the job at the tail.
+            Customer requeued = new Customer(job.classId, job.priority, job.systemArrivalTime,
+                    job.queueArrivalTime, job.randomRank, remaining);
+            requeued.entryClass = job.entryClass;
+            requeued.orderTime = now;
+            requeued.absoluteDeadline = job.absoluteDeadline;
+            updateBusyStats(queueIdx, job.classId);
+            currentBusyServers[queueIdx][job.classId]--;
+            customersInService[queueIdx]--;
+            markServerIdle(queueIdx, serverId);
+            logEvent("PREEMPT", serviceStations.get(queueIdx), job.classId,
+                    currentQueueLength[queueIdx][job.classId],
+                    currentBusyServers[queueIdx][job.classId]);
+            waitQueues[queueIdx].add(requeued);
+            Customer next = pollServableWaiting(queueIdx);
+            if (next == null) {
+                return;
+            }
+            ServerSelection sel = findFreeServerForClass(queueIdx, next.classId);
+            if (sel.serverId >= 0) {
+                startPreemptiveService(queueIdx, next, sel.serverId, sel.serverTypeId);
+            } else {
+                waitQueues[queueIdx].add(next);
+            }
+        }
+
+        /** PreemptiveDeparture event for preemptive LCFS family.
+         *  See {@link #preemptiveDepartureActions(int, int, PreemptiveCustomer)}. */
+        private final class PreemptiveDeparture extends ServiceCompletionEvent {
             final int queueIdx;
             final int serverId;
             final PreemptiveCustomer customer;
@@ -14503,6 +19500,16 @@ public final class Solver_ssj {
                 this.queueIdx = queueIdx;
                 this.serverId = serverId;
                 this.customer = customer;
+            }
+
+            @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
+            }
+
+            @Override
+            int breakdownClassId() {
+                return customer.classId;
             }
 
             @Override
@@ -14525,6 +19532,7 @@ public final class Solver_ssj {
             // Update queue length statistics
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Track max queue length reached
             int totalAtStation = getTotalCustomersAtStation(queueIdx);
@@ -14551,7 +19559,7 @@ public final class Solver_ssj {
             // If server is idle and not in switchover, try to start service
             if (customersInService[queueIdx] == 0 && !pollingInSwitchover[queueIdx]) {
                 // Check if the current class has jobs or find next class with jobs
-                pollingTryStartService(queueIdx);
+                pollingOnArrivalIdle(queueIdx);
             }
 
             return true;
@@ -14570,10 +19578,17 @@ public final class Solver_ssj {
             // For GATED and DECREMENTING: at the start of a visit to a new class, record the
             // number of waiting jobs found at the polling instant. GATED serves exactly this
             // many; DECREMENTING serves until the count drops to one less than this value.
-            if ((type == PollingType.GATED || type == PollingType.DECREMENTING)
+            if ((type == PollingType.GATED || type == PollingType.GLIMITED || type == PollingType.DECREMENTING)
                     && pollingJobsServedInRound[queueIdx] == 0) {
                 int currentClass0 = pollingCurrentClass[queueIdx];
                 pollingGateSize[queueIdx] = pollingQueues[queueIdx][currentClass0].size();
+            }
+
+            // A non-preemptive visit timer that expired during the last service
+            // ends the visit at that completion, whatever the discipline.
+            if (pollingExt[queueIdx] && pollingTimerExpired[queueIdx]) {
+                pollingInitiateSwitchover(queueIdx);
+                return;
             }
 
             // Try to get a job from the current class
@@ -14607,6 +19622,12 @@ public final class Solver_ssj {
                     int served = pollingJobsServedInRound[queueIdx];
                     return queueSize > 0 && served < gateSize;
                 }
+                case GLIMITED: {
+                    // G-limited: at most K of the jobs found at the polling instant
+                    int gateSize = Math.min(pollingK[queueIdx], pollingGateSize[queueIdx]);
+                    int served = pollingJobsServedInRound[queueIdx];
+                    return queueSize > 0 && served < gateSize;
+                }
                 case KLIMITED: {
                     int k = pollingK[queueIdx];
                     int served = pollingJobsServedInRound[queueIdx];
@@ -14636,7 +19657,7 @@ public final class Solver_ssj {
             int serverTypeId = serverSelection.serverTypeId;
 
             // Mark server busy with heterogeneous tracking
-            markServerBusy(queueIdx, serverId, serverTypeId);
+            markServerBusy(queueIdx, serverId, serverTypeId, classId);
             customersInService[queueIdx]++;
             customer.assignedServerType = serverTypeId;
 
@@ -14646,13 +19667,23 @@ public final class Solver_ssj {
 
             // Generate and schedule service time (heterogeneous-aware)
             double serviceTime = generateHeteroServiceTime(queueIdx, classId, serverTypeId);
-            new PollingDeparture(queueIdx, customer).schedule(serviceWallDelay(queueIdx, classId, serviceTime));
+            PollingDeparture dep = new PollingDeparture(queueIdx, customer, serverId);
+            if (pollingExt[queueIdx]) {
+                pollingInServiceDep[queueIdx] = dep;
+            }
+            dep.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
         }
 
         /**
          * Initiate switchover to the next class at a polling station.
          */
         private void pollingInitiateSwitchover(int queueIdx) {
+            if (pollingExt[queueIdx]) {
+                // end of a visit under a table, an LD order or a visit timer
+                pollingEndVisit(queueIdx);
+                pollingExtAdvance(queueIdx, false);
+                return;
+            }
             // Classical cyclic polling: the server advances to the NEXT buffer in the
             // cyclic order, one step at a time, and pays that step's switchover whether
             // or not the buffer it reaches turns out to hold work. Walking over an empty
@@ -14700,13 +19731,25 @@ public final class Solver_ssj {
         /**
          * Departure event for polling station.
          */
-        private final class PollingDeparture extends SimEvent {
+        private final class PollingDeparture extends ServiceCompletionEvent {
             private final int queueIdx;
             private final Customer customer;
+            private final int serverId;
 
-            PollingDeparture(int queueIdx, Customer customer) {
+            PollingDeparture(int queueIdx, Customer customer, int serverId) {
                 this.queueIdx = queueIdx;
                 this.customer = customer;
+                this.serverId = serverId;
+            }
+
+            @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
+            }
+
+            @Override
+            int breakdownClassId() {
+                return customer.classId;
             }
 
             @Override
@@ -14726,6 +19769,7 @@ public final class Solver_ssj {
                 // Update queue length statistics
                 updateQueueStats(queueIdx, classId);
                 currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
                 // Update region job counts if in a region and try releasing blocked customers
                 int stationIdx = serviceStations.get(queueIdx);
@@ -14751,10 +19795,26 @@ public final class Solver_ssj {
 
                 // Increment jobs served in this round
                 pollingJobsServedInRound[queueIdx]++;
+                if (pollingInServiceDep[queueIdx] == this) {
+                    pollingInServiceDep[queueIdx] = null;
+                }
 
                 // Log departure event
                 logEvent("DEPARTURE", stationIdx, classId,
                         currentQueueLength[queueIdx][classId], currentBusyServers[queueIdx][classId]);
+
+                // THE SERVER DECIDES ITS NEXT MOVE BEFORE THE DEPARTING JOB IS ROUTED,
+                // as in the native engine: serve the next job of this visit, walk on to
+                // the next buffer, or park. Routing first left the server looking idle
+                // (nothing in service, not switching) at the instant a job fed straight
+                // back to this station arrived, so arriveAtPollingQueue started it, and
+                // this handler then started a SECOND job on the same single server. With
+                // Bernoulli feedback that ran two services at once and understated the
+                // queue length by ~40%. Deciding first means the fed-back job finds the
+                // server busy, switching or parked, and is handled as any other arrival.
+                if (!pollingInSwitchover[queueIdx]) {
+                    pollingTryStartService(queueIdx);
+                }
 
                 // Route customer to next destination
                 int currentNode = serviceNodes.get(queueIdx).intValue();
@@ -14768,12 +19828,14 @@ public final class Solver_ssj {
                 if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                     // Customer leaves system
                     double systemResponseTime = ssjSim.time() - customer.systemArrivalTime;
-                    systemResponseTimeTally[classId].add(systemResponseTime);
-                    systemCompletedCustomers[classId]++;
+                    systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
+                    countSystemCompletion(entryOf(customer.entryClass, classId));
                 } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                     // Destination is a Fork node
                     long parentJobId = nextJobId++;
-                    handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime);
+                    pendingOuterForkedJob = forkedCustomerMap.remove(
+                            new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank));
+                    handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime, customer.entryClass);
                 } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                     // Destination is a Join node
                     IntDoubleKey forkedJobKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
@@ -14787,9 +19849,10 @@ public final class Solver_ssj {
                                 forkedJob.systemArrivalTime,
                                 ssjSim.time(),
                                 forkedJob.randomRank);
+                        updatedForkedJob.entryClass = forkedJob.entryClass;
                         handleJoinArrival(destNode, updatedForkedJob);
                     } else {
-                        handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime);
+                        handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime, customer.entryClass);
                     }
                 } else if (destNode >= 0) {
                     // Route to another queue (possibly with switched class)
@@ -14802,6 +19865,7 @@ public final class Solver_ssj {
                                 customer.systemArrivalTime, ssjSim.time(),
                                 siroRng.nextDouble(),
                                 -1.0, -1L, customer.absoluteDeadline, -1, null);
+                        nextCustomer.entryClass = customer.entryClass;
                         if (forkedJob != null) {
                             ForkedJob nextForkedJob = new ForkedJob(
                                     forkedJob.forkJobId,
@@ -14811,16 +19875,12 @@ public final class Solver_ssj {
                                     forkedJob.systemArrivalTime,
                                     ssjSim.time(),
                                     forkedJob.randomRank);
+                            nextForkedJob.entryClass = forkedJob.entryClass;
                             arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                         } else {
                             arriveAtQueue(nextQueueIdx, nextCustomer);
                         }
                     }
-                }
-
-                // Try to serve next job or initiate switchover
-                if (!pollingInSwitchover[queueIdx]) {
-                    pollingTryStartService(queueIdx);
                 }
             }
         }
@@ -14829,7 +19889,7 @@ public final class Solver_ssj {
          * Switchover event for polling station.
          * Completes transition to the next class.
          */
-        private final class PollingSwitchover extends SimEvent {
+        private final class PollingSwitchover extends ServiceCompletionEvent {
             private final int queueIdx;
             private final int nextClass;
 
@@ -14839,14 +19899,253 @@ public final class Solver_ssj {
             }
 
             @Override
+            int breakdownQueueIdx() {
+                return queueIdx;
+            }
+
+            @Override
             public void actions() {
                 trackEvent();
                 pollingInSwitchover[queueIdx] = false;
+                if (pollingExt[queueIdx]) {
+                    // nextClass is the position the server reaches
+                    pollingPos[queueIdx] = nextClass;
+                    pollingCurrentClass[queueIdx] = pollingRing[queueIdx][nextClass];
+                    pollingJobsServedInRound[queueIdx] = 0;
+                    pollingExtAdvance(queueIdx, true);
+                    return;
+                }
                 pollingCurrentClass[queueIdx] = nextClass;
                 pollingJobsServedInRound[queueIdx] = 0;
 
                 // Try to start service in the new class
                 pollingTryStartService(queueIdx);
+            }
+        }
+
+        /**
+         * An arrival found the server idle and not walking, i.e. parked: a
+         * classical station restarts its cyclic walk, an extended one advances as
+         * State.pollingAdvance does with arrived = true.
+         */
+        private void pollingOnArrivalIdle(int queueIdx) {
+            if (pollingExt[queueIdx]) {
+                pollingExtAdvance(queueIdx, true);
+            } else {
+                pollingTryStartService(queueIdx);
+            }
+        }
+
+        /** Discards the visit timer of the visit that just ended. */
+        private void pollingEndVisit(int queueIdx) {
+            if (pollingVisitTimerEvt[queueIdx] != null) {
+                pollingVisitTimerEvt[queueIdx].cancel();
+                pollingVisitTimerEvt[queueIdx] = null;
+            }
+            pollingTimerExpired[queueIdx] = false;
+        }
+
+        /**
+         * Next move of the server of an extended polling station (State.pollingAdvance).
+         * With {@code arrived} the server stands at its current position (it has just
+         * completed a leg into it, or it is parked there and a job arrived), otherwise
+         * it has just ended a visit there.
+         */
+        private void pollingExtAdvance(int queueIdx, boolean arrived) {
+            int[] ring = pollingRing[queueIdx];
+            if (pollingOrderOf[queueIdx] != PollingOrder.CYCLIC) {
+                int i = pollingPos[queueIdx];
+                if (arrived && !pollingQueues[queueIdx][i].isEmpty()) {
+                    pollingStartVisit(queueIdx, i, -1.0);
+                    return;
+                }
+                int j = pollingChoose(queueIdx, i);
+                if (j < 0) {
+                    pollingParkAt(queueIdx, i); // wait at the buffer just left
+                    return;
+                }
+                RandomVariateGen leg = pollingLegGens[queueIdx][i];
+                double t = (j == i || leg == null) ? 0.0 : leg.nextDouble();
+                if (t > 0) {
+                    pollingInSwitchover[queueIdx] = true;
+                    new PollingSwitchover(queueIdx, j).schedule(t);
+                } else {
+                    pollingStartVisit(queueIdx, j, -1.0);
+                }
+                return;
+            }
+            // Fixed order (table or cyclic ring): walk the positions
+            int m = ring.length;
+            int start = pollingPos[queueIdx];
+            int p = start;
+            if (arrived && pollingArriveAt(queueIdx, p)) {
+                return;
+            }
+            for (int step = 0; step < m; step++) {
+                RandomVariateGen leg = pollingLegGens[queueIdx][p];
+                int p2 = (p + 1) % m;
+                double t = (leg != null) ? leg.nextDouble() : 0.0;
+                if (t > 0) {
+                    pollingPos[queueIdx] = p;
+                    pollingCurrentClass[queueIdx] = ring[p];
+                    pollingInSwitchover[queueIdx] = true;
+                    new PollingSwitchover(queueIdx, p2).schedule(t);
+                    return;
+                }
+                p = p2;
+                if (pollingArriveAt(queueIdx, p)) {
+                    return;
+                }
+            }
+            // a full lap of zero-time legs found no work: park where the walk began
+            pollingParkAt(queueIdx, start);
+        }
+
+        private void pollingParkAt(int queueIdx, int pos) {
+            pollingPos[queueIdx] = pos;
+            pollingCurrentClass[queueIdx] = pollingRing[queueIdx][pos];
+            pollingJobsServedInRound[queueIdx] = 0;
+        }
+
+        /**
+         * The server (or token) reaches position p: opens a visit there, returning
+         * true, or passes. Under a GLOBAL timer the token rotation timer of the
+         * class restarts at every arrival and the visit may hold the server only
+         * for what was left of the previous rotation (timed token).
+         */
+        private boolean pollingArriveAt(int queueIdx, int p) {
+            int r = pollingRing[queueIdx][p];
+            boolean nonEmpty = !pollingQueues[queueIdx][r].isEmpty();
+            if (pollingTimerOf[queueIdx] == PollingTimer.GLOBAL) {
+                double now = ssjSim.time();
+                double remaining = pollingTrtExpiry[queueIdx][r] - now;
+                pollingTrtExpiry[queueIdx][r] = now + pollingSampleTimer(queueIdx, r);
+                if (remaining > 0 && nonEmpty) {
+                    pollingStartVisit(queueIdx, p, remaining);
+                    return true;
+                }
+                return false;
+            }
+            if (nonEmpty) {
+                pollingStartVisit(queueIdx, p, -1.0);
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * Opens a visit at position p (whose buffer is nonempty). The visit timer
+         * is the given holding time under GLOBAL, a fresh draw of the class law
+         * under LOCAL, and absent otherwise.
+         */
+        private void pollingStartVisit(int queueIdx, int p, double holding) {
+            int r = pollingRing[queueIdx][p];
+            pollingPos[queueIdx] = p;
+            pollingCurrentClass[queueIdx] = r;
+            pollingJobsServedInRound[queueIdx] = 0;
+            pollingEndVisit(queueIdx);
+            PollingTimer tmode = pollingTimerOf[queueIdx];
+            if (tmode == PollingTimer.LOCAL) {
+                holding = pollingSampleTimer(queueIdx, r);
+            }
+            if (tmode != PollingTimer.NONE) {
+                if (holding > 0) {
+                    PollingVisitTimer ev = new PollingVisitTimer(queueIdx);
+                    pollingVisitTimerEvt[queueIdx] = ev;
+                    ev.schedule(holding);
+                } else {
+                    // a zero holding time lets the visit serve exactly one job
+                    pollingTimerExpired[queueIdx] = true;
+                }
+            }
+            // the first service of a visit always starts (the buffer is nonempty);
+            // record the gate size and start it without the expiry check
+            PollingType type = (pollingType[queueIdx] != null) ? pollingType[queueIdx] : PollingType.EXHAUSTIVE;
+            if (type == PollingType.GATED || type == PollingType.GLIMITED || type == PollingType.DECREMENTING) {
+                pollingGateSize[queueIdx] = pollingQueues[queueIdx][r].size();
+            }
+            Customer job = pollingQueues[queueIdx][r].poll();
+            if (job != null) {
+                pollingStartService(queueIdx, job);
+            }
+        }
+
+        /**
+         * Load-dependent choice at the end of a visit at buffer i (State.pollingChoose):
+         * the buffer to visit next, or -1 to park at i.
+         */
+        private int pollingChoose(int queueIdx, int i) {
+            int r = numClasses;
+            boolean[] polled = pollingPolled[queueIdx];
+            LinkedList<Customer>[] q = pollingQueues[queueIdx];
+            PollingOrder order = pollingOrderOf[queueIdx];
+            if (order == PollingOrder.THRESHOLD) {
+                int c = pollingThrClass[queueIdx];
+                if (q[c].size() > pollingThrL[queueIdx]) {
+                    return c;
+                }
+            }
+            if (order == PollingOrder.LQF) {
+                int best = 0;
+                int j = -1;
+                int p = i;
+                for (int step = 0; step < r; step++) {
+                    p = (p + 1) % r;
+                    if (polled[p] && q[p].size() > best) {
+                        best = q[p].size();
+                        j = p;
+                    }
+                }
+                return j;
+            }
+            // SKIPEMPTY, and THRESHOLD below the threshold
+            int p = i;
+            for (int step = 0; step < r; step++) {
+                p = (p + 1) % r;
+                if (polled[p] && !q[p].isEmpty()) {
+                    return p;
+                }
+            }
+            return -1;
+        }
+
+        /**
+         * Expiry of a visit timer. Non-preemptive: the job in service completes and
+         * the visit ends with it. Preemptive: the job returns to the head of its
+         * buffer, to restart (resampled) at a later visit, and the server leaves.
+         */
+        private final class PollingVisitTimer extends SimEvent {
+            private final int queueIdx;
+
+            PollingVisitTimer(int queueIdx) {
+                this.queueIdx = queueIdx;
+            }
+
+            @Override
+            public void actions() {
+                trackEvent();
+                if (pollingVisitTimerEvt[queueIdx] != this) {
+                    return;
+                }
+                pollingVisitTimerEvt[queueIdx] = null;
+                PollingDeparture dep = pollingInServiceDep[queueIdx];
+                if (!pollingTimerPreemptOf[queueIdx] || dep == null) {
+                    pollingTimerExpired[queueIdx] = true;
+                    return;
+                }
+                dep.cancel();
+                pollingInServiceDep[queueIdx] = null;
+                Customer job = dep.customer;
+                int classId = job.classId;
+                updateBusyStats(queueIdx, classId);
+                currentBusyServers[queueIdx][classId]--;
+                markServerIdle(queueIdx, dep.serverId);
+                customersInService[queueIdx]--;
+                pollingQueues[queueIdx][classId].addFirst(job);
+                logEvent("POLL_PREEMPT", serviceStations.get(queueIdx), classId,
+                        currentQueueLength[queueIdx][classId], currentBusyServers[queueIdx][classId]);
+                pollingTimerExpired[queueIdx] = false;
+                pollingExtAdvance(queueIdx, false);
             }
         }
 
@@ -14893,8 +20192,7 @@ public final class Solver_ssj {
             waitingImpatientCustomers.put(key, impatient);
         }
 
-        /** RenegingEvent — Kotlin line 11310. Body translated in PART 8
-         *  (see {@link #renegingActions(int, Customer, ImpatientKey)}). */
+        /** RenegingEvent; see {@link #renegingActions(int, Customer, ImpatientKey)}. */
         private final class RenegingEvent extends SimEvent {
             @Override
             protected double slotPhase() {
@@ -14933,36 +20231,145 @@ public final class Solver_ssj {
         }
 
         /**
-         * Schedules a retrial event for a customer entering the orbit.
+         * Puts a customer into the orbit of a retrial station. The orbit is part of
+         * the station population: QLen counts it, as MATLAB SSA does, and the
+         * capacity bounds it. The customer's attempt count starts at
+         * {@code attempts}; it is lost after {@code maxAttempts} failed retries
+         * ({@code maxAttempts <= 0}: never).
          */
         private void scheduleRetrial(int queueIdx, Customer customer, int attempts, int maxAttempts) {
             int classId = customer.classId;
-            RandomVariateGen retrialGen = retrialGens[queueIdx][classId];
-            if (retrialGen == null) return;
-
-            double retrialDelay = retrialGen.nextDouble();
-            if (retrialDelay <= 0) return;
-
             OrbitJob orbitJob = new OrbitJob(
                     customer,
                     ssjSim.time(),
                     attempts,
                     maxAttempts,
                     queueIdx);
+            orbitJobs[queueIdx].add(orbitJob);
 
+            updateOrbitTimeStats(queueIdx, classId);
+            currentOrbitSize[queueIdx][classId]++;
+            updateQueueStats(queueIdx, classId);
+            currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
+
+            RandomVariateGen abandonGen = orbitImpatienceGens[queueIdx][classId];
+            if (abandonGen != null) {
+                OrbitAbandonEvent abandonEvent = new OrbitAbandonEvent(queueIdx, orbitJob);
+                abandonEvent.schedule(Math.max(abandonGen.nextDouble(), 0.0));
+                orbitJob.abandonEvent = abandonEvent;
+            }
+            armRetrialClock(queueIdx, orbitJob);
+        }
+
+        /**
+         * Arms the retrial clock. Under RetrialPolicy.LINEAR every orbiting job
+         * carries its own; under CONSTANT one clock serves the whole (station,
+         * class) orbit and is given to its oldest member.
+         */
+        private void armRetrialClock(int queueIdx, OrbitJob orbitJob) {
+            int classId = orbitJob.customer.classId;
+            if (retrialConstantPolicy[queueIdx][classId]) {
+                if (constantRetrialPending[queueIdx][classId]) {
+                    return;
+                }
+                orbitJob = oldestInOrbit(queueIdx, classId);
+                if (orbitJob == null) {
+                    return;
+                }
+                constantRetrialPending[queueIdx][classId] = true;
+            }
+            double retrialDelay = Math.max(retrialGens[queueIdx][classId].nextDouble(), 0.0);
             RetrialEvent retrialEvent = new RetrialEvent(queueIdx, orbitJob);
             retrialEvent.schedule(retrialDelay);
             orbitJob.retrialEvent = retrialEvent;
-
-            orbitJobs[queueIdx].add(orbitJob);
-
-            // Update orbit statistics
-            updateOrbitTimeStats(queueIdx, classId);
-            currentOrbitSize[queueIdx][classId]++;
         }
 
-        /** RetrialEvent — Kotlin line 11364. Body translated in PART 8
-         *  (see {@link #retrialActions(int, OrbitJob)}). */
+        private OrbitJob oldestInOrbit(int queueIdx, int classId) {
+            for (OrbitJob oj : orbitJobs[queueIdx]) {
+                if (oj.customer.classId == classId) {
+                    return oj;
+                }
+            }
+            return null;
+        }
+
+        /** True if an orbiting (or arriving) retrial job would find a server for it. */
+        private boolean retrialServerFree(int queueIdx, int classId) {
+            if (isDelayNode.get(queueIdx)) {
+                return true;
+            }
+            if (hasServerParallelism) {
+                return countFreeServers(queueIdx) >= parallelismOf(queueIdx, classId);
+            }
+            return findFreeServer(queueIdx) >= 0;
+        }
+
+        /** Takes a job out of the orbit; {@code leavesStation} also removes it from the station population. */
+        private void leaveOrbit(int queueIdx, OrbitJob orbitJob, boolean leavesStation) {
+            int classId = orbitJob.customer.classId;
+            orbitJobs[queueIdx].remove(orbitJob);
+            updateOrbitTimeStats(queueIdx, classId);
+            currentOrbitSize[queueIdx][classId]--;
+            if (orbitJob.abandonEvent != null) {
+                orbitJob.abandonEvent.cancel();
+                orbitJob.abandonEvent = null;
+            }
+            if (orbitJob.retrialEvent != null) {
+                orbitJob.retrialEvent.cancel();
+                orbitJob.retrialEvent = null;
+                if (retrialConstantPolicy[queueIdx][classId]) {
+                    constantRetrialPending[queueIdx][classId] = false;
+                }
+            }
+            if (leavesStation) {
+                updateQueueStats(queueIdx, classId);
+                currentQueueLength[queueIdx][classId]--;
+                trackBusyPeriods(queueIdx, classId, -1);
+            }
+            if (retrialConstantPolicy[queueIdx][classId] && !constantRetrialPending[queueIdx][classId]) {
+                OrbitJob head = oldestInOrbit(queueIdx, classId);
+                if (head != null) {
+                    armRetrialClock(queueIdx, head);
+                }
+            }
+        }
+
+        /** Abandonment of an orbiting job (sn.orbitImpatience). */
+        private final class OrbitAbandonEvent extends SimEvent {
+            @Override
+            protected double slotPhase() {
+                return SLOT_PHASE_INTERNAL;
+            }
+
+            final int queueIdx;
+            final OrbitJob orbitJob;
+
+            OrbitAbandonEvent(int queueIdx, OrbitJob orbitJob) {
+                this.queueIdx = queueIdx;
+                this.orbitJob = orbitJob;
+            }
+
+            @Override
+            public void actions() {
+                trackEvent();
+                orbitJob.abandonEvent = null;
+                if (!orbitJobs[queueIdx].contains(orbitJob)) {
+                    return;
+                }
+                int classId = orbitJob.customer.classId;
+                leaveOrbit(queueIdx, orbitJob, true);
+                if (warmupDone) {
+                    orbitAbandoned[queueIdx][classId]++;
+                    droppedCustomers[queueIdx][classId]++;
+                }
+                logEvent("ORBIT_ABANDON", serviceStations.get(queueIdx), classId,
+                        currentQueueLength[queueIdx][classId],
+                        currentBusyServers[queueIdx][classId]);
+            }
+        }
+
+        /** RetrialEvent; see {@link #retrialActions(int, OrbitJob)}. */
         private final class RetrialEvent extends SimEvent {
             @Override
             protected double slotPhase() {
@@ -14989,13 +20396,8 @@ public final class Solver_ssj {
          */
         private void arriveAtQueueFromRetrial(int queueIdx, Customer customer) {
             int classId = customer.classId;
-
-            // Update queue length statistics
-            updateQueueStats(queueIdx, classId);
-            currentQueueLength[queueIdx][classId]++;
-
-            // Track successful retrial
-            retriedCustomers[queueIdx][classId]++;
+            // The job is already counted in the station population: it was there,
+            // in the orbit, since its first arrival (see scheduleRetrial).
 
             // Try to start service or join queue
             if (isDelayNode.get(queueIdx)) {
@@ -15008,11 +20410,24 @@ public final class Solver_ssj {
                 double serviceTime = generateServiceTime(queueIdx, classId);
                 DelayDeparture departureEvent = new DelayDeparture(queueIdx, customer);
                 departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
+                if (trackDelayJobs) {
+                    long jobId = nextDelayJobId++;
+                    delayJobs.put(Long.valueOf(jobId),
+                            new DelayJob(queueIdx, customer, departureEvent,
+                            stateDepRate(queueIdx, classId, -1)));
+                }
             } else {
-                int freeServer = findFreeServer(queueIdx);
+                // A job declaring server parallelism leaves the orbit only when its
+                // whole set of servers is free, exactly as one arriving from the queue.
+                int freeServer = (hasServerParallelism
+                        && countFreeServers(queueIdx) < parallelismOf(queueIdx, classId))
+                        ? -1 : findFreeServer(queueIdx);
                 if (freeServer >= 0) {
                     // Start service immediately
                     serverBusy[queueIdx][freeServer] = true;
+                    if (hasServerParallelism) {
+                        seizeParallelServers(queueIdx, freeServer, classId);
+                    }
                     customersInService[queueIdx]++;
                     updateBusyStats(queueIdx, classId);
                     currentBusyServers[queueIdx][classId]++;
@@ -15210,6 +20625,7 @@ public final class Solver_ssj {
                         customer.absoluteDeadline,
                         -1,
                         null);
+                nextCustomer.entryClass = customer.entryClass;
 
                 // Send job to destination queue
                 arriveAtQueue(destQueueIdx, nextCustomer, true);
@@ -15220,13 +20636,14 @@ public final class Solver_ssj {
 
                 // Start service for next customer in source queue (if any) - heterogeneous-aware
                 if (!waitQueues[sourceQueueIdx].isEmpty()) {
-                    Customer nextWaiting = waitQueues[sourceQueueIdx].poll();
+                    Customer nextWaiting = pollServableWaiting(sourceQueueIdx);
                     int nextClassId = nextWaiting.classId;
 
                     // Find compatible server for next customer
                     ServerSelection serverSelection = findFreeServerForClass(sourceQueueIdx, nextClassId);
                     if (serverSelection.serverId >= 0) {
-                        markServerBusy(sourceQueueIdx, serverSelection.serverId, serverSelection.serverTypeId);
+                        markServerBusy(sourceQueueIdx, serverSelection.serverId,
+                                serverSelection.serverTypeId, nextClassId);
                         customersInService[sourceQueueIdx]++;
                         nextWaiting.assignedServerType = serverSelection.serverTypeId;
 
@@ -15234,9 +20651,7 @@ public final class Solver_ssj {
                         updateBusyStats(sourceQueueIdx, nextClassId);
                         currentBusyServers[sourceQueueIdx][nextClassId]++;
 
-                        double serviceTime = (nextWaiting.serviceTime > 0)
-                                ? nextWaiting.serviceTime
-                                : generateHeteroServiceTime(sourceQueueIdx, nextClassId, serverSelection.serverTypeId);
+                        double serviceTime = serviceTimeOnServer(sourceQueueIdx, nextWaiting, serverSelection.serverTypeId);
                         Departure departureEvent = new Departure(sourceQueueIdx, serverSelection.serverId, nextWaiting);
                         departureEvent.schedule(serviceWallDelay(sourceQueueIdx, nextClassId, serviceTime));
 
@@ -15348,6 +20763,7 @@ public final class Solver_ssj {
                         customer.absoluteDeadline,
                         -1,
                         null);
+                nextCustomer.entryClass = customer.entryClass;
 
                 // Send job to destination queue
                 arriveAtQueue(destQueueIdx, nextCustomer, true);
@@ -15358,13 +20774,14 @@ public final class Solver_ssj {
 
                 // Start service for next customer in source queue (if any) - heterogeneous-aware
                 if (!waitQueues[sourceQueueIdx].isEmpty()) {
-                    Customer nextWaiting = waitQueues[sourceQueueIdx].poll();
+                    Customer nextWaiting = pollServableWaiting(sourceQueueIdx);
                     int nextClassId = nextWaiting.classId;
 
                     // Find compatible server for next customer
                     ServerSelection serverSelection = findFreeServerForClass(sourceQueueIdx, nextClassId);
                     if (serverSelection.serverId >= 0) {
-                        markServerBusy(sourceQueueIdx, serverSelection.serverId, serverSelection.serverTypeId);
+                        markServerBusy(sourceQueueIdx, serverSelection.serverId,
+                                serverSelection.serverTypeId, nextClassId);
                         customersInService[sourceQueueIdx]++;
                         nextWaiting.assignedServerType = serverSelection.serverTypeId;
 
@@ -15372,9 +20789,7 @@ public final class Solver_ssj {
                         updateBusyStats(sourceQueueIdx, nextClassId);
                         currentBusyServers[sourceQueueIdx][nextClassId]++;
 
-                        double serviceTime = (nextWaiting.serviceTime > 0)
-                                ? nextWaiting.serviceTime
-                                : generateHeteroServiceTime(sourceQueueIdx, nextClassId, serverSelection.serverTypeId);
+                        double serviceTime = serviceTimeOnServer(sourceQueueIdx, nextWaiting, serverSelection.serverTypeId);
                         Departure departureEvent = new Departure(sourceQueueIdx, serverSelection.serverId, nextWaiting);
                         departureEvent.schedule(serviceWallDelay(sourceQueueIdx, nextClassId, serviceTime));
 
@@ -15552,6 +20967,12 @@ public final class Solver_ssj {
             if (shouldDrop) {
                 if (warmupDone) {
                     droppedByRegion[regionIdx][classId]++;
+                    // A job refused at the REGION entrance never arrives at the member
+                    // station: JMT (the region's input station drops it) and NC lossn
+                    // report the member's ArvR as the ADMITTED rate. arriveAtQueue
+                    // counted it on entry, so the count is withdrawn here. A station
+                    // buffer drop or a balk stays counted (offered rate, as CTMC/JMT).
+                    arrivedCustomers[queueIdx][classId]--;
                 }
                 logEvent("DROP_" + kind, stationIdx, classId,
                         currentQueueLength[queueIdx][classId],
@@ -15762,6 +21183,7 @@ public final class Solver_ssj {
             // Now that customer is entering the queue, increment queue length
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Track max queue length reached
             int totalAtStation = getTotalCustomersAtStation(queueIdx);
@@ -15790,10 +21212,12 @@ public final class Solver_ssj {
                 double serviceTime = generateServiceTime(queueIdx, classId);
                 DelayDeparture departureEvent = new DelayDeparture(queueIdx, customer);
                 departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
-                // Track for signal-based removal (G-networks)
-                if (hasRemovalSignals) {
+                // Track for signal-based removal (G-networks) and for the re-timing a
+                // global dependence needs, which reaches a delay job only through here
+                if (trackDelayJobs) {
                     long jobId = nextDelayJobId++;
-                    delayJobs.put(jobId, new DelayJob(queueIdx, customer, departureEvent));
+                    delayJobs.put(jobId, new DelayJob(queueIdx, customer, departureEvent,
+                            stateDepRate(queueIdx, classId, -1)));
                 }
             } else {
                 // Queue node: check if server is available (heterogeneous-aware)
@@ -15802,7 +21226,7 @@ public final class Solver_ssj {
                 int serverTypeId = serverSelection.serverTypeId;
                 if (freeServer >= 0) {
                     // Start service immediately with heterogeneous tracking
-                    markServerBusy(queueIdx, freeServer, serverTypeId);
+                    markServerBusy(queueIdx, freeServer, serverTypeId, classId);
                     customersInService[queueIdx]++;
                     customer.assignedServerType = serverTypeId;
 
@@ -15812,9 +21236,7 @@ public final class Solver_ssj {
                     // Reset busy time tracking for this job - prevents including warmup time in first job of class
                     lastBusyUpdateTime[queueIdx][classId] = ssjSim.time();
 
-                    double serviceTime = (customer.serviceTime > 0)
-                            ? customer.serviceTime
-                            : generateHeteroServiceTime(queueIdx, classId, serverTypeId);
+                    double serviceTime = serviceTimeOnServer(queueIdx, customer, serverTypeId);
                     Departure departureEvent = new Departure(queueIdx, freeServer, customer);
                     departureEvent.schedule(serviceWallDelay(queueIdx, classId, serviceTime));
                     // Track for signal-based removal (G-networks)
@@ -15848,6 +21270,7 @@ public final class Solver_ssj {
             // Now that customer is entering the queue, increment queue length
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Track total customers in service
             customersInService[queueIdx]++;
@@ -15864,7 +21287,9 @@ public final class Solver_ssj {
             // LPS: if at capacity, job waits in FCFS queue instead of entering PS service
             int lpsLimit = lpsLimits[queueIdx];
             if (lpsLimit > 0 && psJobsInService[queueIdx].size() >= lpsLimit) {
-                customer.serviceTime = generateServiceTime(queueIdx, classId);
+                if (!customer.presetResidual) {
+                    customer.serviceTime = generateServiceTime(queueIdx, classId);
+                }
                 waitQueues[queueIdx].add(customer);
                 logEvent("LPS_WAIT", serviceStations.get(queueIdx), classId,
                         currentQueueLength[queueIdx][classId], currentBusyServers[queueIdx][classId]);
@@ -15883,6 +21308,7 @@ public final class Solver_ssj {
                     serviceRequirement,
                     serviceRequirement,
                     null);
+            psCustomer.entryClass = customer.entryClass;
 
             // Update busy time statistics for PS BEFORE adding the new job
             updatePSBusyStats(queueIdx);
@@ -15909,6 +21335,7 @@ public final class Solver_ssj {
             // Now that customer is entering the queue, increment queue length
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Update region job counts NOW that customer is actually entering the region
             int stationIdx = serviceStations.get(queueIdx);
@@ -15963,6 +21390,7 @@ public final class Solver_ssj {
             // Now that customer is entering the queue, increment queue length
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
             // Track max queue length reached
             int totalAtStation = getTotalCustomersAtStation(queueIdx);
@@ -15987,15 +21415,13 @@ public final class Solver_ssj {
 
             // If server is idle and not in switchover, try to start service
             if (customersInService[queueIdx] == 0 && !pollingInSwitchover[queueIdx]) {
-                pollingTryStartService(queueIdx);
+                pollingOnArrivalIdle(queueIdx);
             }
         }
 
-    // ==================== PART 8 TRANSLATION (Kotlin lines 10501-12000) ====================
+        // ---------- Setup/delayoff helpers ----------
 
-        // ---------- Forward stubs to be filled in subsequent chunks (Kotlin lines 12000+) ----------
-
-        /** Checks if setup/delayoff is enabled for the given queue and class. Kotlin line 12496. */
+        /** Checks if setup/delayoff is enabled for the given queue and class. */
         private boolean isSetupDelayoffEnabled(int queueIdx, int classId) {
             return hasSetupDelayoff[queueIdx]
                     && setupGens[queueIdx][classId] != null
@@ -16005,7 +21431,7 @@ public final class Solver_ssj {
         /**
          * Initiates server delayoff (teardown) phase.
          * The server transitions to DELAYOFF state and schedules a DelayoffCompletion event.
-         * Kotlin line 12540.
+         *
          */
         private void startServerDelayoff(int queueIdx, int serverId, int classId) {
             // Update server state to DELAYOFF
@@ -16034,7 +21460,7 @@ public final class Solver_ssj {
             logEvent("DELAYOFF_START", stationIdx, classId, serverId, 0);
         }
 
-        // ---------- Departure event body (Kotlin lines 10383-10745) ----------
+        // ---------- Departure event body ----------
 
         private void departureActions(int queueIdx, int serverId, Customer customer) {
             trackEvent();
@@ -16065,12 +21491,20 @@ public final class Solver_ssj {
             // Update queue length statistics
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
-            // Clean up and re-scale class-dependence tracking
-            if ((hasCd || hasLld) && sdDepartureEvents != null) {
+            // Clean up and re-scale class-dependence tracking. A global dependence
+            // keeps the same registry but re-times from the flush at the event
+            // boundary, so it does not rescale here as well.
+            if (hasSd && sdDepartureEvents != null) {
                 sdDepartureEvents[queueIdx].remove(Integer.valueOf(serverId));
                 sdInServiceCustomers[queueIdx].remove(Integer.valueOf(serverId));
-                rescaleStateDepInServiceJobs(queueIdx);
+                if (sdServiceRate != null && sdServiceRate[queueIdx] != null) {
+                    sdServiceRate[queueIdx].remove(Integer.valueOf(serverId));
+                }
+                if (hasCd || hasLld) {
+                    rescaleStateDepInServiceJobs(queueIdx);
+                }
             }
 
             // Update region job counts and try releasing blocked customers
@@ -16128,15 +21562,17 @@ public final class Solver_ssj {
             if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                 // Customer leaves system (count in original class for consistency)
                 double systemResponseTime = ssjSim.time() - customer.systemArrivalTime;
-                systemResponseTimeTally[classId].add(systemResponseTime);
+                systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
 
                 double systemTardiness = Math.max(0.0, ssjSim.time() - customer.absoluteDeadline);
                 systemTardinessTally[classId].add(systemTardiness);
 
-                systemCompletedCustomers[classId]++;
+                countSystemCompletion(entryOf(customer.entryClass, classId));
             } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime);
+                pendingOuterForkedJob = forkedCustomerMap.remove(
+                        new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank));
+                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime, customer.entryClass);
             } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                 IntDoubleKey forkedJobKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                 ForkedJob forkedJob = forkedCustomerMap.remove(forkedJobKey);
@@ -16149,20 +21585,21 @@ public final class Solver_ssj {
                             forkedJob.systemArrivalTime,
                             ssjSim.time(),
                             forkedJob.randomRank);
+                    updatedForkedJob.entryClass = forkedJob.entryClass;
                     handleJoinArrival(destNode, updatedForkedJob);
                 } else {
-                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime);
+                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime, customer.entryClass);
                 }
             } else if (destNode >= 0) {
                 int nextQueueIdx = serviceNodes.indexOf(Integer.valueOf(destNode));
                 if (nextQueueIdx >= 0) {
                     if ((hasNegativeSignals && isNegativeSignal[destClassId]) ||
                             (hasCatastropheSignals && isCatastropheSignal[destClassId])) {
-                        handleNegativeSignalArrival(nextQueueIdx, destClassId, customer.systemArrivalTime);
+                        handleNegativeSignalArrival(nextQueueIdx, destClassId, customer.systemArrivalTime, customer.entryClass);
                     } else if (hasReplySignals && isReplySignal[destClassId]) {
                         IntDoubleKey replyFjKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                         ForkedJob replyFj = forkedCustomerMap.remove(replyFjKey);
-                        handleReplySignalArrival(nextQueueIdx, destClassId, jobId, customer.systemArrivalTime, replyFj);
+                        handleReplySignalArrival(nextQueueIdx, destClassId, jobId, customer.systemArrivalTime, customer.entryClass, replyFj);
                     } else {
                         // Check blocking policies at BOTH source and destination queues
                         boolean hasBBS = hasBBSBlocking(queueIdx, classId)
@@ -16170,6 +21607,11 @@ public final class Solver_ssj {
                         boolean hasBAS = hasBASBlocking(queueIdx, classId)
                                 || hasBASBlocking(nextQueueIdx, destClassId);
                         boolean destHasCap = destinationHasCapacity(nextQueueIdx, destClassId);
+                        // RSRD (repetitive service, random destination) is read off the
+                        // DESTINATION alone, the station whose capacity refuses the job,
+                        // as MATLAB's State.arrivalIsLost reads sn.droprule there and as
+                        // the native engine's dest_policy does.
+                        boolean hasRSRD = hasRSRDBlocking(nextQueueIdx, destClassId);
 
                         if (hasBBS && !destHasCap) {
                             // BBS (Blocking Before Service)
@@ -16229,8 +21671,18 @@ public final class Solver_ssj {
                             logEvent("BAS_BLOCK", stationIdx, classId, serverId, nextQueueIdx);
                             basBlockCount++;
                             return;
-                        } else if (!destHasCap && destClassId >= 0 && destClassId < isClosedClass.length
-                                && isClosedClass[destClassId]) {
+                        } else if (!destHasCap && (hasRSRD || (destClassId >= 0
+                                && destClassId < isClosedClass.length
+                                && isClosedClass[destClassId]))) {
+                            // RSRD, REPETITIVE SERVICE WITH A RANDOM DESTINATION: a job of
+                            // ANY class refused by a full destination that declares it is
+                            // served again here, and the completion of that new service
+                            // draws its destination afresh from the routing probabilities.
+                            // That is MATLAB's State semantics: arrivalIsLost is false under
+                            // RSRD, so the departure towards the full station is disabled
+                            // while every other edge out of this station stays live, which
+                            // for an exponential server is exactly a re-service followed by
+                            // a fresh routing draw.
                             // A CLOSED job whose destination is full and that has NO explicit
                             // blocking rule (BAS/BBS handled above). It cannot be dropped --
                             // population conservation is an invariant -- so it is not routed;
@@ -16238,10 +21690,10 @@ public final class Solver_ssj {
                             // is the default closed-class blocking the analytical engines use
                             // (CTMC/SSA disable the departure, so the exponential job simply
                             // re-attempts at rate mu -- repetitive service). Without this the
-                            // job fell through to arriveAtQueue below and was DROPPED, draining
-                            // the closed population (BUG-81: 3-queue N=6 classCap=2 drained
-                            // 6 -> 2). The job stays as classId at queueIdx (it never switched
-                            // class or moved), and a fresh service time is drawn -- exact for
+                            // job would fall through to arriveAtQueue below and be DROPPED,
+                            // draining the closed population (BUG-81). The job stays as
+                            // classId at queueIdx (it never switched class or moved), and a
+                            // fresh service time is drawn -- exact for
                             // exponential service by memorylessness.
                             // Undo the completion bookkeeping that departureActions
                             // recorded at its top: this service completion did NOT release
@@ -16251,11 +21703,30 @@ public final class Solver_ssj {
                             // by the re-increment below, and the top's regionJobLeave is
                             // undone by the regionJobEnter below, so the state is unchanged.
                             completedCustomers[queueIdx][classId]--;
+                            // The attempt's sojourn went into the tally at the top and an
+                            // SSJ Tally cannot take an observation back, so the station's
+                            // RN is read by Little's law from here on (lostUnserved). The
+                            // per-visit sample list can, and the attempt is no visit.
+                            // Counted after the warmup only, as renegedCustomers is: the
+                            // warmup reset empties the tally, so an attempt before it biases
+                            // nothing (the native engine's last_lost likewise switches RN
+                            // only for a loss after the truncation).
+                            if (warmupDone) {
+                                reServedCustomers[queueIdx][classId]++;
+                            }
+                            if (hasRSRD) {
+                                rsrdReserved[queueIdx] = true;
+                            }
+                            List<Double> rsSamples = responseTimeSamples[queueIdx][classId];
+                            if (!rsSamples.isEmpty()) {
+                                rsSamples.remove(rsSamples.size() - 1);
+                            }
 
                             updateBusyStats(queueIdx, classId);
                             currentBusyServers[queueIdx][classId]++;
                             updateQueueStats(queueIdx, classId);
                             currentQueueLength[queueIdx][classId]++;
+            trackBusyPeriods(queueIdx, classId, 1);
 
                             if (stationIdx < fcRegionIndices.size()
                                     && fcRegionIndices.get(stationIdx) >= 0) {
@@ -16272,14 +21743,15 @@ public final class Solver_ssj {
                                     customer.systemArrivalTime, customer.queueArrivalTime,
                                     siroRng.nextDouble(), -1.0, jobId,
                                     customer.absoluteDeadline, -1, null);
+                            rsCustomer.entryClass = customer.entryClass;
                             double rsServiceTime = generateHeteroServiceTime(
                                     queueIdx, classId, customer.assignedServerType);
                             Departure rsDeparture = new Departure(queueIdx, serverId, rsCustomer);
                             rsDeparture.schedule(rsServiceTime);
 
-                            if ((hasCd || hasLld) && sdDepartureEvents != null) {
-                                sdDepartureEvents[queueIdx].put(Integer.valueOf(serverId), rsDeparture);
-                                sdInServiceCustomers[queueIdx].put(Integer.valueOf(serverId), rsCustomer);
+                            if (hasSd && sdDepartureEvents != null) {
+                                trackSdDeparture(queueIdx, serverId, rsDeparture, rsCustomer,
+                                        customer.assignedServerType);
                             }
                             if (hasRemovalSignals) {
                                 inServiceJobs.put(new IntPair(queueIdx, serverId),
@@ -16310,6 +21782,14 @@ public final class Solver_ssj {
                                 currentBusyServers[queueIdx][destClassId]++;
                                 updateQueueStats(queueIdx, destClassId);
                                 currentQueueLength[queueIdx][destClassId]++;
+                                trackBusyPeriods(queueIdx, destClassId, 1);
+                                // THE FED-BACK JOB IS AN ARRIVAL: it joins the station
+                                // under destClassId, as arriveAtQueue would count it and
+                                // as the C++ engine and SolverSSA do. Leaving it out
+                                // reported AN < TN at a feedback station (2026-11-14).
+                                if (warmupDone) {
+                                    arrivedCustomers[queueIdx][destClassId]++;
+                                }
 
                                 // FCR: restore the region occupancy removed by the
                                 // departure bookkeeping; the fed-back job never
@@ -16327,15 +21807,16 @@ public final class Solver_ssj {
                                         customer.systemArrivalTime, ssjSim.time(),
                                         siroRng.nextDouble(), -1.0, outJobId,
                                         customer.absoluteDeadline, -1, null);
+                                nextCustomer.entryClass = customer.entryClass;
 
                                 double serviceTime = generateHeteroServiceTime(
                                         queueIdx, destClassId, customer.assignedServerType);
                                 Departure departureEvent = new Departure(queueIdx, serverId, nextCustomer);
                                 departureEvent.schedule(serviceWallDelay(queueIdx, destClassId, serviceTime));
 
-                                if ((hasCd || hasLld) && sdDepartureEvents != null) {
-                                    sdDepartureEvents[queueIdx].put(Integer.valueOf(serverId), departureEvent);
-                                    sdInServiceCustomers[queueIdx].put(Integer.valueOf(serverId), nextCustomer);
+                                if (hasSd && sdDepartureEvents != null) {
+                                    trackSdDeparture(queueIdx, serverId, departureEvent, nextCustomer,
+                                            customer.assignedServerType);
                                 }
 
                                 if (hasRemovalSignals) {
@@ -16357,6 +21838,7 @@ public final class Solver_ssj {
                                     customer.systemArrivalTime, ssjSim.time(),
                                     siroRng.nextDouble(), -1.0, outJobId,
                                     customer.absoluteDeadline, -1, null);
+                            nextCustomer.entryClass = customer.entryClass;
                             if (forkedJob != null) {
                                 ForkedJob nextForkedJob = new ForkedJob(
                                         forkedJob.forkJobId,
@@ -16366,6 +21848,7 @@ public final class Solver_ssj {
                                         forkedJob.systemArrivalTime,
                                         ssjSim.time(),
                                         forkedJob.randomRank);
+                                nextForkedJob.entryClass = forkedJob.entryClass;
                                 arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                             } else if (nextQueueIdx == queueIdx
                                     && isLCFSFamily(schedStrategies[queueIdx])) {
@@ -16405,12 +21888,13 @@ public final class Solver_ssj {
 
             // Start service for next customer in queue (if any)
             if (!waitQueues[queueIdx].isEmpty()) {
-                Customer nextCustomer = waitQueues[queueIdx].poll();
+                Customer nextCustomer = pollServableWaiting(queueIdx);
                 int nextClassId = nextCustomer.classId;
 
                 ServerSelection serverSelection = findFreeServerForClass(queueIdx, nextClassId);
                 if (serverSelection.serverId >= 0) {
-                    markServerBusy(queueIdx, serverSelection.serverId, serverSelection.serverTypeId);
+                    markServerBusy(queueIdx, serverSelection.serverId,
+                            serverSelection.serverTypeId, nextClassId);
                     customersInService[queueIdx]++;
                     nextCustomer.assignedServerType = serverSelection.serverTypeId;
 
@@ -16418,17 +21902,13 @@ public final class Solver_ssj {
                     currentBusyServers[queueIdx][nextClassId]++;
 
                     double serviceTime;
-                    if (nextCustomer.serviceTime > 0) {
-                        serviceTime = nextCustomer.serviceTime;
-                    } else {
-                        serviceTime = generateHeteroServiceTime(queueIdx, nextClassId, serverSelection.serverTypeId);
-                    }
+                    serviceTime = serviceTimeOnServer(queueIdx, nextCustomer, serverSelection.serverTypeId);
                     Departure departureEvent = new Departure(queueIdx, serverSelection.serverId, nextCustomer);
                     departureEvent.schedule(serviceWallDelay(queueIdx, nextClassId, serviceTime));
 
-                    if ((hasCd || hasLld) && sdDepartureEvents != null) {
-                        sdDepartureEvents[queueIdx].put(Integer.valueOf(serverSelection.serverId), departureEvent);
-                        sdInServiceCustomers[queueIdx].put(Integer.valueOf(serverSelection.serverId), nextCustomer);
+                    if (hasSd && sdDepartureEvents != null) {
+                        trackSdDeparture(queueIdx, serverSelection.serverId, departureEvent, nextCustomer,
+                                serverSelection.serverTypeId);
                     }
 
                     if (hasRemovalSignals) {
@@ -16453,7 +21933,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- PreemptiveDeparture event body (Kotlin lines 10756-10882) ----------
+        // ---------- PreemptiveDeparture event body ----------
 
         private void preemptiveDepartureActions(int queueIdx, int serverId, PreemptiveCustomer customer) {
             trackEvent();
@@ -16478,6 +21958,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -16512,12 +21993,14 @@ public final class Solver_ssj {
             if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                 double systemResponseTime = currentTime - customer.systemArrivalTime;
                 if (warmupDone) {
-                    systemResponseTimeTally[classId].add(systemResponseTime);
-                    systemCompletedCustomers[classId]++;
+                    systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
+                    countSystemCompletion(entryOf(customer.entryClass, classId));
                 }
             } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime);
+                pendingOuterForkedJob = forkedCustomerMap.remove(
+                        new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank));
+                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime, customer.entryClass);
             } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                 IntDoubleKey forkedJobKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                 ForkedJob forkedJob = forkedCustomerMap.remove(forkedJobKey);
@@ -16530,9 +22013,10 @@ public final class Solver_ssj {
                             forkedJob.systemArrivalTime,
                             currentTime,
                             forkedJob.randomRank);
+                    updatedForkedJob.entryClass = forkedJob.entryClass;
                     handleJoinArrival(destNode, updatedForkedJob);
                 } else {
-                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime);
+                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime, customer.entryClass);
                 }
             } else if (destNode >= 0) {
                 int nextQueueIdx = serviceNodes.indexOf(Integer.valueOf(destNode));
@@ -16542,6 +22026,7 @@ public final class Solver_ssj {
                     Customer nextCustomer = new Customer(
                             destClassId, classPrio[destClassId],
                             customer.systemArrivalTime, currentTime, customer.randomRank);
+                    nextCustomer.entryClass = customer.entryClass;
                     if (forkedJob != null) {
                         ForkedJob nextForkedJob = new ForkedJob(
                                 forkedJob.forkJobId,
@@ -16551,6 +22036,7 @@ public final class Solver_ssj {
                                 forkedJob.systemArrivalTime,
                                 currentTime,
                                 forkedJob.randomRank);
+                        nextForkedJob.entryClass = forkedJob.entryClass;
                         arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                     } else {
                         arriveAtQueue(nextQueueIdx, nextCustomer);
@@ -16560,7 +22046,7 @@ public final class Solver_ssj {
 
             // Start service for next customer in queue (if any) - heterogeneous-aware
             if (!waitQueues[queueIdx].isEmpty()) {
-                Customer nextCustomer = waitQueues[queueIdx].poll();
+                Customer nextCustomer = pollServableWaiting(queueIdx);
                 int nextClassId = nextCustomer.classId;
                 ServerSelection serverSelection = findFreeServerForClass(queueIdx, nextClassId);
                 if (serverSelection.serverId >= 0) {
@@ -16571,7 +22057,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- SetupCompletion event (Kotlin lines 10889-10917) ----------
+        // ---------- SetupCompletion event ----------
 
         /** Setup completion event when a server finishes its cold start phase. */
         private final class SetupCompletion extends SimEvent {
@@ -16603,7 +22089,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- DelayoffCompletion event (Kotlin lines 10923-10952) ----------
+        // ---------- DelayoffCompletion event ----------
 
         /** Delayoff completion event when a server finishes its teardown phase. */
         private final class DelayoffCompletion extends SimEvent {
@@ -16637,7 +22123,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- DelayDeparture event body (Kotlin lines 10963-11086) ----------
+        // ---------- DelayDeparture event body ----------
 
         private void delayDepartureActions(int queueIdx, Customer customer) {
             trackEvent();
@@ -16652,6 +22138,7 @@ public final class Solver_ssj {
 
             updateQueueStats(queueIdx, classId);
             currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
             int stationIdx = serviceStations.get(queueIdx);
             if (stationIdx < fcRegionIndices.size() && fcRegionIndices.get(stationIdx) >= 0) {
@@ -16671,8 +22158,9 @@ public final class Solver_ssj {
 
             customersInService[queueIdx]--;
 
-            // Clean up delay job tracking (G-networks)
-            if (hasRemovalSignals) {
+            // Clean up delay job tracking (G-networks, global dependence). An entry
+            // left behind here would be re-timed into a phantom completion.
+            if (trackDelayJobs) {
                 Long jobIdToRemove = null;
                 for (Map.Entry<Long, DelayJob> entry : delayJobs.entrySet()) {
                     DelayJob dj = entry.getValue();
@@ -16699,15 +22187,17 @@ public final class Solver_ssj {
 
             if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                 double systemResponseTime = ssjSim.time() - customer.systemArrivalTime;
-                systemResponseTimeTally[classId].add(systemResponseTime);
+                systemResponseTimeTally[entryOf(customer.entryClass, classId)].add(systemResponseTime);
 
                 double systemTardiness = Math.max(0.0, ssjSim.time() - customer.absoluteDeadline);
                 systemTardinessTally[classId].add(systemTardiness);
 
-                systemCompletedCustomers[classId]++;
+                countSystemCompletion(entryOf(customer.entryClass, classId));
             } else if (destNode >= 0 && forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime);
+                pendingOuterForkedJob = forkedCustomerMap.remove(
+                        new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank));
+                handleForkArrival(destNode, parentJobId, destClassId, customer.systemArrivalTime, customer.entryClass);
             } else if (destNode >= 0 && joinNodes.contains(Integer.valueOf(destNode))) {
                 IntDoubleKey forkedJobKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                 ForkedJob forkedJob = forkedCustomerMap.remove(forkedJobKey);
@@ -16720,20 +22210,21 @@ public final class Solver_ssj {
                             forkedJob.systemArrivalTime,
                             ssjSim.time(),
                             forkedJob.randomRank);
+                    updatedForkedJob.entryClass = forkedJob.entryClass;
                     handleJoinArrival(destNode, updatedForkedJob);
                 } else {
-                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime);
+                    handleUnknownJoinArrival(destNode, destClassId, customer.systemArrivalTime, customer.entryClass);
                 }
             } else if (destNode >= 0) {
                 int nextQueueIdx = serviceNodes.indexOf(Integer.valueOf(destNode));
                 if (nextQueueIdx >= 0) {
                     if ((hasNegativeSignals && isNegativeSignal[destClassId]) ||
                             (hasCatastropheSignals && isCatastropheSignal[destClassId])) {
-                        handleNegativeSignalArrival(nextQueueIdx, destClassId, customer.systemArrivalTime);
+                        handleNegativeSignalArrival(nextQueueIdx, destClassId, customer.systemArrivalTime, customer.entryClass);
                     } else if (hasReplySignals && isReplySignal[destClassId]) {
                         IntDoubleKey replyFjKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                         ForkedJob replyFj = forkedCustomerMap.remove(replyFjKey);
-                        handleReplySignalArrival(nextQueueIdx, destClassId, customer.jobId, customer.systemArrivalTime, replyFj);
+                        handleReplySignalArrival(nextQueueIdx, destClassId, customer.jobId, customer.systemArrivalTime, customer.entryClass, replyFj);
                     } else {
                         IntDoubleKey forkedJobKey = new IntDoubleKey(queueIdx, customer.queueArrivalTime, customer.randomRank);
                         ForkedJob forkedJob = forkedCustomerMap.remove(forkedJobKey);
@@ -16747,6 +22238,7 @@ public final class Solver_ssj {
                                 customer.systemArrivalTime, ssjSim.time(),
                                 siroRng.nextDouble(), -1.0, outJobId,
                                 customer.absoluteDeadline, -1, null);
+                        nextCustomer.entryClass = customer.entryClass;
                         if (forkedJob != null) {
                             ForkedJob nextForkedJob = new ForkedJob(
                                     forkedJob.forkJobId,
@@ -16756,6 +22248,7 @@ public final class Solver_ssj {
                                     forkedJob.systemArrivalTime,
                                     ssjSim.time(),
                                     forkedJob.randomRank);
+                            nextForkedJob.entryClass = forkedJob.entryClass;
                             arriveAtQueueForked(nextQueueIdx, nextCustomer, nextForkedJob);
                         } else {
                             arriveAtQueue(nextQueueIdx, nextCustomer);
@@ -16765,7 +22258,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- EndOfWarmup event (Kotlin lines 11092-11101) ----------
+        // ---------- EndOfWarmup event ----------
 
         /** End of warmup event - resets statistics and schedules end of simulation. */
         private final class EndOfWarmup extends SimEvent {
@@ -16788,7 +22281,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- resetStatistics() body (Kotlin lines 11106-11144) ----------
+        // ---------- resetStatistics body ----------
 
         private void resetStatisticsImpl() {
             warmupEndTime = ssjSim.time();
@@ -16798,6 +22291,7 @@ public final class Solver_ssj {
                     updateBusyStats(qIdx, k);
                 }
             }
+            resetBusyPeriods();
             // Discard warmup cache statistics; cache contents themselves are kept.
             if (cacheStates != null) {
                 for (int cacheNodeIdx : cacheNodes) {
@@ -16846,21 +22340,51 @@ public final class Solver_ssj {
                     droppedByJoin[joinListIdx][k] = 0;
                 }
             }
+            if (fjRespTally != null) {
+                for (int p = 0; p < fjRespTally.length; p++) {
+                    for (int k = 0; k < numClasses; k++) {
+                        fjRespTally[p][k].init();
+                        fjReleases[p][k] = 0;
+                    }
+                }
+            }
+            // Places: the token-time, in-transit and busy-server integrals and the completion count restart
+            // here like the queues' (the result divides them by the post-warmup window getActualSimTime()).
+            // The marking, the embedded queue and the in-service tokens are state, not statistics, and stay.
+            double now = ssjSim.time();
+            for (int placeListIdx = 0; placeListIdx < placeNodes.size(); placeListIdx++) {
+                for (int k = 0; k < numClasses; k++) {
+                    totalPlaceTokenTime[placeListIdx][k] = 0.0;
+                    placeTransitTokenTime[placeListIdx][k] = 0.0;
+                    placeCompletions[placeListIdx][k] = 0;
+                    totalPlaceBusyTime[placeListIdx][k] = 0.0;
+                }
+                lastPlaceUpdateTime[placeListIdx] = now;
+                lastPlaceTransitUpdateTime[placeListIdx] = now;
+                lastPlaceBusyUpdateTime[placeListIdx] = now;
+            }
         }
 
-        // ---------- updateBusyStats() body (Kotlin lines 11149-11157) ----------
+        // ---------- updateBusyStats body ----------
 
         private void updateBusyStatsImpl(int queueIdx, int classId) {
             double currentTime = ssjSim.time();
             double elapsed = currentTime - lastBusyUpdateTime[queueIdx][classId];
             if (elapsed > 0) {
-                int busy = currentBusyServers[queueIdx][classId];
-                totalBusyTime[queueIdx][classId] += busy * elapsed;
+                // SERVERS OCCUPIED, not jobs in service: a job declaring server
+                // parallelism holds n slots for the whole of its service, so the
+                // utilization it contributes is n/c rather than 1/c.
+                int busy = currentBusyServers[queueIdx][classId]
+                        * parallelismOf(queueIdx, classId);
+                // A down server holds its job but delivers no work, so utilization
+                // is the work-weighted busy time: see breakdownSpeed.
+                totalBusyTime[queueIdx][classId] += busy * elapsed
+                        * breakdownSpeed(queueIdx, classId);
             }
             lastBusyUpdateTime[queueIdx][classId] = currentTime;
         }
 
-        // ---------- updateSetupStats() body (Kotlin lines 11164-11173) ----------
+        // ---------- updateSetupStats body ----------
 
         private void updateSetupStats(int queueIdx, int classId) {
             if (!warmupDone) return;
@@ -16873,7 +22397,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- updateDelayoffStats() body (Kotlin lines 11180-11189) ----------
+        // ---------- updateDelayoffStats body ----------
 
         private void updateDelayoffStats(int queueIdx, int classId) {
             if (!warmupDone) return;
@@ -16886,7 +22410,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- updatePSBusyStats() body (Kotlin lines 11195-11223) ----------
+        // ---------- updatePSBusyStats body ----------
 
         private void updatePSBusyStatsImpl(int queueIdx) {
             double currentTime = ssjSim.time();
@@ -16905,7 +22429,7 @@ public final class Solver_ssj {
 
                 for (int idx = 0; idx < jobs.size(); idx++) {
                     PSCustomer job = jobs.get(idx);
-                    double rate = rates[idx];
+                    double rate = rates[idx] * breakdownSpeed(queueIdx, job.classId);
                     if (rate > 0) {
                         totalBusyTime[queueIdx][job.classId] += rate * elapsed;
                     }
@@ -16915,13 +22439,13 @@ public final class Solver_ssj {
             psLastBusyUpdateTime[queueIdx] = currentTime;
         }
 
-        // ---------- getActualSimTime() (Kotlin lines 11228-11230) ----------
+        // ---------- getActualSimTime ----------
 
         private double getActualSimTime() {
             return ssjSim.time() - warmupEndTime;
         }
 
-        // ---------- EndOfSimulation actions (Kotlin lines 11236-11271) ----------
+        // ---------- EndOfSimulation actions ----------
 
         private void endOfSimulationActions() {
             // Final update of queue and busy statistics
@@ -16955,7 +22479,7 @@ public final class Solver_ssj {
             ssjSim.stop();
         }
 
-        // ---------- ProgressEvent (Kotlin lines 11277-11301) ----------
+        // ---------- ProgressEvent ----------
 
         /** Progress reporting event. */
         private final class ProgressEvent extends SimEvent {
@@ -16990,7 +22514,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- RenegingEvent body (Kotlin lines 11315-11357) ----------
+        // ---------- RenegingEvent body ----------
 
         private void renegingActions(int queueIdx, Customer customer, ImpatientKey impatientKey) {
             trackEvent();
@@ -17015,6 +22539,7 @@ public final class Solver_ssj {
             if (removed) {
                 updateQueueStats(queueIdx, classId);
                 currentQueueLength[queueIdx][classId]--;
+            trackBusyPeriods(queueIdx, classId, -1);
 
                 if (warmupDone) {
                     renegedCustomers[queueIdx][classId]++;
@@ -17040,40 +22565,36 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- RetrialEvent body (Kotlin lines 11368-11428) ----------
+        // ---------- RetrialEvent body ----------
 
         private void retrialActions(int queueIdx, OrbitJob orbitJob) {
             trackEvent();
             int classId = orbitJob.customer.classId;
             double currentTime = ssjSim.time();
-
-            // Remove from orbit tracking
-            Iterator<OrbitJob> it = orbitJobs[queueIdx].iterator();
-            while (it.hasNext()) {
-                if (it.next() == orbitJob) {
-                    it.remove();
-                    break;
-                }
+            orbitJob.retrialEvent = null;
+            if (retrialConstantPolicy[queueIdx][classId]) {
+                constantRetrialPending[queueIdx][classId] = false;
+            }
+            if (!orbitJobs[queueIdx].contains(orbitJob)) {
+                return;
             }
 
-            updateOrbitTimeStats(queueIdx, classId);
-            currentOrbitSize[queueIdx][classId]--;
-
-            int currentTotal = getTotalCustomersAtStation(queueIdx);
-            int capacity = bufferCapacities[queueIdx];
-
-            if (currentTotal < capacity) {
+            if (retrialServerFree(queueIdx, classId)) {
+                leaveOrbit(queueIdx, orbitJob, false);
+                // The response time runs from the first arrival at the station,
+                // orbit included, so that RespT = QLen / Tput as in MAM/CTMC/SSA.
                 Customer newCustomer = new Customer(
                         orbitJob.customer.classId,
                         orbitJob.customer.priority,
                         orbitJob.customer.systemArrivalTime,
-                        currentTime,
+                        orbitJob.orbitEntryTime,
                         siroRng.nextDouble(),
                         -1.0,
                         orbitJob.customer.jobId,
                         orbitJob.customer.absoluteDeadline,
                         -1,
                         null);
+                newCustomer.entryClass = orbitJob.customer.entryClass;
 
                 if (warmupDone) {
                     retriedCustomers[queueIdx][classId]++;
@@ -17086,27 +22607,37 @@ public final class Solver_ssj {
 
                 arriveAtQueueFromRetrial(queueIdx, newCustomer);
             } else {
-                int newAttempts = orbitJob.retrialAttempts + 1;
-                if (orbitJob.maxAttempts >= 0 && newAttempts >= orbitJob.maxAttempts) {
+                orbitJob.retrialAttempts++;
+                if (orbitJob.maxAttempts > 0 && orbitJob.retrialAttempts >= orbitJob.maxAttempts) {
+                    leaveOrbit(queueIdx, orbitJob, true);
                     if (warmupDone) {
                         maxRetriesExceeded[queueIdx][classId]++;
                     }
                     if (options.verbose == VerboseLevel.DEBUG) {
                         System.out.println("RETRIAL_DROPPED: Queue " + queueIdx + " class "
                                 + classId + " at time " + currentTime + " after "
-                                + newAttempts + " attempts");
+                                + orbitJob.retrialAttempts + " attempts");
                     }
                 } else {
-                    scheduleRetrial(queueIdx, orbitJob.customer, newAttempts, orbitJob.maxAttempts);
+                    // A failed retry keeps the job in the orbit: under LINEAR it
+                    // re-arms its own clock; under CONSTANT the shared clock goes
+                    // round the orbit, oldest first.
+                    if (retrialConstantPolicy[queueIdx][classId]) {
+                        orbitJobs[queueIdx].remove(orbitJob);
+                        orbitJobs[queueIdx].add(orbitJob);
+                        armRetrialClock(queueIdx, oldestInOrbit(queueIdx, classId));
+                    } else {
+                        armRetrialClock(queueIdx, orbitJob);
+                    }
                     if (options.verbose == VerboseLevel.DEBUG) {
                         System.out.println("RETRIAL_RESCHEDULE: Queue " + queueIdx + " class "
-                                + classId + " attempt " + newAttempts + " at time " + currentTime);
+                                + classId + " attempt " + orbitJob.retrialAttempts + " at time " + currentTime);
                     }
                 }
             }
         }
 
-        // ---------- selectDestination (Kotlin lines 11437-11446) ----------
+        // ---------- selectDestination ----------
 
         private RoutingResult selectDestination(int fromNode, int classId) {
             if (!loggerNodes.isEmpty() || !routerNodes.isEmpty()
@@ -17117,10 +22648,12 @@ public final class Solver_ssj {
             return selectDestinationWithClassSwitch(fromNode, classId);
         }
 
-        // ---------- handleForkArrival (Kotlin lines 11457-11519) ----------
+        // ---------- handleForkArrival ----------
 
         private void handleForkArrival(int forkNodeIdx, long parentJobId, int classId,
-                                       double systemArrivalTime) {
+                                       double systemArrivalTime, int entryClass) {
+            ForkedJob outerForkedJob = pendingOuterForkedJob;
+            pendingOuterForkedJob = null;
             int forkListIdx = forkNodes.indexOf(Integer.valueOf(forkNodeIdx));
             if (forkListIdx < 0) return;
 
@@ -17144,14 +22677,55 @@ public final class Solver_ssj {
                 return;
             }
 
-            int totalTasks = outputDestinations.size() * fanOut;
+            // How many tasks each branch emits on THIS firing. A plain fork
+            // takes the fixed count and draws nothing; a variable one draws the
+            // branch activation and the degree per link, so the total the Join
+            // must wait for is known only after the draws.
+            int[] perBranch = new int[outputDestinations.size()];
+            int totalTasks = 0;
+            double[][] lk = forkFanOutLink[forkListIdx];
+            for (int b = 0; b < outputDestinations.size(); b++) {
+                RoutingResult dest = outputDestinations.get(b);
+                int n;
+                if (lk == null) {
+                    n = fanOut;
+                } else {
+                    double p = forkFanOutProb[forkListIdx][dest.destNode][classId];
+                    if (p < 1.0 && forkDegreeRng.nextDouble() >= p) {
+                        n = 0;  // branch does not fire on this job
+                    } else {
+                        jline.lang.processes.DiscreteSampler d =
+                                forkFanOutDist[forkListIdx][dest.destNode][classId];
+                        n = (d == null) ? (int) Math.round(lk[dest.destNode][classId])
+                                        : sampleForkDegree(d);
+                    }
+                }
+                perBranch[b] = n;
+                totalTasks += n;
+            }
+
+            if (totalTasks <= 0) {
+                // Every branch declined, so the parent has no sibling to wait
+                // for and its Join could never fire. sn_fj_validate refuses a
+                // fork that can reach this state, so reaching it means the
+                // struct was built without that check.
+                line_error(mfilename(new Object() {}),
+                        "Fork '" + sn.nodenames.get(forkNodeIdx) + "' emitted no sibling: "
+                        + "at least one branch must be certain to emit at least one task.");
+            }
 
             ForkJobInfo forkInfo = new ForkJobInfo(
                     parentJobId, classId, systemArrivalTime, forkNodeIdx, totalTasks);
+            forkInfo.parentEntryClass = entryClass;
+            forkInfo.forkArrivalTime = currentTime;
             forkJobInfoMap.put(Long.valueOf(parentJobId), forkInfo);
+            if (outerForkedJob != null) {
+                outerForkedJobMap.put(Long.valueOf(parentJobId), outerForkedJob);
+            }
 
-            for (RoutingResult dest : outputDestinations) {
-                for (int taskIdx = 0; taskIdx < fanOut; taskIdx++) {
+            for (int b = 0; b < outputDestinations.size(); b++) {
+                RoutingResult dest = outputDestinations.get(b);
+                for (int taskIdx = 0; taskIdx < perBranch[b]; taskIdx++) {
                     long forkedJobId = nextForkedJobId++;
                     forkedJobParentMap.put(Long.valueOf(forkedJobId), Long.valueOf(parentJobId));
 
@@ -17163,13 +22737,48 @@ public final class Solver_ssj {
                             systemArrivalTime,
                             currentTime,
                             siroRng.nextDouble());
+                    forkedJob.entryClass = entryClass;
 
                     routeForkedJob(forkedJob, dest.destNode);
                 }
             }
         }
 
-        // ---------- routeForkedJob (Kotlin lines 11525-11600) ----------
+        /** One draw from a jobs-per-link distribution, by inverse CDF on its pmf. */
+        private int sampleForkDegree(jline.lang.processes.DiscreteSampler d) {
+            Matrix p = (Matrix) d.getParam(1).getValue();
+            Matrix x = (Matrix) d.getParam(2).getValue();
+            double tot = 0.0;
+            for (int e = 0; e < p.length(); e++) tot += p.get(e);
+            double u = forkDegreeRng.nextDouble() * tot;
+            double acc = 0.0;
+            for (int e = 0; e < p.length(); e++) {
+                acc += p.get(e);
+                if (u <= acc) return (int) Math.round(x.get(e));
+            }
+            return (int) Math.round(x.get(x.length() - 1));
+        }
+
+        /**
+         * True when a fork's parameters actually vary: some branch is uncertain,
+         * some link carries a count other than the scalar, or some link draws
+         * its count. A fork that declares the matrices but leaves them uniform
+         * stays on the fixed path, so it keeps drawing nothing.
+         */
+        private boolean isVariableFork(jline.lang.nodeparam.ForkNodeParam param) {
+            int I = param.fanOutLink.getNumRows();
+            int R = param.fanOutLink.getNumCols();
+            for (int k = 0; k < I; k++)
+                for (int r = 0; r < R; r++) {
+                    if (param.fanOutProb.get(k, r) == 0.0) continue;  // link not taken
+                    if (param.fanOutProb.get(k, r) != 1.0) return true;
+                    if (param.fanOutLink.get(k, r) != param.fanOut) return true;
+                    if (param.fanOutDist != null && param.fanOutDist[k][r] != null) return true;
+                }
+            return false;
+        }
+
+        // ---------- routeForkedJob ----------
 
         private void routeForkedJob(ForkedJob forkedJob, int destNode) {
             int currentNode = destNode;
@@ -17189,8 +22798,12 @@ public final class Solver_ssj {
                 }
 
                 if (forkNodes.contains(Integer.valueOf(currentNode))) {
-                    handleForkArrival(currentNode, forkedJob.forkJobId, currentClass,
-                            forkedJob.systemArrivalTime);
+                    // A parent id of its own: forkJobId is drawn from the sibling
+                    // counter and can collide with a parent id in forkJobInfoMap.
+                    long nestedParentId = nextJobId++;
+                    pendingOuterForkedJob = forkedJob;
+                    handleForkArrival(currentNode, nestedParentId, currentClass,
+                            forkedJob.systemArrivalTime, forkedJob.entryClass);
                     return;
                 }
 
@@ -17209,6 +22822,7 @@ public final class Solver_ssj {
                             forkedJob.randomRank,
                             -1.0, siblingJobId,
                             Double.POSITIVE_INFINITY, -1, null);
+                    customer.entryClass = forkedJob.entryClass;
                     arriveAtQueueForked(queueIdx, customer, forkedJob);
                     return;
                 }
@@ -17242,7 +22856,7 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- arriveAtQueueForked (Kotlin lines 11606-11619) ----------
+        // ---------- arriveAtQueueForked ----------
 
         private void arriveAtQueueForked(int queueIdx, Customer customer, ForkedJob forkedJob) {
             if (isPSScheduling(schedStrategies[queueIdx])) {
@@ -17256,7 +22870,7 @@ public final class Solver_ssj {
             arriveAtQueue(queueIdx, customer);
         }
 
-        // ---------- handleJoinArrival (Kotlin lines 11631-11778) ----------
+        // ---------- handleJoinArrival ----------
 
         private void handleJoinArrival(int joinNodeIdx, ForkedJob forkedJob) {
             long parentJobId = forkedJob.parentJobId;
@@ -17349,13 +22963,39 @@ public final class Solver_ssj {
                     }
 
                     joinCompletions[joinListIdx][forkInfo.parentClassId]++;
+                    // FJ section sample: parent's arrival at the Fork to its release here
+                    int fjp = fjPairIndex(forkInfo.forkNodeIdx, joinNodeIdx);
+                    if (fjp >= 0) {
+                        fjRespTally[fjp][forkInfo.parentClassId].add(currentTime - forkInfo.forkArrivalTime);
+                        fjReleases[fjp][forkInfo.parentClassId]++;
+                    }
                 }
 
                 forkJobInfoMap.remove(Long.valueOf(parentJobId));
+                ForkedJob outerForkedJob = outerForkedJobMap.remove(Long.valueOf(parentJobId));
 
                 RoutingResult routingResult = selectDestination(joinNodeIdx, forkInfo.parentClassId);
                 int destNode = routingResult.destNode;
                 int destClassId = routingResult.destClassId;
+
+                if (outerForkedJob != null) {
+                    // The released parent is still a sibling of an enclosing
+                    // section: it leaves this Join as that sibling, so the outer
+                    // Join (or a further nested Fork) sees it for what it is.
+                    if (destNode >= 0) {
+                        ForkedJob continuing = new ForkedJob(
+                                outerForkedJob.forkJobId,
+                                outerForkedJob.parentJobId,
+                                destClassId,
+                                classPrio[destClassId],
+                                outerForkedJob.systemArrivalTime,
+                                currentTime,
+                                outerForkedJob.randomRank);
+                        continuing.entryClass = outerForkedJob.entryClass;
+                        routeForkedJob(continuing, destNode);
+                    }
+                    return;
+                }
 
                 if (destNode >= 0 && !sinkNodes.contains(Integer.valueOf(destNode))
                         && destClassId == forkInfo.parentClassId) {
@@ -17373,15 +23013,15 @@ public final class Solver_ssj {
 
                 if (destNode >= 0 && sinkNodes.contains(Integer.valueOf(destNode))) {
                     double systemResponseTime = ssjSim.time() - forkInfo.parentSystemArrivalTime;
-                    systemResponseTimeTally[forkInfo.parentClassId].add(systemResponseTime);
-                    systemCompletedCustomers[forkInfo.parentClassId]++;
+                    systemResponseTimeTally[entryOf(forkInfo.parentEntryClass, forkInfo.parentClassId)].add(systemResponseTime);
+                    countSystemCompletion(entryOf(forkInfo.parentEntryClass, forkInfo.parentClassId));
                 } else if (destNode >= 0) {
                     routeParentJobFromJoin(destNode, destClassId, forkInfo);
                 }
             }
         }
 
-        // ---------- routeParentJobFromJoin (Kotlin lines 11783-11876) ----------
+        // ---------- routeParentJobFromJoin ----------
 
         private void routeParentJobFromJoin(int destNode, int destClassId, ForkJobInfo forkInfo) {
             double currentTime = ssjSim.time();
@@ -17395,15 +23035,15 @@ public final class Solver_ssj {
 
                 if (sinkNodes.contains(Integer.valueOf(currentNode))) {
                     double systemResponseTime = currentTime - forkInfo.parentSystemArrivalTime;
-                    systemResponseTimeTally[forkInfo.parentClassId].add(systemResponseTime);
-                    systemCompletedCustomers[forkInfo.parentClassId]++;
+                    systemResponseTimeTally[entryOf(forkInfo.parentEntryClass, forkInfo.parentClassId)].add(systemResponseTime);
+                    countSystemCompletion(entryOf(forkInfo.parentEntryClass, forkInfo.parentClassId));
                     return;
                 }
 
                 if (forkNodes.contains(Integer.valueOf(currentNode))) {
                     long newParentJobId = nextJobId++;
                     handleForkArrival(currentNode, newParentJobId, currentClass,
-                            forkInfo.parentSystemArrivalTime);
+                            forkInfo.parentSystemArrivalTime, forkInfo.parentEntryClass);
                     return;
                 }
 
@@ -17433,6 +23073,7 @@ public final class Solver_ssj {
                             forkInfo.parentSystemArrivalTime,
                             currentTime,
                             siroRng.nextDouble());
+                    customer.entryClass = forkInfo.parentEntryClass;
                     arriveAtQueue(queueIdx, customer);
                     return;
                 }
@@ -17466,26 +23107,26 @@ public final class Solver_ssj {
             }
         }
 
-        // ---------- handleDestinationIfFork (Kotlin lines 11882-11888) ----------
+        // ---------- handleDestinationIfFork ----------
 
-        private boolean handleDestinationIfFork(int destNode, int classId, double systemArrivalTime) {
+        private boolean handleDestinationIfFork(int destNode, int classId, double systemArrivalTime, int entryClass) {
             if (forkNodes.contains(Integer.valueOf(destNode))) {
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNode, parentJobId, classId, systemArrivalTime);
+                handleForkArrival(destNode, parentJobId, classId, systemArrivalTime, entryClass);
                 return true;
             }
             return false;
         }
 
-        // ---------- isJoinNode (Kotlin lines 11896-11898) ----------
+        // ---------- isJoinNode ----------
 
         private boolean isJoinNode(int destNode) {
             return joinNodes.contains(Integer.valueOf(destNode));
         }
 
-        // ---------- handleUnknownJoinArrival (Kotlin lines 11904-11935) ----------
+        // ---------- handleUnknownJoinArrival ----------
 
-        private void handleUnknownJoinArrival(int joinNodeIdx, int classId, double systemArrivalTime) {
+        private void handleUnknownJoinArrival(int joinNodeIdx, int classId, double systemArrivalTime, int entryClass) {
             int joinListIdx = joinNodes.indexOf(Integer.valueOf(joinNodeIdx));
             if (joinListIdx < 0) return;
 
@@ -17515,11 +23156,12 @@ public final class Solver_ssj {
                         systemArrivalTime,
                         ssjSim.time(),
                         0.0);
+                syntheticForkedJob.entryClass = entryClass;
                 handleJoinArrival(joinNodeIdx, syntheticForkedJob);
             }
         }
 
-        // ---------- findFreeServer impl (Kotlin lines 11944-11977) ----------
+        // ---------- findFreeServer impl ----------
 
         private int findFreeServerImpl(int queueIdx) {
             if (!hasSetupDelayoff[queueIdx]) {
@@ -17553,21 +23195,27 @@ public final class Solver_ssj {
             return -1;
         }
 
-        // ---------- findFreeServerForClass impl (start, Kotlin lines 11994-12000) ----------
-        // NOTE: full implementation completes in PART 9 (Kotlin lines 12000+); this stub
-        // handles the homogeneous case and falls through to subsequent translation chunks
-        // for heterogeneous queues.
+        // ---------- findFreeServerForClass impl (start,) ----------
+        // Homogeneous queues are handled here; heterogeneous ones are handled by
+        // findFreeServerForClassHetero below.
 
         private ServerSelection findFreeServerForClassImpl(int queueIdx, int classId) {
+            if (hasServerParallelism && serverParallelism[queueIdx][classId] > 1
+                    && countFreeServers(queueIdx) < serverParallelism[queueIdx][classId]) {
+                // The job seizes all n servers at once and holds them for the whole
+                // of its service, so a station with fewer than n idle slots cannot
+                // start it even though one of them is free.
+                return new ServerSelection(-1, -1);
+            }
             if (numServerTypes[queueIdx] == 0) {
                 int serverId = findFreeServer(queueIdx);
                 return new ServerSelection(serverId, -1);
             }
-            // Heterogeneous case - delegate to PART 9 helper (defined in next chunk)
+            // Heterogeneous case - delegate to findFreeServerForClassHetero
             return findFreeServerForClassHetero(queueIdx, classId);
         }
 
-        /** Heterogeneous server selection (Kotlin lines 12001-12019). */
+        /** Heterogeneous server selection. */
         private ServerSelection findFreeServerForClassHetero(int queueIdx, int classId) {
             // Get compatible server types with available capacity
             List<Integer> compatibleTypes = getCompatibleServerTypes(queueIdx, classId);
@@ -17591,11 +23239,9 @@ public final class Solver_ssj {
             return new ServerSelection(serverId, selectedType);
         }
 
-        // ==================== PART 9 TRANSLATION (Kotlin lines 12001-13500) ====================
-
         /**
          * Gets list of server types compatible with given class that have available capacity.
-         * Kotlin line 12024.
+         *
          */
         private List<Integer> getCompatibleServerTypes(int queueIdx, int classId) {
             int nTypes = numServerTypes[queueIdx];
@@ -17615,7 +23261,7 @@ public final class Solver_ssj {
         /**
          * Finds a free server within a specific server type.
          * Handles setup/delayoff state if enabled.
-         * Kotlin line 12045.
+         *
          */
         private int findFreeServerOfType(int queueIdx, int typeId) {
             // Find the range of server IDs for this type
@@ -17659,7 +23305,7 @@ public final class Solver_ssj {
 
         /**
          * Selects server type according to the heterogeneous scheduling policy.
-         * Kotlin line 12087.
+         *
          */
         private int selectServerType(int queueIdx, int classId,
                                      List<Integer> compatibleTypes,
@@ -17685,7 +23331,7 @@ public final class Solver_ssj {
             }
         }
 
-        /** ORDER: First compatible server type in definition order. Kotlin line 12107. */
+        /** ORDER: First compatible server type in definition order. */
         private int selectServerTypeORDER(List<Integer> compatibleTypes) {
             if (compatibleTypes.isEmpty()) return -1;
             int min = Integer.MAX_VALUE;
@@ -17695,7 +23341,7 @@ public final class Solver_ssj {
             return (min == Integer.MAX_VALUE) ? -1 : min;
         }
 
-        /** ALIS: Round-robin among compatible types. Kotlin line 12112. */
+        /** ALIS: Round-robin among compatible types. */
         private int selectServerTypeALIS(int queueIdx, List<Integer> compatibleTypes) {
             List<Integer> order = serverTypeOrder[queueIdx];
             for (int i = 0; i < order.size(); i++) {
@@ -17710,7 +23356,7 @@ public final class Solver_ssj {
             return compatibleTypes.isEmpty() ? -1 : compatibleTypes.get(0);
         }
 
-        /** ALFS: Prefer types with fewer compatible classes (least flexible first). Kotlin line 12126. */
+        /** ALFS: Prefer types with fewer compatible classes (least flexible first). */
         private int selectServerTypeALFS(int queueIdx, List<Integer> compatibleTypes) {
             int[] sortedTypes = alfsOrder[queueIdx];
             for (int i = 0; i < sortedTypes.length; i++) {
@@ -17722,12 +23368,12 @@ public final class Solver_ssj {
             return compatibleTypes.isEmpty() ? -1 : compatibleTypes.get(0);
         }
 
-        /** FAIRNESS: Simple round-robin among compatible types. Kotlin line 12138. */
+        /** FAIRNESS: Simple round-robin among compatible types. */
         private int selectServerTypeFAIRNESS(int queueIdx, List<Integer> compatibleTypes) {
             return selectServerTypeALIS(queueIdx, compatibleTypes);
         }
 
-        /** FSF: Fastest Server First — pick type with highest service rate for this class. Kotlin line 12144. */
+        /** FSF: Fastest Server First — pick type with highest service rate for this class. */
         private int selectServerTypeFSF(int queueIdx, int classId, List<Integer> compatibleTypes) {
             int bestType = -1;
             double bestRate = -1.0;
@@ -17743,7 +23389,7 @@ public final class Solver_ssj {
             return compatibleTypes.isEmpty() ? -1 : compatibleTypes.get(0);
         }
 
-        /** RAIS: Random Available Idle Server. Kotlin line 12160. */
+        /** RAIS: Random Available Idle Server. */
         private int selectServerTypeRAIS(List<Integer> compatibleTypes) {
             if (compatibleTypes.isEmpty()) return -1;
             int idx = (int) (routingRng.nextDouble() * compatibleTypes.size());
@@ -17754,7 +23400,7 @@ public final class Solver_ssj {
 
         /**
          * Generates a setup (cold start) time for a server at the given queue and class.
-         * Kotlin line 12473.
+         *
          */
         private double generateSetupTime(int queueIdx, int classId) {
             RandomVariateGen gen = setupGens[queueIdx][classId];
@@ -17763,7 +23409,7 @@ public final class Solver_ssj {
 
         /**
          * Generates a delayoff (teardown) time for a server at the given queue and class.
-         * Kotlin line 12485.
+         *
          */
         private double generateDelayoffTime(int queueIdx, int classId) {
             RandomVariateGen gen = delayoffGens[queueIdx][classId];
@@ -17782,7 +23428,7 @@ public final class Solver_ssj {
 
         /**
          * Race semantics: pick winner among enabled modes.
-         * Kotlin line 12740.
+         *
          */
         private ModeRaceResult selectModeByRace(int transListIdx, List<TransitionModeInfo> modes) {
             if (modes.isEmpty()) return new ModeRaceResult(null, 0.0);
@@ -17821,7 +23467,7 @@ public final class Solver_ssj {
 
         /**
          * Selects a transition mode by priority and probabilistic weight tie-break.
-         * Kotlin line 12772.
+         *
          */
         private TransitionModeInfo selectTransitionMode(List<TransitionModeInfo> enabledModes) {
             if (enabledModes.isEmpty()) return null;
@@ -17862,7 +23508,7 @@ public final class Solver_ssj {
         /**
          * Check if a transition mode is enabled (all enabling conditions met,
          * no inhibiting conditions violated, and server availability).
-         * Kotlin line 12799.
+         *
          */
         private boolean isTransitionModeEnabled(int transListIdx, TransitionModeInfo mode) {
             // Check server availability
@@ -17897,7 +23543,7 @@ public final class Solver_ssj {
 
         /**
          * Fire a transition: consume input tokens, track in transit, schedule completion.
-         * Kotlin line 12833.
+         *
          * preSampledFiringTime may be null (use NaN sentinel via Double object).
          */
         private void fireTransition(int transListIdx, TransitionModeInfo mode,
@@ -17975,10 +23621,6 @@ public final class Solver_ssj {
         }
 
         /**
-         * Sample firing time for a timed transition.
-         * Kotlin line 12903.
-         */
-        /**
          * Cancel every in-flight dependent firing clock and free its server, so the
          * timed top-up in checkAndFireTransitions redraws it at the current marking.
          * Exact for exponential firing by the memoryless property (the residual of a
@@ -17991,12 +23633,16 @@ public final class Solver_ssj {
             for (int i = 0; i < pending.size(); i++) {
                 TransitionFiring tf = pending.get(i);
                 tf.cancel();
-                if (transitionInService[tf.transListIdx][tf.modeIdx] > 0) {
+                if (transitionClocks[tf.transListIdx][tf.modeIdx].remove(tf)) {
                     transitionInService[tf.transListIdx][tf.modeIdx]--;
                 }
             }
         }
 
+        /**
+         * Sample firing time for a timed transition.
+         *
+         */
         private double sampleTransitionFiringTime(int transListIdx, int modeIdx) {
             RandomVariateGen gen = transitionFiringGens[transListIdx][modeIdx];
             double delay;
@@ -18043,7 +23689,7 @@ public final class Solver_ssj {
         /**
          * Transition firing completion event. When the firing delay elapses,
          * tokens are removed from transit and produced at output nodes.
-         * Kotlin line 12917.
+         *
          */
         private final class TransitionFiring extends SimEvent {
             @Override
@@ -18066,14 +23712,13 @@ public final class Solver_ssj {
                 // This clock fired, so it is no longer a resampleable in-flight clock.
                 if (mode.firingDep != null) inflightDependent.remove(this);
                 // This clock instance is no longer in flight.
+                transitionClocks[transListIdx][modeIdx].remove(this);
                 transitionInService[transListIdx][modeIdx]--;
 
-                // Atomic-firing race semantics: the required tokens were not reserved
-                // when this clock was scheduled, so re-check the mode is still enabled
-                // in the current marking. If a competing firing consumed the tokens in
-                // the meantime the clock is simply discarded (enabling-memory policy;
-                // exact for exponential firing times), and checkAndFireTransitions will
-                // reschedule the mode once it becomes enabled again.
+                // Race semantics: no tokens were reserved when this clock was scheduled.
+                // checkAndFireTransitions stops the excess clocks of every mode after each
+                // firing, so a live clock should find its mode enabled; the re-check keeps
+                // the firing atomic regardless.
                 if (transitionModeEnablingDegree(mode) >= 1) {
                     fireAtomic(transListIdx, mode);
                 }
@@ -18086,7 +23731,7 @@ public final class Solver_ssj {
 
         /**
          * Route a token from a transition to a destination node.
-         * Kotlin line 12983.
+         *
          */
         private void routeTokenFromTransition(int transNodeIdx, int destNodeIdx, int classId) {
             double currentTime = ssjSim.time();
@@ -18116,7 +23761,7 @@ public final class Solver_ssj {
                 // Note: checkAndFireTransitions() is called at the end of TransitionFiring
             } else if (sinkNodes.contains(destNodeIdx)) {
                 // Token leaves system
-                systemCompletedCustomers[classId]++;
+                countSystemCompletion(classId);
             } else if (serviceNodes.contains(destNodeIdx)) {
                 // Route to service node (queue)
                 int queueIdx = serviceNodes.indexOf(destNodeIdx);
@@ -18125,94 +23770,147 @@ public final class Solver_ssj {
                         siroRng.nextDouble(),
                         -1.0, -1L,
                         currentTime + classDeadline[classId], -1, null);
+                customer.entryClass = classId;
                 arriveAtQueue(queueIdx, customer);
             } else if (forkNodes.contains(destNodeIdx)) {
                 // Route to fork
                 long parentJobId = nextJobId++;
-                handleForkArrival(destNodeIdx, parentJobId, classId, currentTime);
+                handleForkArrival(destNodeIdx, parentJobId, classId, currentTime, classId);
             } else if (transitionNodes.contains(destNodeIdx)) {
                 // Token goes directly to another transition
                 checkAndFireTransitions();
             }
         }
 
-        /** Check if a node is a Place node. Kotlin line 13030. */
+        /** Check if a node is a Place node. */
         private boolean isPlaceNode(int nodeIdx) {
             return placeNodes.contains(nodeIdx);
         }
 
-        /** Check if a node is a Transition node. Kotlin line 13035. */
+        /** Check if a node is a Transition node. */
         private boolean isTransitionNode(int nodeIdx) {
             return transitionNodes.contains(nodeIdx);
         }
 
         /**
-         * Gets the number of servers compatible with a given class at a queue.
-         * For heterogeneous queues, returns sum of servers across compatible types.
-         * Kotlin line 13070.
+         * The declared peak of one dependence, or a refusal naming the setter
+         * that should have carried it. The peak of a station is a single number,
+         * so the largest per-class entry is taken, as solver_nc_conv does.
+         *
+         * @param peaks sn.cdscalingpeak or sn.jdscalingpeak
+         * @param station the station whose declaration is being read
+         * @param setter the call the user should have made
+         * @return the declared peak, strictly positive
          */
+        /** Largest declared peak among the classes of class r's chain (1 when none is positive). */
+        private double chainPeak(Map<jline.lang.nodes.Station, Matrix> peaks, jline.lang.nodes.Station station, int r) {
+            Matrix pk = (peaks == null) ? null : peaks.get(station);
+            if (pk == null || pk.length() == 0) {
+                return 1.0;
+            }
+            double m = 0.0;
+            for (int c = 0; c < sn.nchains; c++) {
+                if (sn.chains.get(c, r) <= 0) continue;
+                for (int k = 0; k < sn.nclasses; k++) {
+                    if (sn.chains.get(c, k) > 0) {
+                        double v = pk.length() > 1 ? pk.get(k) : pk.get(0);
+                        if (Double.isFinite(v) && v > m) m = v;
+                    }
+                }
+            }
+            return m > 0 ? m : 1.0;
+        }
+
+        private double declaredPeak(Map<jline.lang.nodes.Station, Matrix> peaks,
+                                    jline.lang.nodes.Station station, String setter) {
+            Matrix pk = (peaks == null) ? null : peaks.get(station);
+            double m = 0.0;
+            if (pk != null) {
+                for (int i = 0; i < pk.length(); i++) {
+                    if (Double.isFinite(pk.get(i)) && pk.get(i) > m) m = pk.get(i);
+                }
+            }
+            if (!(m > 0)) {
+                throw new RuntimeException("SolverLDES: station '" + station.getName()
+                        + "' declares a dependent scaling with no declared peak rate."
+                        + " Utilization there is T*E[S]/peak, so pass the peak to " + setter);
+            }
+            return m;
+        }
+
         /**
          * Peak service-rate scaling at a station, in units of its nominal rate, or
          * 0 when the station has no load or class dependence (the caller then falls
          * back to the measured busy-time tally).
          *
-         * <p>For load dependence this is max_n alpha(n) over the tabulated range.
-         * For class dependence it is max over the reachable per-class population
-         * lattice and over the classes, since utilization is a per-station quantity
-         * and the whole station shares one normalizer. Both mirror
-         * max(lldscaling(ist,:)) in solver_ncld.</p>
+         * <p>For load dependence this is max(c, max_n alpha(n)) over the tabulated
+         * range, CTMC's own ceff. For class or joint dependence it is the DECLARED
+         * peak, the product of sn.cdscalingpeak and sn.jdscalingpeak where both are
+         * present -- not a sweep of the handle over an invented lattice, which
+         * disagrees with every analytic solver.
+         * Utilization is a per-station quantity, so the whole station shares one
+         * normalizer, mirroring max(lldscaling(ist,:)) in solver_ncld.</p>
+         *
+         * <p>A global (Whittle) dependence rescales the rate the same way, so its
+         * DECLARED peak sn.gdscalingpeak multiplies whichever of the two applies,
+         * and stands alone when neither does. That is the rule solver_ssa_serial
+         * applies: a declared peak of any of the three families takes over, and
+         * ceff is the fallback only when none is present. Unlike the other two it
+         * is declared per station AND class, so this takes the class.</p>
+         *
+         * @param queueIdx service-node index
+         * @param classId  job class, for the per-class global-dependence peak
+         * @return the peak scaling, or 0 when the station declares no dependence
          */
-        private double getPeakScaling(int queueIdx) {
+        private double getPeakScaling(int queueIdx, int classId) {
             double peak = 0.0;
-            if (hasCd && cdFunctions != null && queueIdx < cdFunctions.length
-                    && cdFunctions[queueIdx] != null) {
-                int K = numClasses;
-                int[] maxc = new int[K];
-                for (int r = 0; r < K; r++) {
-                    double nj = sn.njobs.get(r);
-                    // Open classes are unbounded; the tabulated handle saturates, so
-                    // probe the same cutoff the JSON writer materializes them on.
-                    maxc[r] = (Double.isFinite(nj) && nj > 0) ? (int) Math.round(nj) : 10;
-                }
-                int[] n = new int[K];
-                while (true) {
-                    int tot = 0;
-                    for (int r = 0; r < K; r++) tot += n[r];
-                    if (tot > 0) {
-                        Matrix nv = new Matrix(1, K);
-                        for (int r = 0; r < K; r++) nv.set(0, r, n[r]);
-                        Matrix bv = cdFunctions[queueIdx].apply(nv);
-                        for (int r = 0; r < bv.getNumElements(); r++) {
-                            double v = bv.get(r);
-                            if (Double.isFinite(v) && v > peak) peak = v;
-                        }
-                    }
-                    int s = K - 1;
-                    while (s >= 0 && n[s] == maxc[s]) { n[s] = 0; s--; }
-                    if (s < 0) break;
-                    n[s]++;
-                }
-                return peak;
+            double gdPeak = (hasGd && gdPeaks != null && classId >= 0)
+                    ? gdPeaks[queueIdx][classId] : 1.0;
+            if (hasCd && cdPeaksClass != null && queueIdx < cdPeaksClass.length && cdPeaksClass[queueIdx] != null
+                    && classId >= 0 && classId < cdPeaksClass[queueIdx].length && cdPeaksClass[queueIdx][classId] > 0) {
+                // a class's own (chain) peak, as solver_nc_conv: the station-wide maximum halved the utilization of a
+                // class whose declared peak is 1 next to one whose peak is 2
+                return cdPeaksClass[queueIdx][classId] * gdPeak;
+            }
+            if (hasCd && cdPeaks != null && queueIdx < cdPeaks.length && cdPeaks[queueIdx] > 0) {
+                return cdPeaks[queueIdx] * gdPeak;
             }
             if (isLoadDependent != null && queueIdx < isLoadDependent.length
                     && isLoadDependent[queueIdx] && lldScaling != null
                     && lldScaling[queueIdx] != null) {
+                // max(c, max(alpha)), not max(alpha) alone: CTMC normalizes by
+                // ceff = max(nservers, max(lldscaling(ist,:))), and a scaling
+                // that never reaches the server count would otherwise report a
+                // utilization above the fraction of capacity actually in use.
+                // It is also what the C++ engine uses, and the two must answer
+                // the same document key for key.
+                peak = numServers[queueIdx];
                 for (int i = 0; i < lldScaling[queueIdx].length; i++) {
                     double v = lldScaling[queueIdx][i];
                     if (Double.isFinite(v) && v > peak) peak = v;
                 }
-                return peak;
+                return peak * gdPeak;
             }
-            return 0.0;
+            return hasGd ? gdPeak : 0.0;
         }
 
-        private int getCompatibleServerCount(int queueIdx, int classId) {
+        /**
+         * The server count a per-class utilization row is normalized by. With server pools it is the WHOLE BANK,
+         * the servers of every pool whether or not the pool accepts the class: the pools are the server bank, and
+         * MATLAB's reference CTMC (solver_ctmc_analyzer, ctmcpool) and the native engine (util_peak = total) both
+         * read UN as busy servers over that bank, so the rows of a station still add up to its busy fraction. Until
+         * 2026-11-14 this divided by the class's COMPATIBLE servers only, which read a class served by one of two
+         * pools at twice the reference figure.
+         *
+         * @param queueIdx service-node index
+         * @param classId  class index (unused: the bank is the same for every class)
+         * @return the server count of the station's bank
+         */
+        private int getBankServerCount(int queueIdx, int classId) {
             if (numServerTypes[queueIdx] > 0) {
                 int count = 0;
                 for (int typeId = 0; typeId < numServerTypes[queueIdx]; typeId++) {
-                    if (serverCompat[queueIdx][typeId][classId]) {
-                        count += serversPerType[queueIdx][typeId];
-                    }
+                    count += serversPerType[queueIdx][typeId];
                 }
                 return (count > 0) ? count : numServers[queueIdx];
             }
@@ -18221,7 +23919,7 @@ public final class Solver_ssj {
 
         /**
          * Get effective utilization (service time only, excluding blocking time).
-         * Kotlin line 13088.
+         *
          */
         public double getEffectiveUtilization(int queueIdx, int classId) {
             if (isDelayNode.get(queueIdx)) {
@@ -18231,7 +23929,7 @@ public final class Solver_ssj {
                 }
                 return 0.0;
             }
-            int compatibleServers = getCompatibleServerCount(queueIdx, classId);
+            int bankServers = getBankServerCount(queueIdx, classId);
             // Use MSER-5 truncated busy time if available
             if (mserEnabled && busyTimeObservations != null && observationTimes != null
                     && queueIdx < busyTimeObservations.length
@@ -18244,21 +23942,34 @@ public final class Solver_ssj {
                     double startTime = observationTimes.get(truncationIdx);
                     double endTime = ssjSim.time();
                     double elapsed = endTime - startTime;
-                    if (elapsed > 0 && compatibleServers > 0) {
-                        return (endBusy - startBusy) / (elapsed * compatibleServers);
+                    if (elapsed > 0 && bankServers > 0) {
+                        return (endBusy - startBusy) / (elapsed * bankServers);
                     }
                 }
             }
             // Fallback
             double simTime = getActualSimTime();
-            if (simTime > 0 && compatibleServers > 0) {
-                return totalBusyTime[queueIdx][classId] / (simTime * compatibleServers);
+            if (simTime > 0 && bankServers > 0) {
+                return totalBusyTime[queueIdx][classId] / (simTime * bankServers);
             }
             return 0.0;
         }
 
-        /** Returns arrival rate at a service node for a given class. Kotlin line 13225. */
+        /** Returns arrival rate at a service node for a given class, over the same MSER-5 window as {@link #getThroughput}. */
         public double getArrivalRate(int queueIdx, int classId) {
+            if (mserEnabled && arrivalObservations != null && observationTimes != null
+                    && queueIdx < arrivalObservations.length
+                    && classId < arrivalObservations[queueIdx].length) {
+                List<Integer> arvObs = arrivalObservations[queueIdx][classId];
+                int truncationIdx = mserTruncationBatch * effectiveMserBatchSize;
+                if (arvObs != null && truncationIdx < arvObs.size()
+                        && truncationIdx < observationTimes.size()) {
+                    double elapsed = ssjSim.time() - observationTimes.get(truncationIdx);
+                    if (elapsed > 0) {
+                        return ((double) (arrivedCustomers[queueIdx][classId] - arvObs.get(truncationIdx))) / elapsed;
+                    }
+                }
+            }
             double simTime = getActualSimTime();
             if (simTime > 0) {
                 return ((double) arrivedCustomers[queueIdx][classId]) / simTime;
@@ -18270,7 +23981,7 @@ public final class Solver_ssj {
 
         /**
          * Compute overlap adjustment factor for OBM variance estimation.
-         * Kotlin line 13273.
+         *
          */
         private double computeOverlapAdjustmentFactor(double overlap) {
             if (overlap <= 0.0) {
@@ -18296,7 +24007,7 @@ public final class Solver_ssj {
 
         /**
          * Compute OBM (Overlapping Batch Means) statistics with configurable overlap.
-         * Kotlin line 13287.
+         *
          */
         private StatTriple computeOBMStatisticsInternal(List<Double> observations, int batchSize) {
             int n = observations.size();
@@ -18349,7 +24060,7 @@ public final class Solver_ssj {
 
         /**
          * Compute BM (Non-overlapping Batch Means) statistics.
-         * Kotlin line 13340.
+         *
          */
         private StatTriple computeBMStatisticsInternal(List<Double> observations, int batchSize) {
             int n = observations.size();
@@ -18389,7 +24100,7 @@ public final class Solver_ssj {
 
         /**
          * Compute Heidelberger-Welch spectral analysis statistics.
-         * Kotlin line 13391.
+         *
          */
         private StatTriple computeSpectralStatisticsInternal(List<Double> observations, int batchSize) {
             int n = observations.size();
@@ -18460,8 +24171,8 @@ public final class Solver_ssj {
             try {
                 ols.newSampleData(yData, xData);
                 beta = ols.estimateRegressionParameters();  // [intercept, beta1, beta2]
-            } catch (Exception e) {
-                // Regression failed (e.g., singular matrix) — fall back to BM
+            } catch (org.apache.commons.math3.exception.MathIllegalArgumentException e) {
+                // OLS singular or under-determined (SingularMatrixException etc.): fall back to batch means
                 return computeBMStatisticsInternal(observations, batchSize);
             }
 
@@ -18484,7 +24195,7 @@ public final class Solver_ssj {
 
         /**
          * Compute batch means statistics using the configured CI method.
-         * Kotlin line 13482.
+         *
          */
         private StatTriple computeCIStatistics(List<Double> observations, int batchSize) {
             if ("obm".equals(effectiveCiMethod)) {
@@ -18554,45 +24265,29 @@ public final class Solver_ssj {
     }
 
     /**
-     * Get t-distribution critical value for given confidence level and degrees of freedom.
-     * Exposed as static helper for testing.
+     * The two-sided t critical value at confidence {@code confintLevel} with {@code df} degrees of freedom:
+     * the EXACT Student-t quantile t_{(1+level)/2, df}, as the native engine's {@code t_critical} computes it.
+     * It replaced three-decimal tables, bucketed to 90/95/99% and saturating at df = 30, on 2026-10-28.
+     * Below one degree of freedom there is no t law, and the normal quantile at the same level stands in.
      * @param confintLevel Confidence level (e.g., 0.95 for 95% CI)
      * @param df Degrees of freedom
      * @return Critical value from t-distribution
      */
     public static double getTCriticalValue(double confintLevel, int df) {
-        // Lookup based on confidence level directly for better precision
-        double[] tTable95 = new double[]{
-            12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
-            2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
-            2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
-        };
-        double[] tTable90 = new double[]{
-            6.314, 2.920, 2.353, 2.132, 2.015, 1.943, 1.895, 1.860, 1.833, 1.812,
-            1.796, 1.782, 1.771, 1.761, 1.753, 1.746, 1.740, 1.734, 1.729, 1.725,
-            1.721, 1.717, 1.714, 1.711, 1.708, 1.706, 1.703, 1.701, 1.699, 1.697
-        };
-        double[] tTable99 = new double[]{
-            63.657, 9.925, 5.841, 4.604, 4.032, 3.707, 3.499, 3.355, 3.250, 3.169,
-            3.106, 3.055, 3.012, 2.977, 2.947, 2.921, 2.898, 2.878, 2.861, 2.845,
-            2.831, 2.819, 2.807, 2.797, 2.787, 2.779, 2.771, 2.763, 2.756, 2.750
-        };
-
-        // Table index is df - 1 (df=1 is at index 0)
-        int tableIdx = Math.min(df, 30) - 1;
-        if (tableIdx < 0) return 1.96;
-
-        // Select table based on confidence level (checking higher confidence first)
-        if (confintLevel >= 0.99) {
-            return tableIdx < tTable99.length ? tTable99[tableIdx] : 2.576;
-        } else if (confintLevel >= 0.95) {
-            return tableIdx < tTable95.length ? tTable95[tableIdx] : 1.96;
-        } else if (confintLevel >= 0.90) {
-            return tableIdx < tTable90.length ? tTable90[tableIdx] : 1.645;
-        } else {
-            return 1.96;
+        double p = 0.5 + 0.5 * confintLevel;
+        if (df < 1) {
+            return new NormalDistribution().inverseCumulativeProbability(p);
         }
+        // The default solver accuracy of commons-math's inverse CDF is 1e-9
+        // absolute, which left RNCI about 2.5e-10 off the native engine's
+        // boost::math::ibeta_inv quantile; T_QUANTILE_ACCURACY brings the Brent
+        // inversion down to the relative floor of the solver (~1e-14). The
+        // generator is never drawn from, hence null.
+        return new TDistribution(null, df, T_QUANTILE_ACCURACY).inverseCumulativeProbability(p);
     }
+
+    /** Absolute accuracy of the Student-t quantile inversion in getTCriticalValue. */
+    private static final double T_QUANTILE_ACCURACY = 1e-15;
 
     /**
      * Compute standard (non-overlapping) batch means statistics.
@@ -18717,7 +24412,8 @@ public final class Solver_ssj {
         try {
             ols.newSampleData(yData, xData);
             beta = ols.estimateRegressionParameters();
-        } catch (Exception e) {
+        } catch (org.apache.commons.math3.exception.MathIllegalArgumentException e) {
+            // OLS singular or under-determined: no spectral estimate, the caller handles null
             return null;
         }
 
