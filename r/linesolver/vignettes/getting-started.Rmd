@@ -1,0 +1,167 @@
+---
+title: "Getting started with linesolver"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with linesolver}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+`linesolver` builds queueing network models in R and analyses them with the
+LINE engine. This vignette is the R twin of LINE's first tutorial.
+
+```{r setup}
+library(linesolver)
+```
+
+```{r, echo = FALSE, results = "asis"}
+# A VIGNETTE IS RENDERED WHERE IT IS BUILT, NOT WHERE IT IS READ, and the solver
+# chunks below are gated on an engine being present at THAT moment. Built without
+# one they are skipped silently, and what ships is this tutorial with its code
+# shown, its output absent, and prose around it asserting numbers the reader
+# cannot see. Say so instead: a reader who sees no tables should be told why, and
+# whoever built the tarball should be able to grep for this line.
+if (!capi_available()) cat(
+  "> **This vignette was rendered without the LINE engine**, so the solver\n",
+  "> outputs below are missing rather than wrong. The code shown is what you\n",
+  "> would run; see `vignette(\"installation\")` for how to get an engine, and\n",
+  "> rebuild the package against one to see the results inline.\n", sep = "")
+```
+
+## Building a model
+
+A model is built in four blocks: nodes, classes, topology, solution. Nodes and
+classes **register themselves** with the model as they are constructed, so
+there is nothing to assign back.
+
+```{r}
+model  <- Network$new("M/M/1")
+
+# Block 1: nodes
+source <- Source$new(model, "Source")
+queue  <- Queue$new(model, "Queue", SchedStrategy$FCFS)
+sink   <- Sink$new(model, "Sink")
+
+# Block 2: classes
+jobclass <- OpenClass$new(model, "Class1")
+source$set_arrival(jobclass, Exp(1))
+queue$set_service(jobclass, Exp(2))
+
+# Block 3: topology
+model$link(serial_routing(source, queue, sink))
+
+model
+```
+
+That `model` printed three nodes and one class without any reassignment is the
+reference semantics at work: `Source$new(model, "Source")` mutated `model`.
+
+## Enumerations
+
+Scheduling strategies and the other enumerations are their own wire strings,
+and a typo is refused rather than silently ignored:
+
+```{r, error = TRUE}
+SchedStrategy$FCFS
+SchedStrategy$FCFSS
+```
+
+That refusal matters. A bare lookup returning `NULL` would build a queue with
+no scheduling at all, and the model would solve as something else with nothing
+in the output naming the cause.
+
+## The portable document
+
+Models serialise to `line-model`, the JSON interchange shared with LINE's
+MATLAB, Java, Python and C++ editions:
+
+```{r}
+cat(save_model(model))
+```
+
+`load_model()` reads it back, so R is a first-class producer and consumer of
+models the other codebases solve:
+
+```{r}
+identical(save_model(load_model(save_model(model))), save_model(model))
+```
+
+Numbers cross as their shortest round-tripping decimal, the same convention
+Python's `repr()` and the C++ engine's writer use, so a rate declared in R is
+the rate the engine solves.
+
+## Solving
+
+Solvers mirror the Python and C++ spelling. Constructing one runs nothing; the
+first request for a result runs the engine and caches it.
+
+```{r, eval = capi_available()}
+solver <- MVA$new(model)
+solver$avg_table()
+```
+
+M/M/1 with arrival rate 1 and service rate 2 has, analytically, a queue length
+of 1, a response time of 1, a utilisation of 0.5 and a throughput of 1, and
+`method_used()` reports that the engine recognised the model and used its
+closed form rather than a general algorithm:
+
+```{r, eval = capi_available()}
+solver$method_used()
+```
+
+The whole `line-cli` vocabulary is reachable, not just the average table,
+because the vocabulary *is* the argument vector and the binding passes it
+through:
+
+```{r, eval = capi_available()}
+solver$avg_sys_table()
+head(find_solver(model)[, c("solver", "method", "runnable")])
+```
+
+An analysis with no table shape, such as a generator matrix or a state space,
+comes back as the parsed payload instead. An open model needs a truncation
+level for the CTMC state space, and `--cutoff` is passed straight through:
+
+```{r, eval = capi_available()}
+gen <- CTMC$new(model)$analysis("gen", cutoff = 5, raw = TRUE)
+names(gen)
+```
+
+Pass `raw = TRUE` whenever the answer is not a table. Flattening a generator or
+a set of CDF curves into a data.frame would destroy the structure the caller
+needs, so the package does not try.
+
+## Without the engine
+
+Everything above except the solving works with no compiled engine at all. That
+is the point of the split: R can produce and consume `line-model` documents on
+a machine with no LINE build, and hand them to any of the other four editions.
+
+```{r}
+capi_available()
+capi_status()
+```
+
+## Where to go next
+
+`vignette("solvers")` covers the fifteen solvers, reaching any `-a` analysis by
+name, and the three things about a result table that are not obvious.
+`vignette("installation")` covers the engine, what a given build will refuse,
+and the hazards.
+
+The package also ships runnable scripts, including the tutorial this vignette
+follows and the gallery models used to check R against the other editions:
+
+```{r}
+list.files(system.file("examples", package = "linesolver"))
+```
+
+Run one with `source()`, or open it to read:
+
+```{r, eval = FALSE}
+file.edit(system.file("examples", "tut01_mm1_basics.R", package = "linesolver"))
+```

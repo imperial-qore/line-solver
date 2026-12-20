@@ -1,0 +1,41 @@
+Package: linesolver
+Type: Package
+Title: Queueing Network Models and Solvers (LINE)
+Version: 3.0.11.0
+Authors@R: c(
+    person("Giuliano", "Casale", email = "g.casale@imperial.ac.uk",
+           role = c("aut", "cre")),
+    person("Imperial College London, QORE Lab", role = "cph"))
+Author: Giuliano Casale [aut, cre],
+  Imperial College London, QORE Lab [cph]
+Maintainer: Giuliano Casale <g.casale@imperial.ac.uk>
+Description: Build and solve queueing network models: open, closed and mixed
+    networks, layered queueing networks and models in random environments.
+    Models are declared in R and analysed by the LINE engine through a C
+    application binary interface. Mean value analysis, normalising constant,
+    continuous time Markov chain, fluid, matrix analytic, bounding and
+    simulation solvers are available, together with the portable 'line-model'
+    JSON interchange format shared with the MATLAB, Java, Python and C++
+    editions of LINE.
+License: BSD_3_clause + file LICENSE
+URL: https://line-solver.sourceforge.net, https://github.com/imperial-qore/line-solver
+BugReports: https://github.com/imperial-qore/line-solver/issues
+Encoding: UTF-8
+Depends: R (>= 4.0)
+Imports: R6, jsonlite, utils, stats
+LinkingTo: BH
+Suggests: testthat (>= 3.0.0), knitr, rmarkdown
+SystemRequirements: The LINE engine (libline_capi). A release tarball bundles
+    one prebuilt for Linux x86-64 (its glibc and libstdc++ floor is recorded in
+    inst/engine/linux-x86_64/BUILD-INFO) and one for Windows x86-64, built
+    with the Rtools45 toolchain (GCC 14, UCRT) and so for R >= 4.5
+    (inst/engine/windows-x86_64/BUILD-INFO); elsewhere name a prebuilt
+    one with LINE_CAPI_LIB or LINE_CAPI_HOME, or, in a LINE checkout, let
+    configure build it, which needs a C++17 compiler and CMake (>= 3.16).
+    LAPACK is taken from R.
+    The 'ldes', 'jmt' and 'lqns' solvers (the latter also through
+    'qnsolver' for its 'qns.*' methods) additionally run external
+    programs; see vignette("installation").
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.0

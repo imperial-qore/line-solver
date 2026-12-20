@@ -1,0 +1,35 @@
+## fj_serialfjs_closed -- the R twin of
+## matlab/examples/basic/forkJoin/fj_serialfjs_closed.m: two CLOSED fork/join
+## sections in SERIES, each over two PS queues, between a Delay's visits.
+model <- Network$new("model")
+delay <- Delay$new(model, "Delay1")
+q1 <- Queue$new(model, "Queue1", SchedStrategy$PS)
+q2 <- Queue$new(model, "Queue2", SchedStrategy$PS)
+fork <- Fork$new(model, "Fork")
+join <- Join$new(model, "Join", fork)
+q3 <- Queue$new(model, "Queue3", SchedStrategy$PS)
+q4 <- Queue$new(model, "Queue4", SchedStrategy$PS)
+fork2 <- Fork$new(model, "Fork2")
+join2 <- Join$new(model, "Join2", fork2)
+
+cls <- ClosedClass$new(model, "class1", 10, delay, 0)
+q1$set_service(cls, Exp(1.0))
+q2$set_service(cls, Exp(1.0))
+delay$set_service(cls, Exp(0.5))
+q3$set_service(cls, Exp(1.0))
+q4$set_service(cls, Exp(1.0))
+
+P <- model$init_routing_matrix()
+P$set(cls, delay, fork, 1.0)
+P$set(cls, fork, q1, 1.0)
+P$set(cls, fork, q2, 1.0)
+P$set(cls, q1, join, 1.0)
+P$set(cls, q2, join, 1.0)
+P$set(cls, join, fork2, 1.0)
+P$set(cls, fork2, q3, 1.0)
+P$set(cls, fork2, q4, 1.0)
+P$set(cls, q3, join2, 1.0)
+P$set(cls, q4, join2, 1.0)
+P$set(cls, join2, delay, 1.0)
+model$link(P)
+model

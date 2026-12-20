@@ -1,0 +1,197 @@
+---
+title: "Installing linesolver and its engine"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Installing linesolver and its engine}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+## Two halves, and only one of them is compiled
+
+`linesolver` has a pure-R half (build a model, read and write `line-model`
+JSON) and a compiled half (solve it). The R half always installs. The compiled
+half needs the LINE engine, which is a large C++ library, and how you get it is
+the only real decision in installing this package.
+
+Check which half you have:
+
+```{r}
+library(linesolver)
+capi_available()
+capi_status()
+line_version()
+```
+
+## Preferring a prebuilt engine
+
+`configure` looks for an engine in this order, and says in the install log
+which one it took:
+
+1. `LINE_CAPI_LIB`, an explicit path. **That file or an error**, never a
+   fallback: naming a library is saying which engine you mean, and quietly
+   linking a different one would hand you numbers from a build you did not ask
+   for. Pair it with `LINE_CAPI_INCLUDE` if the headers are not beside it.
+2. `LINE_CAPI_HOME`, a tree containing one.
+3. `LINE_DEV/common/capi`, `LINE_DEV/common`, or a `common/capi`, `common/`
+   or `r/capi/build` directory reachable by walking up from the package. These
+   are guesses and fall through.
+4. `pkg-config --exists linecapi`.
+5. The engine prebuilt for this platform that a release tarball carries under
+   `inst/engine/<os>-<arch>/`, then a copy bundled by an earlier install. Only
+   `linux-x86_64` is shipped. It needs a glibc and a GCC C++ runtime
+   (libstdc++) at least as new as the symbol versions recorded in its
+   `BUILD-INFO` (`needs-glibc`, `needs-glibcxx`), and `configure` prints both
+   sides when this machine falls short. On macOS, Windows or another
+   architecture there is no directory to find and the search goes on.
+6. Building from the bundled `r/capi` sources, into the directory
+   `r/capi/make.sh --print-build-dir` reports (`LINE_CAPI_BUILD_DIR`, by
+   default `/tmp/line-mp-build-capi`).
+
+Every hit, the source build included, is **proved by running it**: `configure`
+compiles and executes a three-line program that calls `line_capi_abi_version()`
+and compares it with the header's. A library from a different revision links
+perfectly well and then misbehaves at the first solve, so the version check is
+not a formality.
+
+```sh
+LINE_CAPI_LIB=/opt/line/lib/libline_capi.a \
+LINE_CAPI_INCLUDE=/opt/line/include \
+R CMD INSTALL linesolver_3.0.8.0.tar.gz
+```
+
+## Building the engine from source
+
+Expect **about half an hour and eighteen gigabytes of resident memory**:
+`line_cli.cpp` is one translation unit that includes every solver header, and
+at `-O2` it is the optimiser rather than the parser that costs. Measured on a
+20-core host with g++ 11.4: **17.9 GB peak in `cc1plus`**, ~27 minutes of CPU,
+a 93 MB object. A machine with 16 GB will not finish it.
+
+**That figure is per translation unit, and `make.sh` builds four at a time.**
+`LINE_CAPI_JOBS` defaults to 4, so the peak to plan for is the big unit's
+17.9 GB plus whatever else is in flight beside it, not 17.9 GB in total. On a
+shared machine, or one with an OOM killer watching (`earlyoom` lists `cc1plus`
+among the processes it prefers to kill), build it serially:
+
+```sh
+LINE_CAPI_JOBS=1 ./make.sh
+```
+
+It is no slower in wall-clock terms than it looks: the one expensive unit is
+single-threaded whatever `-j` says, so the jobs only overlap the cheap ones.
+
+```sh
+cd r/capi && ./make.sh          # -O2, no -march=native
+cd ../linesolver
+LINE_CAPI_LIB=/tmp/line-mp-build-capi/libline_capi.a \
+LINE_CAPI_INCLUDE=../capi/include R CMD INSTALL .
+```
+
+Set `LINE_CAPI_BUILD=no` to decline the build and install the R-only half
+instead. That is a supported configuration, not a degraded one: it makes R a
+producer of models the MATLAB, Java, Python and C++ editions solve.
+
+## What the build leaves out, and what that costs you
+
+| Feature | Default | If absent |
+|---|---|---|
+| LAPACK | taken from R | the eigenvalue, SVD, Schur and Sylvester entry points refuse **by name** |
+| HiGHS | off | some bounding problems take a dense tableau instead of the sparse LP |
+| SymEngine | off | the symbolic CTMC solution is unavailable |
+
+`line_version()$features` reports all three, so you can see what this build will
+refuse before you run something it refuses.
+
+**LAPACK is R's own, but only after a probe.** The engine calls `dgeev_`,
+`dgees_`, `dgesvd_`, `dtrexc_` and `dtrsyl_`; R's bundled `-lRlapack` is a
+documented subset, so `configure` checks for all five rather than linking and
+hoping.
+
+## Two BLAS libraries in one process
+
+If you link a prebuilt engine that was built against a system BLAS while R
+links its own, the dynamic linker binds each `dgeev_` to whichever loaded
+first. You then get one implementation chosen by load order, with the other's
+thread pool still running. This is real, it is not specific to this package,
+and it bounds how reproducible the arithmetic is.
+
+The source path avoids it by linking R's `$(LAPACK_LIBS)`, so there is exactly
+one. Whichever path you take:
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+```
+
+## Solvers that run external programs
+
+Four solvers are subprocess clients and need something else on the machine.
+The package does not install them and reports their absence as a refusal
+naming the missing program:
+
+| Solver | Needs | Override |
+|---|---|---|
+| `LDES` | `common/ldes` | `LINE_LDES` |
+| `JMT` | a JVM and `JMT.jar` | `LINE_JMT_DIR` |
+| `LN` with `lqns` | the `lqns` binary | on `PATH` |
+| `LQNS` qns methods | `qnsolver` | on `PATH` |
+
+## Windows
+
+A release tarball carries a prebuilt engine for Windows x86-64 under
+`inst/engine/windows-x86_64/`, so `install.packages()` from that tarball needs
+no LINE checkout and no compile beyond the package's own C shim. `configure.win`
+runs the same search and execution probe as on Linux and links that archive
+with Winsock and winpthreads.
+
+The archive is cross-compiled with the toolchain Rtools45 ships (GCC 14,
+mingw-w64 UCRT, posix threads, SEH), which is the toolchain of R 4.5 and later.
+An older R uses an older Rtools whose C++ runtime differs: the probe then
+reports that the archive does not link or run and the install falls back to
+the R-only half. Its `BUILD-INFO` names the compiler it was built with.
+
+An MSVC-built engine cannot be used: Rtools' MinGW-w64 cannot link an MSVC
+static library, and the exception machinery differs between the two, so a link
+that appears to succeed can unwind through the wrong runtime.
+
+`configure.win` does not build the engine from source: `r/capi/make.sh` is a
+Linux build script. On Windows the engine comes from the bundled archive or
+from one named with `LINE_CAPI_LIB`; without either the install is the R-only
+half.
+
+On Windows the `jmt` solver's Docker fallback runs without `--user` (Docker
+Desktop maps the caller itself) and mounts its scratch directory at
+`/line-work` inside the container.
+
+## Reinstalling after changing the engine
+
+Pass `--preclean`. `R CMD INSTALL` reuses `src/shim.o`, and this package
+compiles that file two ways: with the engine, or without it. An object left by
+an engine-less install survives a later install that found one, and the package
+then reports no engine while `configure` says it took the library.
+
+```sh
+R CMD INSTALL --preclean linesolver
+```
+
+## Why this is not on CRAN
+
+Named so that nobody retries them: a system library CRAN does not have; a
+tarball over the 5 MB guidance if the engine is vendored; a fifteen-minute
+compile against a ten-minute check budget; no working HiGHS on CRAN's
+reference platforms; and, until this binding existed, a library that wrote to
+stdout, which is an outright policy violation. The engine's output is captured
+now, but the rest stands. Distribution is through r-universe or a self-hosted
+repository, beside LINE's other four archives.
+
+The NAME is free, checked against the live index on 2026-09-11: neither
+`linesolver` nor `line` nor `LINE` is taken. `linesolver` is used anyway,
+because `line` would mask `stats::line` (Tukey's resistant line) and CRAN's own
+name check is case-insensitive.
+
+A pure-R `linesolver.io` carrying only the document layer would be CRAN-viable,
+and is worth remembering as a separate package rather than a change to this one.

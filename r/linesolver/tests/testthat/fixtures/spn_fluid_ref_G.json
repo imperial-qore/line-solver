@@ -1,0 +1,183 @@
+{
+  "format": "line-model",
+  "version": "1.0",
+  "model": {
+    "type": "Network",
+    "name": "spn_fluid_ref_G",
+    "nodes": [
+      {
+        "name": "Off",
+        "type": "Place",
+        "initialState": [
+          3.0
+        ]
+      },
+      {
+        "name": "On",
+        "type": "Place",
+        "initialState": [
+          0.0
+        ]
+      },
+      {
+        "name": "Buf1",
+        "type": "Place",
+        "fluid": true,
+        "fluidCapacity": 3.0
+      },
+      {
+        "name": "Ton",
+        "type": "Transition",
+        "modes": [
+          {
+            "name": "switchOn",
+            "distribution": {
+              "type": "Exp",
+              "params": {
+                "lambda": 1
+              }
+            },
+            "timingStrategy": "TIMED",
+            "numServers": "Infinity",
+            "firingRateDependence": {
+              "slots": [
+                {
+                  "node": "Off",
+                  "class": "Source"
+                }
+              ],
+              "cutoffs": [
+                10
+              ],
+              "scaling": {
+                "0": 0.0,
+                "1": 1.0,
+                "2": 1.0,
+                "3": 0.6666666666666666,
+                "4": 0.5,
+                "5": 0.4,
+                "6": 0.3333333333333333,
+                "7": 0.2857142857142857,
+                "8": 0.25,
+                "9": 0.2222222222222222,
+                "10": 0.2
+              }
+            },
+            "enablingConditions": [
+              {
+                "node": "Off",
+                "class": "Source",
+                "count": 1.0
+              }
+            ],
+            "firingOutcomes": [
+              {
+                "node": "On",
+                "class": "Source",
+                "count": 1.0
+              }
+            ],
+            "fluidRates": [
+              {
+                "node": "Buf1",
+                "rate": -0.6666666666666666
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Toff",
+        "type": "Transition",
+        "modes": [
+          {
+            "name": "switchOff",
+            "distribution": {
+              "type": "Exp",
+              "params": {
+                "lambda": 2
+              }
+            },
+            "timingStrategy": "TIMED",
+            "numServers": "Infinity",
+            "enablingConditions": [
+              {
+                "node": "On",
+                "class": "Source",
+                "count": 1.0
+              }
+            ],
+            "firingOutcomes": [
+              {
+                "node": "Off",
+                "class": "Source",
+                "count": 1.0
+              }
+            ],
+            "fluidRates": [
+              {
+                "node": "Buf1",
+                "rate": 0.8333333333333334
+              }
+            ],
+            "fluidFlowDependence": [
+              {
+                "node": "Buf1",
+                "read": [
+                  "On"
+                ],
+                "slots": [
+                  {
+                    "node": "On",
+                    "class": "Source"
+                  }
+                ],
+                "cutoffs": [
+                  3
+                ],
+                "scaling": {
+                  "0": 1.0,
+                  "1": 1.0,
+                  "2": 1.0,
+                  "3": 0.6666666666666666
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "classes": [
+      {
+        "name": "Source",
+        "type": "Closed",
+        "population": 3,
+        "refNode": "Off"
+      }
+    ],
+    "routing": {
+      "type": "matrix",
+      "matrix": {
+        "Source,Source": {
+          "Off": {
+            "Ton": 1.0
+          },
+          "On": {
+            "Toff": 1.0
+          },
+          "Ton": {
+            "On": 1.0
+          },
+          "Toff": {
+            "Off": 1.0
+          }
+        }
+      }
+    },
+    "routingStrategies": {
+      "Buf1": {
+        "Source": "RAND"
+      }
+    }
+  }
+}

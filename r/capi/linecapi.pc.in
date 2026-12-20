@@ -1,0 +1,9 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+includedir=@CMAKE_CURRENT_SOURCE_DIR@/include
+libdir=@CMAKE_CURRENT_BINARY_DIR@
+
+Name: linecapi
+Description: C ABI over the LINE queueing network engine
+Version: @LINE_CAPI_PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lline_capi

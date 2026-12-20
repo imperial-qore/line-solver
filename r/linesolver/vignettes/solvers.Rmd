@@ -1,0 +1,139 @@
+---
+title: "Solvers, analyses and results"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Solvers, analyses and results}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(linesolver)
+run <- capi_available()
+```
+
+```{r, echo = FALSE, results = "asis"}
+# A VIGNETTE IS RENDERED WHERE IT IS BUILT, NOT WHERE IT IS READ, and the solver
+# chunks below are gated on an engine being present at THAT moment. Built without
+# one they are skipped silently, and what ships is this tutorial with its code
+# shown, its output absent, and prose around it asserting numbers the reader
+# cannot see. Say so instead: a reader who sees no tables should be told why, and
+# whoever built the tarball should be able to grep for this line.
+if (!capi_available()) cat(
+  "> **This vignette was rendered without the LINE engine**, so the solver\n",
+  "> outputs below are missing rather than wrong. The code shown is what you\n",
+  "> would run; see `vignette(\"installation\")` for how to get an engine, and\n",
+  "> rebuild the package against one to see the results inline.\n", sep = "")
+```
+
+## One class, fifteen names
+
+Every solver is the same class with a different `-s` name, because LINE's own
+dispatch decides everything else. `MVA`, `NC`, `CTMC`, `FLD`, `MAM`, `SSA`,
+`BA`, `AUTO`, `LDES`, `JMT`, `LN`, `ENV`, `AG`, `LQNS` and `UQ` all take
+`$new(model, method = NULL, ...)`.
+
+```{r, eval = run}
+model <- Network$new("repairmen")
+delay <- Delay$new(model, "Repairmen")
+queue <- Queue$new(model, "Machines", SchedStrategy$FCFS)
+queue$set_number_of_servers(2)
+cls <- ClosedClass$new(model, "Jobs", 3, delay)
+delay$set_service(cls, Exp(1))
+queue$set_service(cls, Exp(2))
+model$link(serial_routing(delay, queue))
+
+MVA$new(model)$avg_table()
+```
+
+## Choosing a method, and finding out which one ran
+
+The method asked for is not always the method used: the engine recognises
+special cases and takes their closed forms.
+
+```{r, eval = run}
+s <- MVA$new(model, "exact")
+s$avg_table()
+s$method_used()
+```
+
+`find_solver()` reports every solver and method against this model, and **why**
+each refusal was made. That reason column exists in the engine and, until this
+binding, had no way out of it except as a fixed-width table.
+
+```{r, eval = run}
+fs <- find_solver(model)
+head(fs[!fs$runnable, c("solver", "method", "reason")], 3)
+```
+
+## Any analysis, by name
+
+`avg_table()` and its three siblings are conveniences. `analysis()` reaches
+everything `-a` serves, which is the whole point of passing the argument vector
+through rather than modelling it as a struct.
+
+```{r, eval = run}
+names(CTMC$new(model)$analysis("states", raw = TRUE))
+```
+
+Pass `raw = TRUE` for anything that is not a table. A generator, a state space
+or a set of CDF curves has no data.frame shape, and flattening one into a frame
+would destroy the structure a caller needs.
+
+## Reading the results
+
+Three things about the table are not obvious and all three are deliberate.
+
+**Rows can be missing.** The engine drops any (station, class) row whose six
+metrics are all exactly zero, so the table is not a complete grid and its
+dimensions do not imply the model's. Use `get_avg()` when you want matrices;
+it allocates the full grid from the model and scatters by name.
+
+```{r, eval = run}
+MVA$new(model)$get_avg()$QLen
+```
+
+**A missing number is not zero.** A `null` in a result column means the solver
+did not compute that metric, which `-s env` and `-s lqns` legitimately do. It
+arrives as `NaN`, so `is.na()` is `TRUE` for it and `is.nan()` distinguishes it
+from a genuine `NA`. The matrices above fill a missing row with 0 instead,
+because there the missing row *was* zero. The asymmetry looks like a bug and is
+not.
+
+**An infinity is an answer, not a gap.** A saturated open station has an
+unbounded backlog, and its queue length and response time come back as `Inf`
+rather than as a missing value: JSON has no infinite literal, so the engine
+spells one as the string `"Infinity"` and the reader turns it back into `Inf`.
+Reading that as zero, or as "not computed", inverts the conclusion a capacity
+study draws from it. Test for it with `is.infinite()`, which no `null` will ever
+satisfy.
+
+**Printing is five significant digits per cell**, matching what the MATLAB,
+Java, Python and C++ editions print, and deliberately not `print(df, digits =
+5)`, which would apply one format across a whole column and let a single wide
+value widen every cell beside it.
+
+## Knobs
+
+Anything after `method` becomes a CLI flag: drop the dashes, and write dashes
+as underscores.
+
+```{r, eval = FALSE}
+SSA$new(model, samples = 1e5, d = 23000)   # --samples 100000 -d 23000
+MVA$new(model, iter_max = 50, tol = 1e-9)  # --iter_max 50 --tol 1e-09
+```
+
+Numbers are rendered so the CLI can read them: `1e5` reaches it as `100000`,
+not as `1e+05`, which its integer parsers would read as far as the `e`.
+
+## Long runs
+
+Ctrl-C is honoured between units of work: the package registers an interrupt
+callback with the engine, which polls it between the analyses of a comma list
+and after each document it emits, and a pending interrupt ends the run with an
+error of class `line:interrupt`. It cannot stop a single long solve midway,
+because the engine's solver loops take no callback.
+
+Bound a long run with the knobs the engine already has (`samples`, `iter_max`,
+`timespan`) rather than relying on being able to stop it.

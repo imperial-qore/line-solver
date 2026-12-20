@@ -1,0 +1,21 @@
+# The exported surface, and nothing else.
+#
+# Nine names out, every C++ symbol of the engine behind them local. This is what
+# lets the port keep renaming its interior freely while shipping a library: a
+# symbol that is not exported cannot be part of anyone's contract, so the
+# "no linked binary anywhere can break" argument in _kb/12-interfaces-and-docs.md
+# survives contact with a distributed .so.
+LINE_CAPI_1 {
+    global:
+        line_capi_abi_version;
+        line_capi_free;
+        line_capi_run;
+        line_capi_api_invoke;
+        line_capi_api_list;
+        line_capi_version_json;
+        line_capi_model_index;
+        line_capi_validate;
+        line_capi_set_interrupt;
+    local:
+        *;
+};

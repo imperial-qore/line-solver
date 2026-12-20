@@ -1,0 +1,11 @@
+^inst/lib/
+^inst/abi-features\.txt$
+^src/Makevars$
+^src/Makevars\.win$
+^src/.*\.(o|so|dll)$
+^.*\.Rproj$
+^\.Rproj\.user$
+^docs$
+^\.github$
+^tests/testthat/_problems$
+^tests/testthat/testthat-problems\.rds$

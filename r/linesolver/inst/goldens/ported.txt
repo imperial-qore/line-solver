@@ -1,0 +1,163 @@
+# Examples from goldens/examples.txt that have an R twin under inst/examples/.
+#
+# THIS FILE IS A RATCHET. test-parity-static.R asserts that the number of
+# UNPORTED examples is no greater than the number recorded beside this list, so
+# the count can only ever go down. Adding a twin means adding its name here and
+# lowering that number; removing one fails the suite.
+#
+# The examples are chosen for coverage of the R ASSEMBLER, not of the solvers,
+# which four other suites already measure: one FCFS open model, the same under
+# PS, the multiclass forms of both, a two-stage tandem, and the first closed
+# model with an explicit routing matrix.
+test_gallery_mm1
+test_gallery_mm1_ps
+test_gallery_mm1_multiclass
+test_gallery_mm1_ps_multiclass
+test_gallery_mm1_tandem
+test_gallery_mm1_tandem_multiclass
+cqn_repairmen
+#
+# Added 2026-12-05 for the assembler's wider surface: multiserver stations
+# (test_gallery_mmk, test_gallery_mdk, test_gallery_erldk, test_gallery_hyperlk,
+# cqn_multiserver), Erlang, HyperExp and Det service and arrivals, HOL
+# priorities (test_gallery_mm1_prio), self-loops (the two _feedback twins),
+# class switching in the routing matrix (test_gallery_mm1_reentrant,
+# cqn_multiserver), Disabled service, closed multiclass cycles with Delays
+# (cqn_oneline, cqn_twoqueues_multi), LCFS/LCFS-PR (cqn_lcfs_multiclass),
+# PS/DPS with scheduling weights (cqn_scheduling_dps), finite capacity with
+# blocking after service (cqn_bas_blocking), a Router (dispatch_open), an open
+# tandem with a Delay (oqn_oneline), and open and closed Fork/Join
+# (fj_basic_open, fj_threebranches).
+test_gallery_mmk
+test_gallery_mdk
+test_gallery_erlm1
+test_gallery_erlm1_ps
+test_gallery_erldk
+test_gallery_hyperlk
+test_gallery_mm1_prio
+test_gallery_mm1_feedback
+test_gallery_mm1_ps_feedback
+test_gallery_mm1_reentrant
+test_gallery_merl1_linear
+cqn_oneline
+cqn_twoqueues_multi
+cqn_multiserver
+cqn_lcfs_multiclass
+cqn_scheduling_dps
+cqn_bas_blocking
+oqn_oneline
+dispatch_open
+fj_basic_open
+fj_threebranches
+#
+# Added 2026-12-06 (51 twins, all green against their goldens): the remaining
+# single-queue gallery shapes (Det, Uniform, Pareto, hyperexponential and Coxian
+# arrivals and service, with map_hyperexp, Pareto.fitMeanAndSCV and
+# Coxian.fitMeanAndSCV spelled out in each file), the reentrant and linear
+# gallery families, the Lu-Kumar line, open networks with Delays, Routers as
+# virtual sinks and five-class switching (oqn_basic, oqn_vsinks,
+# oqn_multichain_cs), closed multiclass models with class switching, zero
+# populations and multiserver PS (cqn_*), a closed Cluster built by hand
+# (dispatch_closed), GPSPRIO and PSPRIO priorities, seven more Fork/Join shapes
+# (asymmetric and serial sections, no Join, nested forks with tasks per link,
+# class switching before the Fork), cyclic POLLING (exhaustive, gated,
+# K-limited, switchover times) and the getting-started repairman model.
+# tut01_mm1_basics had a twin on disk already and was simply not listed.
+test_gallery_detm1
+test_gallery_dm1
+test_gallery_um1
+test_gallery_mpar1
+test_gallery_parm1
+test_gallery_erlm1ps
+test_gallery_erlerl1
+test_gallery_merl1
+test_gallery_merlk
+test_gallery_merl1_tandem
+test_gallery_mm1_linear
+test_gallery_hypm1
+test_gallery_mhyp1
+test_gallery_mhypk
+test_gallery_mhyp1_linear
+test_gallery_mhyp1_tandem
+test_gallery_hyphyp1_linear
+test_gallery_hyphyp1_tandem
+test_gallery_hyperl1_feedback
+test_gallery_mm1_ps_reentrant
+test_gallery_erlm1_reentrant
+test_gallery_merl1_reentrant
+test_gallery_erlerl1_reentrant
+test_gallery_hypm1_reentrant
+test_gallery_hyperl1_reentrant
+test_gallery_hyphyp1_reentrant
+test_gallery_mhyp1_reentrant
+test_gallery_lukumar_reentrant
+tut01_mm1_basics
+tut03_repairmen
+oqn_basic
+oqn_vsinks
+oqn_multichain_cs
+cqn_multiserver_nc
+cqn_twoclass_hyperl
+cqn_threeclass_hyperl
+cqn_bcmp_theorem
+dispatch_closed
+prio_identical
+prio_psprio
+fj_asymm
+fj_delays
+fj_nojoin
+fj_serialfjs_open
+fj_serialfjs_closed
+fj_basic_nesting
+fj_cs_prefork
+polling_exhaustive_exp
+polling_gated
+polling_klimited
+polling_exhaustive_det
+#
+# Added 2026-12-12 (14 twins written on 2026-12-06 and held back until the
+# harness could score them): the reference solves them with OPTIONS or prints a
+# table other than getAvgTable, so each twin states its `solver_options` (CTMC
+# cutoffs, a cutoff MATRIX, MVA exact and the softmin multiserver rule, FLD rmf)
+# and its `golden_view` ("chain" or "node") exactly as the reference script does.
+oqn_cs_routing
+oqn_fourqueues
+mqn_basic
+mqn_multiserver_fcfs
+mqn_multiserver_ps
+prio_hol_open
+cqn_repairmen_multi
+cqn_multichain_cs
+cs_implicit
+cs_single_diamond
+cs_transient_class
+cache_replc_lru
+cache_replc_fifo
+cache_replc_rr
+#
+# Added 2026-12-12 (15 twins, each green against its golden and each solving
+# IDENTICALLY to the reference document doc/latex/exdata keeps for it): chain
+# views (cs_multi_diamond, mqn_multichain_cs); delayed-hit retrieval through
+# the cache view, with the per-item retrieval classes setRetrievalSystem builds
+# spelled out (retrieval_simple, retrieval_ps, retrieval_chain); round-robin
+# state-dependent routing (sdroute_open, sdroute_closed); serial, class-switching
+# and overlapping fork/join (fj_complex_serial, fj_cs_multi_visits,
+# fj_route_overlap); a three-class switching cycle (tut05_completes_flag); a
+# dropping finite capacity region (fcr_lossn); multiserver PS under exact MVA
+# (ld_multiserver_ps, ld_multiserver_ps_twoclasses); and a cache feeding a
+# random Router (cache_replc_routing).
+cs_multi_diamond
+mqn_multichain_cs
+retrieval_simple
+retrieval_ps
+retrieval_chain
+sdroute_open
+sdroute_closed
+fj_complex_serial
+fj_cs_multi_visits
+fj_route_overlap
+tut05_completes_flag
+fcr_lossn
+ld_multiserver_ps
+ld_multiserver_ps_twoclasses
+cache_replc_routing

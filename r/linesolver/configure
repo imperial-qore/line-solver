@@ -1,0 +1,397 @@
+#!/bin/sh
+# Copyright (c) 2012-2026, QORE Lab, Imperial College London
+# All rights reserved.
+#
+# Find the LINE engine, or build it.
+#
+# THE ORDER IS THE POINT, and every hit is echoed into the install log so that
+# "it linked the wrong one" is answerable after the fact rather than by guessing.
+# An EXPLICIT path gets that file or an error and never a silent fallback: a
+# user who names a library is telling us which engine they mean, and quietly
+# linking a different one would give them numbers from a build they did not ask
+# for. The searches that are GUESSES may fall through to the next guess.
+#
+# EVERY NON-SOURCE HIT IS PROVEN BY EXECUTION, not by the file existing. A
+# library built against a different ABI revision links fine and then returns
+# nonsense or crashes at the first solve, so configure compiles and RUNS a
+# three-line program that calls line_capi_abi_version() and compares it with the
+# header's. That is the whole reason the version exists.
+#
+# R CMD check COPIES THE PACKAGE TO A TEMPORARY DIRECTORY, so the relative
+# searches below find nothing during a check. Pass LINE_CAPI_LIB explicitly when
+# checking, which is what r/run-tests.sh does.
+
+set -e
+
+PKG=linesolver
+say() { echo "configure: $*"; }
+die() { echo "configure: error: $*" >&2; exit 1; }
+
+R_HOME_BIN="${R_HOME}/bin"
+RBIN="${R_HOME_BIN}/R"
+[ -x "${RBIN}" ] || RBIN=R
+
+CC_CMD=`"${RBIN}" CMD config CC`
+CFLAGS_CMD=`"${RBIN}" CMD config CFLAGS`
+CPPFLAGS_CMD=`"${RBIN}" CMD config CPPFLAGS`
+LDFLAGS_CMD=`"${RBIN}" CMD config LDFLAGS`
+LAPACK_LIBS=`"${RBIN}" CMD config LAPACK_LIBS`
+BLAS_LIBS=`"${RBIN}" CMD config BLAS_LIBS`
+FLIBS=`"${RBIN}" CMD config FLIBS`
+
+HERE=`pwd`
+
+# WINDOWS IS THE SAME SCRIPT, run by Rtools' sh through configure.win, which
+# sets LINE_CAPI_TARGET_OS=windows. Four things differ and nothing else does:
+# the platform directory under inst/engine is windows-<arch> rather than what
+# `uname -s` says under MSYS (MINGW64_NT-10.0-...), the engine's OS layer needs
+# Winsock (-lws2_32) and winpthreads at link time, there is no rpath, and R
+# reads src/Makevars.win, so that is the file written.
+TARGET_OS="${LINE_CAPI_TARGET_OS:-}"
+if [ -z "${TARGET_OS}" ]; then
+    case `uname -s` in
+        MINGW*|MSYS*|CYGWIN*|Windows_NT) TARGET_OS=windows ;;
+        *) TARGET_OS=`uname -s | tr '[:upper:]' '[:lower:]'` ;;
+    esac
+fi
+OS_LIBS=""
+MAKEVARS_IN=src/Makevars.in
+MAKEVARS_OUT=src/Makevars
+# THE C++ RUNTIME IS NAMED PER PLATFORM: libstdc++ everywhere GCC's runtime is
+# the system one, libc++ on macOS, whose SDK has shipped no libstdc++ since
+# Xcode 10 (`-lstdc++` there fails as "library 'stdc++' not found"). The
+# darwin-arm64 engine the release bundles is built with Apple clang against
+# libc++, so that is also the runtime it needs.
+CXX_RT="-lstdc++"
+if [ "${TARGET_OS}" = darwin ]; then
+    CXX_RT="-lc++"
+fi
+if [ "${TARGET_OS}" = windows ]; then
+    OS_LIBS="-lws2_32 -lpthread"
+    MAKEVARS_IN=src/Makevars.win.in
+    MAKEVARS_OUT=src/Makevars.win
+fi
+
+# THE OBJECTS DEPEND ON THIS SCRIPT'S DECISION, so they cannot outlive it. An
+# in-place R CMD INSTALL without --preclean reuses src/shim.o and
+# src/linesolver.so whenever they are newer than shim.c, and make cannot see
+# that Makevars now says -DLINE_CAPI_ABSENT or names a different library. That
+# installed an old engine under a log reading "engine: no" (2026-11-05), so a
+# package tested as R-only was not. Delete them before deciding anything.
+rm -f src/*.o src/*.so
+
+CAPI_INC=""
+CAPI_LIB=""
+CAPI_RPATH=""
+CAPI_SOURCE=""
+
+# The header always comes from this checkout when there is one beside us, and
+# from the install prefix otherwise. A header from one revision over a library
+# from another is the mismatch the ABI check below exists to catch.
+# ABSOLUTE, because the answer becomes -I in src/Makevars and the compile runs
+# in src/, where a candidate this script found as "../capi" names nothing.
+find_header() {
+    for d in "$1/include" "$1" "$1/../include"; do
+        if [ -f "$d/line/capi/line_capi.h" ]; then
+            (cd "$d" && pwd)
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Compile and RUN a program against the candidate. This is the probe that makes
+# a hit trustworthy; without it configure is only checking that a file exists.
+probe() {
+    _inc="$1"; _lib="$2"; _extra="$3"
+    _d=`mktemp -d 2>/dev/null || echo /tmp/lineprobe.$$`
+    mkdir -p "$_d"
+    cat > "$_d/probe.c" <<'EOF'
+#include <stdio.h>
+#include "line/capi/line_capi.h"
+int main(void) {
+    int got = line_capi_abi_version();
+    if (got != LINE_CAPI_ABI_VERSION) {
+        fprintf(stderr, "abi mismatch: header %d, library %d\n",
+                LINE_CAPI_ABI_VERSION, got);
+        return 1;
+    }
+    printf("%d\n", got);
+    return 0;
+}
+EOF
+    if ${CC_CMD} ${CPPFLAGS_CMD} -I"$_inc" ${CFLAGS_CMD} "$_d/probe.c" \
+        -o "$_d/probe" $_lib $_extra ${LAPACK_LIBS} ${BLAS_LIBS} ${FLIBS} ${CXX_RT} ${OS_LIBS} -lm \
+        > "$_d/probe.log" 2>&1; then
+        if LD_LIBRARY_PATH="$_extra_rpath:${LD_LIBRARY_PATH}" "$_d/probe" >/dev/null 2>&1; then
+            rm -rf "$_d"
+            return 0
+        fi
+        say "  candidate links but does not run:"
+        sed 's/^/    /' "$_d/probe.log" 2>/dev/null | head -5
+    else
+        say "  candidate does not link:"
+        sed 's/^/    /' "$_d/probe.log" | head -8
+    fi
+    rm -rf "$_d"
+    return 1
+}
+
+try_candidate() {
+    _root="$1"; _why="$2"; _strict="$3"
+    _inc=`find_header "$_root"` || {
+        [ "$_strict" = strict ] && die "$_why names $_root, which has no line/capi/line_capi.h"
+        return 1
+    }
+    for _cand in "$_root/lib/libline_capi.a" "$_root/libline_capi.a" \
+                 "$_root/lib/libline_capi.so" "$_root/libline_capi.so" \
+                 "$_root/lib/libline_capi.dylib" "$_root/libline_capi.dylib"; do
+        [ -f "$_cand" ] || continue
+        say "trying $_cand ($_why)"
+        _extra_rpath=`dirname "$_cand"`
+        if probe "$_inc" "$_cand" ""; then
+            CAPI_INC="$_inc"
+            CAPI_LIB="$_cand"
+            case "$_cand" in
+                *.so|*.dylib) CAPI_RPATH=`dirname "$_cand"` ;;
+            esac
+            say "using $_cand"
+            return 0
+        fi
+    done
+    [ "$_strict" = strict ] && die "$_why names $_root, which has no usable libline_capi"
+    return 1
+}
+
+# 1. An explicit library path. That file or an error.
+if [ -n "${LINE_CAPI_LIB}" ]; then
+    [ -f "${LINE_CAPI_LIB}" ] || die "LINE_CAPI_LIB=${LINE_CAPI_LIB} does not exist"
+    _dir=`dirname "${LINE_CAPI_LIB}"`
+    _inc="${LINE_CAPI_INCLUDE}"
+    if [ -z "$_inc" ]; then
+        # A library from a build directory (/tmp/line-mp-build-capi*) has no
+        # header beside it, so fall back to the checkout's own copy. The probe
+        # below still compiles AND RUNS against it, so a header from another
+        # ABI revision is refused rather than taken on trust.
+        _inc=`find_header "$_dir"` || _inc=`find_header "$_dir/.."` || \
+            _inc=`find_header "${LINE_DEV:-/nonexistent}/r/capi"` || \
+            _inc=`find_header "../capi"` || \
+            die "LINE_CAPI_LIB is set but no line/capi/line_capi.h was found near it or in the checkout; set LINE_CAPI_INCLUDE"
+    fi
+    say "trying ${LINE_CAPI_LIB} (LINE_CAPI_LIB)"
+    _extra_rpath="$_dir"
+    probe "$_inc" "${LINE_CAPI_LIB}" "" || die "LINE_CAPI_LIB=${LINE_CAPI_LIB} is not a usable libline_capi"
+    CAPI_INC="$_inc"
+    CAPI_LIB="${LINE_CAPI_LIB}"
+    case "${LINE_CAPI_LIB}" in *.so|*.dylib) CAPI_RPATH="$_dir" ;; esac
+    say "using ${LINE_CAPI_LIB}"
+fi
+
+# 2. An explicit tree. Strict for the same reason: it was named on purpose.
+if [ -z "${CAPI_LIB}" ] && [ -n "${LINE_CAPI_HOME}" ]; then
+    try_candidate "${LINE_CAPI_HOME}" "LINE_CAPI_HOME" strict || true
+fi
+
+# 3. A development checkout, named or walked up to. These are GUESSES, so they
+#    fall through rather than failing the install.
+if [ -z "${CAPI_LIB}" ]; then
+    for _root in "${LINE_DEV}/common/capi" "${LINE_DEV}/common" "${LINE_DEV}/r/capi/build" \
+                 "../../common/capi" "../../common" "../../../common" "../capi/build" "../../r/capi/build"; do
+        [ -n "$_root" ] || continue
+        [ -d "$_root" ] || continue
+        try_candidate "$_root" "a development checkout" loose && break
+    done
+fi
+
+# 4. pkg-config.
+if [ -z "${CAPI_LIB}" ] && command -v pkg-config >/dev/null 2>&1; then
+    if pkg-config --exists linecapi 2>/dev/null; then
+        _inc=`pkg-config --variable=includedir linecapi`
+        _libs=`pkg-config --libs linecapi`
+        say "trying pkg-config linecapi"
+        _extra_rpath=`pkg-config --variable=libdir linecapi`
+        if probe "$_inc" "$_libs" ""; then
+            CAPI_INC="$_inc"
+            CAPI_LIB="$_libs"
+            CAPI_RPATH="$_extra_rpath"
+            say "using pkg-config linecapi"
+        fi
+    fi
+fi
+
+# 5. A PREBUILT ENGINE SHIPPED IN THIS TARBALL, then a copy bundled by an
+#    earlier install. A release puts an -O2 libline_capi.a, built on the oldest
+#    glibc the release cluster carries, under inst/engine/<os>-<arch>/, so that
+#    install.packages() solves models with no LINE checkout and no 15-minute
+#    compile. linux-x86_64, windows-x86_64 and darwin-arm64 are shipped (the
+#    second cross-compiled with the Rtools45 toolchain, GCC 14 UCRT; the third
+#    built with Apple clang on a lab Mac, for macOS >= 11, the minimum of CRAN's
+#    arm64 R); any other platform, Intel Macs included, finds no directory and
+#    falls through. LOOSE, like every guess: an archive that does
+#    not link and run here (an older glibc, a foreign libstdc++) is reported by
+#    the probe and the search goes on to the source build.
+if [ -z "${CAPI_LIB}" ]; then
+    _plat="${TARGET_OS}-`uname -m`"
+    if [ -d "${HERE}/inst/engine/${_plat}" ]; then
+        if ! try_candidate "${HERE}/inst/engine/${_plat}" "the engine prebuilt for ${_plat}" loose; then
+            # SAY WHY, from what the release measured. The archive's BUILD-INFO
+            # names the newest glibc and libstdc++ symbol versions it binds to;
+            # the usual cause is a C++ runtime older than the build host's.
+            _info="${HERE}/inst/engine/${_plat}/BUILD-INFO"
+            _stdcxx=`${CC_CMD} -print-file-name=libstdc++.so.6 2>/dev/null`
+            _have_glibcxx=""
+            [ -f "${_stdcxx}" ] && _have_glibcxx=`grep -ao 'GLIBCXX_[0-9][0-9.]*' "${_stdcxx}" 2>/dev/null | sed 's/^GLIBCXX_//' | sort -u -t. -k1,1n -k2,2n -k3,3n | tail -1`
+            say "the bundled ${_plat} engine does not link or run on this machine."
+            if [ -f "${_info}" ] && [ "${TARGET_OS}" = darwin ]; then
+                say "  it was built with `sed -n 's/^compiler: *//p' "${_info}"`"
+                say "  for macOS `sed -n 's/^min-macos: *//p' "${_info}"` or later; this machine runs macOS `sw_vers -productVersion 2>/dev/null`."
+            elif [ -f "${_info}" ] && [ "${TARGET_OS}" = windows ]; then
+                say "  it was built with `sed -n 's/^compiler: *//p' "${_info}"`; R on Windows needs"
+                say "  the matching Rtools (`sed -n 's/^rtools: *//p' "${_info}"`)."
+            elif [ -f "${_info}" ]; then
+                say "  it needs GLIBC `sed -n 's/^needs-glibc: *//p' "${_info}"`, GLIBCXX `sed -n 's/^needs-glibcxx: *//p' "${_info}"`;"
+                say "  this machine has `ldd --version 2>/dev/null | head -1 | sed 's/.* //'` and GLIBCXX ${_have_glibcxx:-unknown}."
+            fi
+            say "  A newer C++ runtime, or LINE_CAPI_LIB naming an engine built"
+            say "  here, fixes this. Searching on."
+        fi
+    fi
+fi
+if [ -z "${CAPI_LIB}" ]; then
+    try_candidate "${HERE}/inst" "a bundled copy" loose || true
+fi
+
+# 6. Build it. Expensive and said so out loud: one translation unit of the
+#    engine takes roughly a quarter of an hour and peaks in the gigabytes, so a
+#    user who lands here by accident should know why the install stopped
+#    responding.
+ENGINE=yes
+if [ -z "${CAPI_LIB}" ] && [ "${LINE_CAPI_BUILD}" != "no" ] && [ "${TARGET_OS}" = windows ]; then
+    # make.sh is a Linux build script (flock, a /tmp build directory, GNU
+    # tools); on Windows the engine is the bundled archive or LINE_CAPI_LIB.
+    say "no prebuilt engine found, and the engine is not built from source on Windows"
+elif [ -z "${CAPI_LIB}" ] && [ "${LINE_CAPI_BUILD}" != "no" ]; then
+    for _src in "${LINE_DEV}/r/capi" "../capi" "../../r/capi"; do
+        [ -d "$_src" ] || continue
+        CAPI_SOURCE=`cd "$_src" && pwd`
+        break
+    done
+    if [ -n "${CAPI_SOURCE}" ]; then
+        say "no prebuilt engine found; building from ${CAPI_SOURCE}"
+        say "  this compiles one very large translation unit: expect 15 minutes and several GB"
+        say "  set LINE_CAPI_BUILD=no to install the R-only half instead"
+        # make.sh owns its build directory (LINE_CAPI_BUILD_DIR, else a default
+        # outside the tree), so ask it rather than guess: the archive lands
+        # there and the header stays in ${CAPI_SOURCE}/include, which
+        # try_candidate's layouts would not pair up.
+        _build=`cd "${CAPI_SOURCE}" && ./make.sh --print-build-dir`
+        if ( cd "${CAPI_SOURCE}" && LINE_CAPI_R_LAPACK="${LAPACK_LIBS}" ./make.sh ); then
+            _lib="${_build}/libline_capi.a"
+            say "trying ${_lib} (the source build)"
+            if [ -f "${_lib}" ] && probe "${CAPI_SOURCE}/include" "${_lib}" ""; then
+                CAPI_INC="${CAPI_SOURCE}/include"
+                CAPI_LIB="${_lib}"
+                say "using ${_lib}"
+            else
+                say "the engine built, but ${_lib} did not link and run against ${CAPI_SOURCE}/include"
+            fi
+        else
+            say "the engine build failed; see the output above"
+        fi
+    fi
+fi
+
+# 7. NO ENGINE IS A REDUCED INSTALL AND NOT A FAILED ONE.
+#
+# The document layer is pure R: building a model and reading or writing
+# `line-model` JSON works with nothing compiled behind it, which makes R a
+# first-class PRODUCER of models the other four codebases solve on a machine
+# that has no LINE build at all. Failing the install would throw that away to
+# punish a user for a missing optional dependency.
+#
+# IT MUST NOT BE QUIET ABOUT IT, though: the package says so at attach, every
+# solver refuses by name, and capi_status() gives the reason. The one case that
+# still DIES is an explicit LINE_CAPI_LIB that did not work, handled above,
+# because naming a library is telling us which engine you mean.
+if [ -z "${CAPI_LIB}" ]; then
+    ENGINE=no
+    say ""
+    say "NO LINE ENGINE WAS FOUND, so this will install the R-only half:"
+    say "  models can be built, saved and loaded, but not solved."
+    say "  To get the solvers, reinstall with one of:"
+    say "    LINE_CAPI_LIB=/path/to/libline_capi.a  (plus LINE_CAPI_INCLUDE)"
+    say "    LINE_CAPI_HOME=/path/to/a/tree/with/one"
+    say "  or build the engine first: r/capi/make.sh"
+    say ""
+    CAPI_INC="."
+    CAPI_LIB=""
+fi
+
+# LAPACK: TAKE R's OWN, but only after proving it has the five routines this
+# port actually calls. R's bundled -lRlapack is a documented SUBSET, and linking
+# it and hoping would turn a missing dgtrexc_ into a link error at the end of a
+# quarter-hour compile instead of a message now.
+LAPACK_OK=yes
+_d=`mktemp -d 2>/dev/null || echo /tmp/linelapack.$$`
+mkdir -p "$_d"
+cat > "$_d/lp.c" <<'EOF'
+void dgeev_(void); void dgees_(void); void dgesvd_(void);
+void dtrexc_(void); void dtrsyl_(void);
+int main(void) {
+    dgeev_(); dgees_(); dgesvd_(); dtrexc_(); dtrsyl_();
+    return 0;
+}
+EOF
+if ! ${CC_CMD} ${CFLAGS_CMD} "$_d/lp.c" -o "$_d/lp" ${LAPACK_LIBS} ${BLAS_LIBS} ${FLIBS} \
+     > "$_d/lp.log" 2>&1; then
+    LAPACK_OK=no
+    say "R's LAPACK does not provide all five routines this engine calls"
+    say "  (dgeev_, dgees_, dgesvd_, dtrexc_, dtrsyl_); the eigenvalue, SVD,"
+    say "  Schur and Sylvester entry points will refuse by name."
+fi
+rm -rf "$_d"
+
+RPATH_FLAG=""
+if [ -n "${CAPI_RPATH}" ] && [ "${TARGET_OS}" != windows ]; then
+    case `uname -s` in
+        Darwin) RPATH_FLAG="-Wl,-rpath,@loader_path/../lib -Wl,-rpath,${CAPI_RPATH}" ;;
+        *)      RPATH_FLAG="-Wl,-rpath,\$\$ORIGIN/../lib -Wl,-rpath,${CAPI_RPATH}" ;;
+    esac
+fi
+
+mkdir -p inst
+{
+    echo "abi=${LINE_CAPI_ABI:-1}"
+    echo "engine=${ENGINE}"
+    echo "library=${CAPI_LIB}"
+    echo "lapack=${LAPACK_OK}"
+    echo "built_from_source=${CAPI_SOURCE:-no}"
+} > inst/abi-features.txt
+
+# The absent path compiles ONE code path with a macro, not a second source file:
+# the registration table, the SEXP conversions and the ownership rule must be
+# the same whether or not there is an engine behind them.
+ABSENT_DEF=""
+if [ "${ENGINE}" = no ]; then
+    ABSENT_DEF="-DLINE_CAPI_ABSENT"
+    LAPACK_LIBS=""
+    BLAS_LIBS=""
+    FLIBS=""
+    OS_LIBS=""
+fi
+
+sed -e "s|@CAPI_INC@|${CAPI_INC}|g" \
+    -e "s|@CAPI_LIB@|${CAPI_LIB}|g" \
+    -e "s|@RPATH@|${RPATH_FLAG}|g" \
+    -e "s|@LAPACK@|${LAPACK_LIBS}|g" \
+    -e "s|@BLAS@|${BLAS_LIBS}|g" \
+    -e "s|@FLIBS@|${FLIBS}|g" \
+    -e "s|@ABSENT@|${ABSENT_DEF}|g" \
+    -e "s|@OS_LIBS@|${OS_LIBS}|g" \
+    -e "s|@CXX_RT@|${CXX_RT}|g" \
+    "${MAKEVARS_IN}" > "${MAKEVARS_OUT}"
+
+say "engine:  ${ENGINE} ${CAPI_LIB}"
+say "headers: ${CAPI_INC}"
+say "lapack:  ${LAPACK_OK}"
+exit 0

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Copyright (c) 2012-2026, QORE Lab, Imperial College London
+# All rights reserved.
+#
+# R on Windows runs this instead of ./configure, under Rtools' sh. The search,
+# the execution probe and the reduced install are the same on both platforms,
+# so this only names the target and hands over; see ./configure.
+LINE_CAPI_TARGET_OS=windows
+export LINE_CAPI_TARGET_OS
+exec sh ./configure "$@"
