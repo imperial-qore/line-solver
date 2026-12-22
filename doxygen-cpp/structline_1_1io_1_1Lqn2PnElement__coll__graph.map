@@ -1,0 +1,16 @@
+<map id="line::io::Lqn2PnElement" name="line::io::Lqn2PnElement">
+<area shape="rect" id="Node000001" title="The (place, class) copies of an entry or activity whose Tput sums to its throughput." alt="" coords="231,417,405,443"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="295,95,381,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="352,132,355,144,357,165,355,187,357,245,360,292,358,338,344,394,331,418,326,416,340,392,353,337,355,292,352,246,350,187,352,165,350,144,347,133"/>
+<area shape="rect" id="Node000005" href="$structline_1_1io_1_1Lqn2PnCell.html" title="A (place, class) pair of the Petri net, by node and class NAME." alt="" coords="187,211,334,236"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="321,132,311,146,269,212,265,209,306,142,317,129"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="269,5,407,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="341,59,341,94,335,94,335,59"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="194,307,333,347"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="283,358,314,416,309,419,278,360"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="264,250,265,306,260,306,259,250"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,211,135,236"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="77,249,83,266,95,281,117,296,142,307,194,320,193,325,140,312,114,301,91,285,79,269,72,251"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="51,95,89,120"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="73,134,73,210,67,210,67,134"/>
+</map>

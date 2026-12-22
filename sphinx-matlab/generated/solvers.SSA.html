@@ -1,0 +1,1076 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.SSA &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.TR" href="solvers.TR.html" />
+    <link rel="prev" title="solvers.NC" href="solvers.NC.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.SSA</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.SSA.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.NC.html" class="btn btn-neutral float-left" title="solvers.NC" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.TR.html" class="btn btn-neutral float-right" title="solvers.TR" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-ssa">
+<h1>solvers.SSA<a class="headerlink" href="#solvers-ssa" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.SSA">
+<dt class="sig sig-object mat" id="ssa_tran_observe">
+<span class="sig-name descname"><span class="pre">ssa_tran_observe</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">path</span></em>, <em class="sig-param"><span class="pre">states</span></em>, <em class="sig-param"><span class="pre">rates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_tran_observe" title="Link to this definition"></a></dt>
+<dd><p>Observe the state held at each grid point and its instantaneous departure rate.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_batch_ci">
+<span class="sig-name descname"><span class="pre">ssa_batch_ci</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">batchStats</span></em>, <em class="sig-param"><span class="pre">confintLevel</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_batch_ci" title="Link to this definition"></a></dt>
+<dd><p>[QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = SSA_BATCH_CI(BATCHSTATS, CONFINTLEVEL, SN)</p>
+<p>&#64;brief Batch-means confidence half-widths of the SSA steady-state metrics
+&#64;param batchStats Struct with fields Q, U, T, R, each B x M x K: the metric</p>
+<blockquote>
+<div><p>as the engine estimates it, restricted to one batch of the path</p>
+</div></blockquote>
+<p>&#64;param confintLevel Confidence level in (0,1), e.g. 0.95
+&#64;param sn Network structure
+&#64;return QNCI,UNCI,RNCI,TNCI,ANCI,WNCI Half-widths (M x K) of the two-sided</p>
+<blockquote>
+<div><p>intervals</p>
+</div></blockquote>
+<p>Each engine cuts its post-warmup path into ssa_batch_count() batches of
+equal length and applies its OWN point estimator to each batch, so every
+metric gets the interval of the estimator it is reported with: QLen from the
+time-averaged per-class population, Tput from the departure-rate integral,
+Util through the same scheduling-specific rule as the point value, and
+RespT as the per-batch ratio QLen/Tput (a ratio estimator, consistent as
+the batch length grows). An Immediate station takes its per-batch Tput from
+flow balance, as the point value does (ssa_imm_tput_balance), and ArvR and
+ResidT are derived per batch by the same maps getAvg applies to the point
+values (sn_get_arvr_from_tput, sn_get_residt_from_respt). The
+half-width is t_{1-a/2,B-1} * s / sqrt(B), with s the sample standard
+deviation of the B batch means (Schmeiser, Oper. Res. 30(3), 1982). With fewer than two batches the half-widths are zero-sized
+empty matrices, which getAvg reports as “no interval”.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_batch_count">
+<span class="sig-name descname"><span class="pre">ssa_batch_count</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ssa_batch_count" title="Link to this definition"></a></dt>
+<dd><p>B = SSA_BATCH_COUNT()</p>
+<p>&#64;brief Number of batches of the SSA batch-means confidence intervals
+&#64;return B Batch count, the same in every SSA engine and codebase</p>
+<p>Twenty non-overlapping batches of equal length, cut from the post-warmup
+path: few enough that each batch mean is close to independent of its
+neighbours on a run of the default length, many enough that the Student t
+quantile with B-1 degrees of freedom is not inflated by a tiny sample.
+Schmeiser (Oper. Res. 30(3), 1982) recommends 10 to 30.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_ssa_simulate_extended">
+<span class="sig-name descname"><span class="pre">lal_ssa_simulate_extended</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">events</span></em>, <em class="sig-param"><span class="pre">seed</span></em>, <em class="sig-param"><span class="pre">warmupfrac</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_ssa_simulate_extended" title="Link to this definition"></a></dt>
+<dd><p>RESULT = LAL_SSA_SIMULATE_EXTENDED(SNAPSHOT, EVENTS, SEED, WARMUPFRAC, METHOD)</p>
+<p>Serial simulation of a LAL composition with immediate, functional or
+embedded actions (MATLAB port of line_solver.lal.ssa._simulate_extended),
+on the extended kernel lal_events. Immediate events fire in zero time with
+maximal progress and priorities, as in lal_compile_model; their firings
+are counted in the throughputs but take no time. Embedded LINE models
+contribute their own events, and a vanishing state of an embedded model
+fires its immediate events only. A run of more than 1e6 consecutive
+zero-time firings is reported as an immediate cycle. The next-reaction
+method is refused (LINE:unsupported:Method), as is a discrete-time
+composition (LINE:unsupported:Model). RESULT has the fields of
+lal_ssa_simulate.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_ssa_simulate">
+<span class="sig-name descname"><span class="pre">lal_ssa_simulate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_ssa_simulate" title="Link to this definition"></a></dt>
+<dd><p>RESULT = LAL_SSA_SIMULATE(SNAPSHOT, ‘events’, N, ‘seed’, S, ‘warmupfrac’, W, ‘method’, M)</p>
+<p>On-demand Gillespie simulation of a finite LAL composition (MATLAB port of
+line_solver.lal.ssa.simulate). The joint state space is never constructed:
+the enabled events are enumerated from the current state through the
+shared LAL event kernel, so SSA and CTMC have the same event semantics.</p>
+<p>METHOD is ‘ssa’ (serial Gillespie race) or ‘nrm’ (next-reaction clocks
+with dependency-based updates: only the events reading an agent changed by
+the last firing are refreshed). Draws come from a private mt19937ar stream
+seeded with S, so results are reproducible but not identical to numpy.</p>
+<p>A composition with immediate, functional or embedded actions (or a
+multi-label transition) is simulated serially on the extended kernel
+(lal_events): immediate events fire in zero time with maximal progress
+and priorities, as in lal_compile_model, and their firings are counted in
+the throughputs but take no time; NRM refuses such a composition
+(LINE:unsupported:Method), and a discrete-time composition (an embedded
+MarkovChain) is refused, having no holding times to sample.</p>
+<p>RESULT fields: stateTable (Agent, State, Probability), actionTable
+(Action, Throughput; hidden labels left out), events (measured events),
+duration, absorbed, method, rewards (struct names/values of the rewards
+declared with Composition.setReward, averaged over the occupation). If
+the trajectory reaches an absorbing state before N events, the limiting
+occupation is that state and every throughput is zero.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_tstep_refusal">
+<span class="sig-name descname"><span class="pre">ssa_tstep_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_tstep_refusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = SSA_TSTEP_REFUSAL(SN)</p>
+<p>Structural rules of the SSA ‘tstep’ method that SSA_TSTEP_FEATURE_SET cannot
+express. The method keeps only the per-(station, class) job counts, so:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>an FCFS or SIRO station must serve at most one class: with two or more,
+which jobs are in service depends on the arrival order (FCFS) or on past
+draws (SIRO), and neither is a function of the counts;</p></li>
+<li><p>every visited (station, class) pair needs a finite positive rate, and
+every station other than a Delay needs a finite server count.</p></li>
+</ul>
+</div></blockquote>
+<p>PS stations may serve any number of classes (the per-class departure
+probability uses the frozen PS share mu_r*min(n,c)/n over the step).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_tstep_feature_set">
+<span class="sig-name descname"><span class="pre">ssa_tstep_feature_set</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ssa_tstep_feature_set" title="Link to this definition"></a></dt>
+<dd><p>FEATURES = SSA_TSTEP_FEATURE_SET()</p>
+<p>Model envelope of the SSA ‘tstep’ method (fixed-increment time-stepped
+simulation, Wang-Song-Hong WSC 2023): exponential, population-state networks
+with probabilistic routing, open, closed or mixed classes and stateless class
+switching. The structural rules the feature set cannot state (one class per
+FCFS/SIRO station, finite positive rates) are checked by SSA_TSTEP_REFUSAL.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_analyzer_tstep">
+<span class="sig-name descname"><span class="pre">solver_ssa_analyzer_tstep</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_analyzer_tstep" title="Link to this definition"></a></dt>
+<dd><p>[XN,UN,QN,RN,TN,CN,H,NSTEPS] = SOLVER_SSA_ANALYZER_TSTEP(SN, OPTIONS)</p>
+<p>Fixed-increment (time-stepped) approximate simulation of a Markovian
+queueing network: SolverSSA method ‘tstep’.</p>
+<p>Reference: T. Wang, Y. Song and L. J. Hong, “Fast approximation to
+discrete-event simulation of Markovian queueing networks”, Proc. 2023
+Winter Simulation Conference, pp. 3613-3624 (WanSH23).</p>
+<p>The horizon is cut into steps of length H and the per-(station, class) job
+counts are advanced once per step from the events of that step, ignoring
+their order. Within a step, arrivals (external and routed) are pushed to the
+END of the step, so a job that arrives in a step is not served before the
+next one (the paper’s upper-bound construction, Algorithm 1):</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>Delay (INF): each of the n jobs present completes with probability
+1-exp(-mu*h), d ~ Bin(n, 1-exp(-mu*h)).</p></li>
+<li><p>single-class FCFS/SIRO/PS station with c servers (Algorithm 1): with
+b = min(n,c) busy servers, m1 ~ Bin(b, p1) servers complete at least one
+job, p1 = P(s&gt;=1) = 1-exp(-mu*h); each of them may start one waiting job
+and complete it too, m2 ~ Bin(min(m1, n-b), p2), with p2 = P(s&gt;=2|s&gt;=1)
+for a Poisson(mu*h) count s; d = m1 + m2 (at most two completions per
+server per step).</p></li>
+<li><p>multiclass PS station (extension, not in the paper): the PS share is
+frozen over the step, d_r ~ Bin(n_r, 1-exp(-mu_r*min(n,c)/n*h)).</p></li>
+<li><p>Source: a_r ~ Poisson(lambda_r*h) external arrivals.</p></li>
+</ul>
+</div></blockquote>
+<p>Departures and arrivals are then routed by one multinomial draw per
+(station, class) over the station-level routing matrix (SN_RT_STATIONS, so
+Router/ClassSwitch nodes and class switching are folded in), drawn as a
+sequence of conditional binomials; mass routed back to the Source leaves
+the network. Counts never go negative and closed populations are conserved
+exactly.</p>
+<p>Estimators. QN averages the counts at the step boundaries (the paper’s
+Q_tau), TN counts departures per unit time, UN = TN/(mu*c) at queueing
+stations (the work-delivered convention of the other SSA engines) and
+UN = QN at Delays, RN = QN/TN, XN = TN at the reference station and
+CN = N/XN. The first options.config.warmupfrac of the steps is discarded.</p>
+<p>Options. H is options.timestep when set (&gt; 0); otherwise
+H = min(0.1, 1/sqrt(c*log(c))) / mumax, with mumax the largest per-server
+service rate and c the largest finite server count: the paper’s
+recommendation h = 1/sqrt(m log m) (in units of the mean service time)
+capped at a tenth of the fastest service time. NSTEPS is options.samples.</p>
+<p>The method is an APPROXIMATION: its bias is O(h) per unit of time and
+vanishes as h -&gt; 0 (Theorem 1 of the paper); its cost is O(nsteps) per
+routing row instead of O(events). See _kb/06-solver-catalog.md.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_bas_enabled">
+<span class="sig-name descname"><span class="pre">ssa_bas_enabled</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">syncAct</span></em>, <em class="sig-param"><span class="pre">cur_state</span></em>, <em class="sig-param"><span class="pre">isf_a</span></em>, <em class="sig-param"><span class="pre">isf_p</span></em>, <em class="sig-param"><span class="pre">node_a</span></em>, <em class="sig-param"><span class="pre">class_a</span></em>, <em class="sig-param"><span class="pre">node_p</span></em>, <em class="sig-param"><span class="pre">event_p</span></em>, <em class="sig-param"><span class="pre">class_p</span></em>, <em class="sig-param"><span class="pre">codes</span></em>, <em class="sig-param"><span class="pre">rows_a</span></em>, <em class="sig-param"><span class="pre">ra</span></em>, <em class="sig-param"><span class="pre">outprob_a</span></em>, <em class="sig-param"><span class="pre">start_a</span></em>, <em class="sig-param"><span class="pre">preempt_a</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">aectx</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_bas_enabled" title="Link to this definition"></a></dt>
+<dd><p>[BRATE,BNEXT,BTAGS,BTAGP,BDEP,BSTARTA,BPREA,BSTARTP,BPREP,EVENTCACHE] = SSA_BAS_ENABLED(…)
+The enabled transitions of a DEP of CLASS_A at the true-BAS blocking station
+NODE_A toward an arrival of CLASS_P at NODE_P (BUG-110), on raw (unhashed)
+simulation states, as in the CTMC generator and the JAR’s
+Solver_ssa_findenabled.basEnabled. The held-job block (one counter per target
+code, State.basCodes) trails the station row and the state machine carries it
+through the DEP, so ROWS_A/RA are the outcomes of the DEP fired on the current
+row. Per departure arc:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>transfer  a job held for exactly this target enters it at the immediate</dt><dd><p>rate 1e7, with no routing probability (drawn when it blocked),
+one held job fewer for the target;</p>
+</dd>
+<dt>fresh     a job still in service completes at the DEP rate times</dt><dd><p>free/in-service of its class (held jobs are not being served),
+block unchanged; absent while a single server holds a job.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>When the destination refuses a fresh completion, the become-blocked move
+holds one more job for this target (State.basBlockArc) at the completion
+rate times the probability of routing here. That move is not a departure,
+so it adds no DEP/ARV rate and carries no tag.</p>
+<p>Returns the rates BRATE, successor state cells BNEXT, tags BTAGS/BTAGP, and
+the increments of the DEP/ARV rate (BDEP, the same for the departing and the
+arriving side) and of the START/PREEMPT rates of the two nodes.</p>
+<p>Shared by the inline enumeration in SOLVER_SSA and by SOLVER_SSA_FINDENABLED,
+so the two enumerations cannot drift apart on the BAS arcs. AECTX may be [].</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_warmupfrac">
+<span class="sig-name descname"><span class="pre">ssa_warmupfrac</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_warmupfrac" title="Link to this definition"></a></dt>
+<dd><p>WF = SSA_WARMUPFRAC(SN, OPTIONS)</p>
+<p>&#64;brief Effective warmup (initial-transient) discard fraction of an SSA run
+&#64;param sn Network structure
+&#64;param options Solver options; options.config.warmupfrac may be unset ([])
+&#64;return wf Fraction of the requested samples (firings) whose tallies are discarded</p>
+<p>An explicit options.config.warmupfrac is honoured as given, 0 included. When
+it is unset the rule is the same in all four codebases: a STEADY-STATE run
+(infinite options.timespan end) of a model with at least one OPEN class drops
+the first 20% of its samples, the LDES default, and any other run drops none.
+An open model starts EMPTY, far from its stationary load, so on a heavily
+loaded queue the first stretch of the path holds fewer jobs than the
+stationary mean and biases QN low. A closed model starts at a feasible state of its fixed
+population and the transient is short against the run, so it keeps every
+sample. A transient run (finite timespan) and a sample path keep every
+sample, since the initial transient is what they are asked for.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_reply_held">
+<span class="sig-name descname"><span class="pre">ssa_reply_held</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">tranSysState</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_reply_held" title="Link to this definition"></a></dt>
+<dd><p>HELD = SSA_REPLY_HELD(SN, TRANSYSSTATE)
+Time-averaged servers held for a pending REPLY signal, per (station, calling class).</p>
+<p>A job of a class r with SN.SYNCREPLY(r) &gt;= 0 leaves its caller for the callee
+but KEEPS its server there until the REPLY returns. The hold is counted in the
+reply block at the tail of the caller’s local state (State.replyBlockInfo), not
+in its buffer or servers, so State.toMarginal does not see it. SolverCTMC adds
+the same block mean to QLen and Util (solver_ctmc_analyzer); this is its
+sample-path twin, read from the recorded trajectory: TRANSYSSTATE{1} is the
+cumulative time and TRANSYSSTATE{1+isf} the state of stateful node isf held
+over each step. HELD is all-zero for a model without synchronous calls.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_nrm_refusal">
+<span class="sig-name descname"><span class="pre">ssa_nrm_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_nrm_refusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = SSA_NRM_REFUSAL(SN)
+Whether an EXPLICIT options.method=’nrm’ can answer this model.</p>
+<p>NOT SSA_NRM_ELIGIBLE, and the difference is the whole point of having two
+predicates. SSA_NRM_ELIGIBLE asks whether the NRM should be PREFERRED, and it
+is deliberately wide: SOLVER_SSA_ANALYZER consults it on the ‘default’ and
+‘parallel’ paths to pick an engine. This one asks what a GATE must ask, which
+is whether the name the caller typed will produce an answer.</p>
+<p>The two differ because the explicit ‘nrm’ arm of SOLVER_SSA_ANALYZER FALLS
+BACK to the serial engine, with a warning, for reneging patience, balking,
+phase-type service, global dependence and cache retrieval. A model carrying
+any of those still gets a correct answer under ‘nrm’, so refusing it here
+would withdraw a row the solver honours – the report would be wrong in the
+opposite direction.</p>
+<p>What is left is the ONE condition that raises rather than falls back: a
+scheduling discipline (or polling extension) the reaction network has no form
+for (solver_ssa_analyzer_nrm.m:24, ‘solver_ssa_analyzer_nrm:UnsupportedPolicy’).
+A marking-dependent firing rate is served by the NRM SPN engine since
+2026-12-06 (spnPropG); ‘default’ still sends it to the serial engine.</p>
+<p>The C++ port gates on the wider set ON PURPOSE and is not diverging: its NRM
+has no fallback arm at all, so every one of the six conditions raises there.
+Each gate states its own engine’s reach.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_nrm_guards">
+<span class="sig-name descname"><span class="pre">ssa_nrm_guards</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_nrm_guards" title="Link to this definition"></a></dt>
+<dd><p>G = SSA_NRM_GUARDS(SN)
+The per-feature tests the NRM engine’s dispatch and gate both read.</p>
+<p>ONE BODY, THREE CALLERS. SOLVER_SSA_ANALYZER reads the fields INDIVIDUALLY,
+because its explicit ‘nrm’ arm falls back to the serial engine with a warning
+that names the offending construct, so it has to know WHICH test failed.
+SSA_NRM_ELIGIBLE reads them together to answer “should the NRM be preferred”.
+SSA_NRM_REFUSAL reads only <cite>sched</cite> (with <cite>pollext</cite>), because that is the
+condition the explicit arm neither serves nor falls back on.</p>
+<p>These were local functions of SOLVER_SSA_ANALYZER until 2026-09-05, which is
+why the eligibility test could not be asked from a gate. Moving them here is
+what lets all three callers share one definition instead of three copies.</p>
+<dl>
+<dt>Fields (all true = the NRM can take it):</dt><dd><p>sched   every station’s discipline has a reaction form
+pollext no polling table, load-dependent order or visit timer (folded into sched)
+phase   non-exponential service only where every job present is in service
+renege  no station renegs with non-exponential patience
+balk    no balking strategy outside QUEUE_LENGTH
+gd      no global (Whittle) dependence
+cache   every cache configuration (always true; see below)
+fcr     every finite capacity region rule (always true; see below)
+spn     a Petri net the NRM’s reaction builder can read (see below)
+immfeed no EFFECTIVE immediate feedback (sn_has_immfeed: declared AND a</p>
+<blockquote>
+<div><p>self-loop in sn.rt, so a declaration nothing can exercise is inert)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>reply   no synchronous call (REPLY signal) holds a server anywhere (a</dt><dd><p>preference: the explicit ‘nrm’ arm reads <cite>replynrm</cite>)</p>
+</dd>
+</dl>
+<p>sdr     no state-dependent (SDR) routing, which only the serial engine reads
+orbitext no non-persistent retrial customer or orbital search
+bas     no station is the blocking side of a true-BAS relation (a</p>
+<blockquote>
+<div><p>preference: the explicit ‘nrm’ arm reads <cite>basnrm</cite>)</p>
+</div></blockquote>
+<p>basnrm  no true-BAS blocking station is PAS (the explicit ‘nrm’ arm’s test)
+replynrm every REPLY caller is a buffered or INF station (likewise)
+firingdep no marking-dependent firing rate (setFiringRateDependence); the</p>
+<blockquote>
+<div><p>explicit ‘nrm’ arm serves one (spnPropG), so this field only keeps
+‘default’ and ‘parallel’ on the serial engine (a preference)</p>
+</div></blockquote>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_nrm_eligible">
+<span class="sig-name descname"><span class="pre">ssa_nrm_eligible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_nrm_eligible" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = SSA_NRM_ELIGIBLE(SN)
+Whether the next-reaction-method engine can run this model AT ALL.</p>
+<p>THIS IS THE PREFERENCE QUESTION, not the gate question. SOLVER_SSA_ANALYZER
+asks it to decide whether the ‘default’ and ‘parallel’ paths should run the
+NRM instead of the serial engine. A caller asking whether an EXPLICIT
+options.method=’nrm’ will produce an answer must ask SSA_NRM_REFUSAL instead,
+which is narrower: the explicit arm FALLS BACK to the serial engine, with a
+warning, for every one of these conditions except the scheduling one.</p>
+<p>The tests themselves live in SSA_NRM_GUARDS, which SOLVER_SSA_ANALYZER also
+reads field by field so its fallback warnings can name the construct. One
+body, three callers.</p>
+<p>The NRM simulates open and closed models alike – it only lacks Fork/Join node
+handling – so the model-class exclusion is Fork/Join, not the INF/PS-only
+sn_is_population_model.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_mlmc_feature_set">
+<span class="sig-name descname"><span class="pre">ssa_mlmc_feature_set</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ssa_mlmc_feature_set" title="Link to this definition"></a></dt>
+<dd><p>SSA_MLMC_FEATURE_SET Population-network envelope; structural checks run in the adapter.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_bas_held">
+<span class="sig-name descname"><span class="pre">ssa_bas_held</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">tranSysState</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_bas_held" title="Link to this definition"></a></dt>
+<dd><p>[HELDOUT, HELDIN] = SSA_BAS_HELD(SN, TRANSYSSTATE)
+Time-averaged true-BAS held jobs, per (station, class), read off the sampled path.</p>
+<p>A true-BAS blocking station keeps a completed job that its full destination
+refused in the held-job block at the tail of its local state, one counter per
+target code (State.basCodes): class r held for station jst, where it will
+enter as class s. State.toMarginal counts such a job at the HOLDING station.
+SolverCTMC attributes it to its destination instead (solver_ctmc_analyzer,
+BUG-110), and this is the sample-path twin: HELDOUT(ist,r) is the mean number
+of class-r jobs station ist holds, to be taken off QLen there, and
+HELDIN(jst,s) the same jobs to be added to QLen at their destination.
+TRANSYSSTATE{1} is the cumulative time and TRANSYSSTATE{1+isf} the state of
+stateful node isf over each step. Both outputs are all-zero for a model
+without true BAS.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_imm_tput_balance">
+<span class="sig-name descname"><span class="pre">ssa_imm_tput_balance</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">QN</span></em>, <em class="sig-param"><span class="pre">RN</span></em>, <em class="sig-param"><span class="pre">TN</span></em>, <em class="sig-param"><span class="pre">CN</span></em>, <em class="sig-param"><span class="pre">XN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_imm_tput_balance" title="Link to this definition"></a></dt>
+<dd><p>[TN, RN, CN, XN] = SSA_IMM_TPUT_BALANCE(SN, QN, RN, TN, CN, XN)</p>
+<p>Throughput of the station-class pairs whose service is Immediate, taken from
+flow balance rather than from the sample path.</p>
+<p>Such a station holds a job for zero time, so its departure rate IS its arrival
+rate. Both SSA engines estimate TN as the time integral of the departure rate
+(NRM: the propensity; serial: the empirical state distribution times the
+departure rates), which at an Immediate station is pure noise: each visit lasts
+~Exp(Immediate) and contributes rate*dt ~ Exp(1) instead of one departure. On
+the Tutorial 6 cache model this left Client Tput 2.9944 against the ArvR 2.9214
+its feeders imply. TN is therefore replaced by the arrival rate given by the
+same flow balance that reports ArvR (sn_get_arvr_from_tput: the timed stations’
+integrals, the measured cache hit/miss split, routing through stateless
+nodes), sweeping until a chain of Immediate stations settles. The reference
+throughput XN, the response times RN of the replaced pairs and the cycle times
+CN follow. Skipped under JSQ/SQ routing, whose split is state dependent and is
+not in sn.rt.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_fluid_refusal">
+<span class="sig-name descname"><span class="pre">ssa_fluid_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_fluid_refusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = SSA_FLUID_REFUSAL(SN, METHOD)
+Whether SolverSSA can simulate this Fluid Stochastic Petri Net under METHOD.</p>
+<p>A FLUID NET RUNS ON THE NRM PETRI RUNNER ONLY. Its levels move continuously
+between firings, so the simulator is a piecewise-deterministic Markov process:
+the runner keeps one clock per timed mode over the marking, and the levels,
+their guard crossings and their bound hits ride beside those clocks as
+scheduled non-firing events (SOLVER_SSA_NRM_SPN). The serial engine walks the
+State arms of the queueing stations and has no level to move, so ‘serial’ is
+refused by name and ‘default’/’parallel’ run the NRM. A net the NRM’s reaction
+builder cannot read (a non-exponential firing) has no engine left, and is
+refused with the reason the builder would give. A marking-dependent firing or
+flow rate is read by the runner, segment by segment.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn     - NetworkStruct</strong></p></li>
+<li><p><strong>method - options.method</strong></p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>ok     - true when the net holds no fluid, or holds fluid and METHOD can run it
+reason - the refusal, empty when OK</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SN_FLUID_REFUSAL</span></code>, <code class="docutils literal notranslate"><span class="pre">SSA_FIRINGDEP_REFUSAL</span></code>, <code class="docutils literal notranslate"><span class="pre">SSA_NRM_GUARDS</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_firingdep_refusal">
+<span class="sig-name descname"><span class="pre">ssa_firingdep_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_firingdep_refusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = SSA_FIRINGDEP_REFUSAL(SN)
+Whether the NRM engine of SolverSSA can answer a Petri net whose firing
+rates depend on the marking (Transition.setFiringRateDependence).</p>
+<p>IT CANNOT, AND SAYS SO BY NAME. The NRM builds one constant-propensity
+reaction per timed mode, so the g(marking) multiplier has no place in it and
+answering with the nominal rate would be a wrong number under the caller’s
+own method name. The SERIAL engine does apply it: State.afterGlobalEvent
+scales the mode’s firing rate by firingdep{m}(ep_space) on the state it is
+leaving, the same code and the same marking matrix SolverCTMC uses, so the
+refusal is confined to the NRM (as in C++, ssa_check_firingdep).</p>
+<p>ONE PREDICATE, FOUR CALLERS: SSA_NRM_GUARDS stores it as g.firingdep, so
+‘default’ and ‘parallel’ do not prefer the NRM on such a net and run the
+serial engine; SSA_NRM_REFUSAL answers with it so model.help does not offer
+ssa.nrm; solver_ssa_analyzer raises with it under an explicit ‘nrm’, and the
+NRM reaction builder does on the enableChecks=false path.</p>
+<p>A FLUID NET IS EXEMPT. Its runner (SPNFLUIDRUN) recomputes every propensity
+at each segment, and the marking is constant within a segment, so it applies
+g(marking) exactly, on the same input-place marking the serial engine reads.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_reachability">
+<span class="sig-name descname"><span class="pre">solver_ssa_reachability</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_reachability" title="Link to this definition"></a></dt>
+<dd><p>[SSQ,SSH,QN] = SOLVER_SSA_REACHABILITY(QN,OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_nrm_space_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ssa_nrm_space_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_nrm_space_analyzer" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_ANALYZER_NRM  Performance indices from SSA/NRM simulation
+This variant runs the next‑reaction–method SSA on the network SN and
+returns mean throughput (XN), utilisation (UN), queue length (QN),
+response time (RN), throughput per station (TN) and class residence
+time (CN).  Results are based on the empirical state probabilities
+obtained from SOLVER_SSA_NRM.
+<strong>* Only stations whose scheduling policy is INF, EXT or PS are
+supported. Any other policy triggers an error. Cache nodes are not
+supported in this simplified variant. *</strong></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_nrm_space">
+<span class="sig-name descname"><span class="pre">solver_ssa_nrm_space</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_nrm_space" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_NRM_SPACE   Steady‑state analysis via the Next‑Reaction Method (SSA)</p>
+<p>[PI, SSQ, ARVRATES, DEPRATES, SN] = SOLVER_SSA_NRM_SPACE(SN, OPTIONS)
+runs a stochastic simulation of the queueing network described in SN
+for OPTIONS.samples reaction firings using Gibson &amp; Bruck’s
+Next‑Reaction Method.  During the run it:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>observes every distinct global state visited and the time spent in it;</p></li>
+<li><p>accumulates the per‑state propensities of <strong>all</strong> enabled reactions,
+including <em>self‑loops</em> (service completions routed back to the same
+queue).</p></li>
+</ul>
+</div></blockquote>
+<dl>
+<dt>Outputs</dt><dd><dl class="simple">
+<dt>PI        – 1×S vector of empirical steady‑state probabilities</dt><dd><p>(sojourn‑time fractions) for the S unique states;</p>
+</dd>
+<dt>SSQ       – S×(M·R) matrix listing those states row‑by‑row in the</dt><dd><p>flattened (station, class) order;</p>
+</dd>
+<dt>DEPRATES  – S×(M·R) matrix of total departure rates from each queue</dt><dd><p>in the corresponding state;</p>
+</dd>
+</dl>
+<p>SN        – (Possibly updated) network structure.</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">NEXT_REACTION_METHOD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_nrm_OMR">
+<span class="sig-name descname"><span class="pre">solver_ssa_nrm_OMR</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_nrm_OMR" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_NRM   Steady‑state analysis via the Next‑Reaction Method (SSA)</p>
+<p>[PI, SSQ, ARVRATES, DEPRATES, SN] = SOLVER_SSA_NRM(SN, OPTIONS)
+runs a stochastic simulation of the queueing network described in SN
+for OPTIONS.samples reaction firings using Gibson &amp; Bruck’s
+Next‑Reaction Method.  During the run it:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>observes every distinct global state visited and the time spent in it;</p></li>
+<li><p>accumulates the per‑state propensities of <strong>all</strong> enabled reactions,
+including <em>self‑loops</em> (service completions routed back to the same
+queue).</p></li>
+</ul>
+</div></blockquote>
+<dl>
+<dt>Outputs</dt><dd><dl class="simple">
+<dt>PI        – 1×S vector of empirical steady‑state probabilities</dt><dd><p>(sojourn‑time fractions) for the S unique states;</p>
+</dd>
+<dt>SSQ       – S×(M·R) matrix listing those states row‑by‑row in the</dt><dd><p>flattened (station, class) order;</p>
+</dd>
+<dt>DEPRATES  – S×(M·R) matrix of total departure rates from each queue</dt><dd><p>in the corresponding state;</p>
+</dd>
+</dl>
+<p>SN        – (Possibly updated) network structure.</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">NEXT_REACTION_METHOD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_nrm_OM2R2">
+<span class="sig-name descname"><span class="pre">solver_ssa_nrm_OM2R2</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_nrm_OM2R2" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_NRM   Steady‑state analysis via Gibson &amp; Bruck’s Next‑Reaction
+Method (SSA) as modified in Anderson’s, THE JOURNAL OF CHEMICAL PHYSICS
+127, 214107, 2007.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_gdfactor">
+<span class="sig-name descname"><span class="pre">solver_ssa_gdfactor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">cur_state</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_gdfactor" title="Link to this definition"></a></dt>
+<dd><p>GDNOW = SOLVER_SSA_GDFACTOR(SN, CUR_STATE)</p>
+<p>Evaluates the globally state-dependent rate scaling phi(n) declared through
+setGlobalDependence on the CURRENT sample-path state, returning the
+(nstations x nclasses) matrix of scalings.</p>
+<p>SolverCTMC tabulates phi once per state of the enumerated space; a simulator
+instead has one state at a time, so the same factorization applies with the
+table collapsed to a single row. Within a state phi is a constant, so it
+multiplies the rate of every station service event at that state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_findenabled">
+<span class="sig-name descname"><span class="pre">solver_ssa_findenabled</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">node_a</span></em>, <em class="sig-param"><span class="pre">enabled_next_states</span></em>, <em class="sig-param"><span class="pre">cur_state</span></em>, <em class="sig-param"><span class="pre">outprob_a</span></em>, <em class="sig-param"><span class="pre">event_a</span></em>, <em class="sig-param"><span class="pre">class_a</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">node_p</span></em>, <em class="sig-param"><span class="pre">local</span></em>, <em class="sig-param"><span class="pre">outprob_p</span></em>, <em class="sig-param"><span class="pre">event_p</span></em>, <em class="sig-param"><span class="pre">class_p</span></em>, <em class="sig-param"><span class="pre">sync</span></em>, <em class="sig-param"><span class="pre">gsync</span></em>, <em class="sig-param"><span class="pre">depRatesSamples</span></em>, <em class="sig-param"><span class="pre">samples_collected</span></em>, <em class="sig-param"><span class="pre">arvRatesSamples</span></em>, <em class="sig-param"><span class="pre">last_node_a</span></em>, <em class="sig-param"><span class="pre">last_node_p</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">startRatesSamples</span></em>, <em class="sig-param"><span class="pre">preemptRatesSamples</span></em>, <em class="sig-param"><span class="pre">basAct</span></em>, <em class="sig-param"><span class="pre">basCodesAct</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_findenabled" title="Link to this definition"></a></dt>
+<dd><p>The START/PREEMPT accumulators and per-transition tags mirror the inlined
+enumeration in solver_ssa.m: this is the SAME enumeration, kept as a
+function, so tagging only one of the two would make the counters depend on
+the use_inline performance flag.</p>
+<p>The true-BAS departures (BUG-110) flagged in BASACT, with their target codes
+in BASCODESACT, are enumerated by SSA_BAS_ENABLED as in the inline loop, and
+their successors are returned in ENABLED_NEXTOV, one cell per enabled
+transition (empty for an ordinary one), which the caller fires in place of
+ENABLED_NEXT_STATES{act}.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_analyzer_serial">
+<span class="sig-name descname"><span class="pre">solver_ssa_analyzer_serial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init_state</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">isHashed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_analyzer_serial" title="Link to this definition"></a></dt>
+<dd><p>[XN,UN,QN,RN,TN,CN,TRANSYSSTATE,TRANSYNC,SN,STARTN,PREEMPTN,TRANSTARTTAG,TRANPREEMPTTAG]=SOLVER_SSA_ANALYZER_SERIAL(SN, OPTIONS)</p>
+<p>STARTN and PREEMPTN are the (station x class) service-start and preemption
+rates, estimated exactly as TN is: the time average of the rate the enabled
+transitions carry. TRANSTARTTAG/TRANPREEMPTTAG are the per-step tags of the
+sampled path, used by &#64;SolverSSA/sample.m to emit START and PREEMPT events.</p>
+<p>BATCHSTATS holds the per-batch QN/UN/TN/RN (B x M x K) of the batch-means
+confidence intervals, or [] when options.confint is off or the path is too
+short; SSA_BATCH_CI turns it into half-widths.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_analyzer_parallel">
+<span class="sig-name descname"><span class="pre">solver_ssa_analyzer_parallel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init_state</span></em>, <em class="sig-param"><span class="pre">laboptions</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_analyzer_parallel" title="Link to this definition"></a></dt>
+<dd><p>[XN,UN,QN,RN,TN,CN]=SOLVER_SSA_ANALYZER_PARALLEL(SN, INIT_STATE, LABOPTIONS)</p>
+<p>Worker-count-invariant parallel SSA.</p>
+<p>The simulation budget is split into a FIXED number of independent
+replications R (laboptions.config.nreplicas). Replication r simulates
+ceil(samples/R) events and is seeded deterministically with (seed+r-1):
+inside a parfor body spmdIndex resolves to 1 in solver_ssa, so the
+effective seed is exactly laboptions.seed+r-1, independent of which
+worker executes the iteration. The R replications are distributed over
+whatever workers the parallel pool provides (and run on the client if no
+pool exists), and the per-replication estimates are averaged.</p>
+<p>Because replication r always uses the same seed and sample budget no
+matter how many workers are available, the returned averages depend only
+on (seed, samples, R) and are invariant to the worker count. This is the
+key difference from the previous spmd implementation, whose result varied
+with the pool size (it both divided the budget by, and seeded labs from,
+the runtime number of labs).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_mlmc">
+<span class="sig-name descname"><span class="pre">ssa_mlmc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">problem</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_mlmc" title="Link to this definition"></a></dt>
+<dd><p>SSA_MLMC Estimate a vector terminal reward of a Markov jump process.
+problem.x0: d-by-1 counts; problem.nu: d-by-K fixed increments;
+problem.rates(x): K-by-1 nonnegative rates, defined also on auxiliary
+leap states; problem.observe(x): vector reward, defined on those states.
+Exact-corrected split coupling: Anderson &amp; Higham, arXiv:1107.2181.
+Pilot paths are discarded and production counts are fixed before sampling.
+Intervals are pointwise normal approximations, not certified error bounds.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ssa_mlmc_problem">
+<span class="sig-name descname"><span class="pre">ssa_mlmc_problem</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">rewardName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ssa_mlmc_problem" title="Link to this definition"></a></dt>
+<dd><p>SSA_MLMC_PROBLEM Compile exponential population networks into jump channels.
+Auxiliary leap populations are signed; rate laws use their positive part.
+No population is clipped, so every linear channel invariant is preserved.
+Rewards must therefore be defined on signed populations as well.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ssa_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,RUNTIME,…,STARTN,PREEMPTN,TRANSTARTTAG,TRANPREEMPTTAG] = SOLVER_SSA_ANALYZER(SN, OPTIONS)</p>
+<p>STARTN/PREEMPTN are the derived (station x class) service-start and
+preemption rates, and TRANSTARTTAG/TRANPREEMPTTAG the per-step tags of the
+sampled path. Both back-ends fill them, so the counters do not depend on
+which one the dispatch picks.
+Wrapper that selects the most suitable SSA performance-analysis back-end.</p>
+<p>If every station uses scheduling policy INF, EXT, or PS (and the network
+has no cache nodes), the faster Next-Reaction-Method analyser</p>
+<blockquote>
+<div><p>-&gt; solver_ssa_analyzer_nrm</p>
+</div></blockquote>
+<p>is invoked. Otherwise the original serial / parallel analysers are used.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_analyzer_nrm">
+<span class="sig-name descname"><span class="pre">solver_ssa_analyzer_nrm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_analyzer_nrm" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_ANALYZER_NRM  Performance indices from SSA/NRM simulation
+This variant runs the next‑reaction–method SSA on the network SN and
+returns mean throughput (XN), utilisation (UN), queue length (QN),
+response time (RN), throughput per station (TN) and class residence
+time (CN).  Results are based on the empirical state probabilities
+obtained from SOLVER_SSA_NRM.
+<strong>* Only the scheduling policies listed in ALLOWEDSCHED below are
+supported. Any other policy triggers an error. Cache nodes are not
+supported in this simplified variant. *</strong></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa">
+<span class="sig-name descname"><span class="pre">solver_ssa</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init_state</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">transientPath</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa" title="Link to this definition"></a></dt>
+<dd><p>[PI,SSQ,ARVRATES,DEPRATES,TRANSYSSTATE,QN,DLYRATES,STARTRATES,PREEMPTRATES,TRANSTARTTAG,TRANPREEMPTTAG]=SOLVER_SSA(QN,OPTIONS)</p>
+<p>STARTRATES and PREEMPTRATES are the derived START/PREEMPT rates per unique
+state, laid out like ARVRATES/DEPRATES: how fast the transitions enabled in
+that state start a class-r service at a stateful node, or push a class-r job
+in service there back into the buffer.</p>
+<p>TRANSTARTTAG{e} and TRANPREEMPTTAG{e} are the tags of the transition that
+actually FIRED at step e, as rows [statefulIndex class]. The trace needs
+them explicitly: &#64;SolverSSA/sample.m rebuilds events from sn.sync{tranSync(e)},
+which by construction carries no derived tag.</p>
+<p>TRANSTATEIDX(e) is the row of PI/SSQ/ARVRATES/DEPRATES holding the state of
+step e, so a contiguous stretch of steps can be re-weighted into its own
+state distribution: the batch means of SSA_BATCH_CI are built that way.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="EventCache">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">EventCache</span></span><a class="headerlink" href="#EventCache" title="Link to this definition"></a></dt>
+<dd><p>EventCache Event caching utilities for SSA solver optimization</p>
+<p>EventCache provides static methods to create and manage event caching
+for the Stochastic State-space Analysis (SSA) solver. Event caching
+improves performance by storing computed events to avoid redundant
+calculations during simulation.</p>
+<p>&#64;brief Event caching system for SSA solver performance optimization</p>
+<p>The cache stores mappings of state transitions and their associated
+events, enabling faster simulation execution by reusing previously
+computed results.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="EventCache.create">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">create</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">enabled</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EventCache.create" title="Link to this definition"></a></dt>
+<dd><p>CREATE Create an event cache container</p>
+<p>&#64;brief Creates a dictionary for event caching if enabled
+&#64;param enabled Boolean flag to enable/disable caching
+&#64;param sn Network structure containing model information
+&#64;return eventCache dictionary instance or empty array</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ssa_nrm">
+<span class="sig-name descname"><span class="pre">solver_ssa_nrm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ssa_nrm" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_SSA_NRM   Steady‑state analysis via the Next‑Reaction Method (SSA)</p>
+<p>[QN, UN, RN, TN, CN, XN, LG, SN] = SOLVER_SSA_NRM(SN, OPTIONS)
+runs a stochastic simulation of the queueing network described in SN
+for OPTIONS.samples reaction firings using Gibson &amp; Bruck’s
+Next‑Reaction Method.  During the run it:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>computes performance metrics directly during simulation;</p></li>
+<li><p>returns standard queueing performance measures.</p></li>
+</ul>
+</div></blockquote>
+<dl class="simple">
+<dt>Outputs</dt><dd><p>QN        – M×K matrix of mean queue lengths
+UN        – M×K matrix of utilizations
+RN        – M×K matrix of response times
+TN        – M×K matrix of throughputs
+CN        – 1×K vector of cycle times
+XN        – 1×K vector of system throughputs
+LG        – Logarithm of normalizing constant (not computed)
+SN        – (Possibly updated) network structure.
+STARTN    – M×K rate at which a class-r service starts at station i
+PREEMPTN  – M×K rate at which a class-r job in service is displaced</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_SSA_NRM_SPACE</span></code>, <code class="docutils literal notranslate"><span class="pre">NEXT_REACTION_METHOD_DIRECT</span></code>.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.NC.html" class="btn btn-neutral float-left" title="solvers.NC" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.TR.html" class="btn btn-neutral float-right" title="solvers.TR" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

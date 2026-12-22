@@ -1,0 +1,10 @@
+<map id="line::ctmc::WaitqSolution&lt; T &gt;" name="line::ctmc::WaitqSolution&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A solved WAITQ model: the usual CTMC solution, plus what the FIFOs hold." alt="" coords="9,380,232,405"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="33,255,208,309"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="123,323,123,380,118,380,118,323"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="208,133,383,173"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="260,183,158,257,155,252,257,178"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,135,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="67,45,58,109,58,146,65,183,81,221,102,253,97,256,76,223,59,185,53,147,53,108,61,44"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="103,35,264,130,262,135,100,40"/>
+</map>

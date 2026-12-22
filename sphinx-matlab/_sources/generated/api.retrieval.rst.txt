@@ -1,0 +1,7 @@
+api.retrieval
+=============
+
+.. mat:automodule:: api.retrieval
+   :members:
+   :undoc-members:
+   :show-inheritance:

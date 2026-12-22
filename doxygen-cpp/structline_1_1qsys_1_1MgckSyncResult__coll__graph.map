@@ -1,0 +1,9 @@
+<map id="line::qsys::MgckSyncResult&lt; T &gt;" name="line::qsys::MgckSyncResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mgck_sync, mirroring the MATLAB result struct." alt="" coords="5,351,243,376"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="19,95,58,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="33,134,24,174,19,224,23,277,30,302,42,325,55,339,73,348,70,353,52,343,38,328,25,304,17,278,13,224,19,173,28,133"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="167,95,254,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="217,134,219,174,216,224,206,278,197,304,184,328,170,342,154,353,152,348,167,338,179,325,192,302,201,277,211,224,213,174,211,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="141,5,280,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="213,59,213,94,208,94,208,59"/>
+</map>

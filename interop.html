@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Cross-Language and Model Interoperability" />
+	<meta name="keywords" content="LINE solver, interoperability, model transformation" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Interoperability - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-r.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			// Handle hash navigation for subsections
+			$('.sidebar-nav .submenu a[href^="#"]').click(function(e){
+				var hash = $(this).attr('href');
+				if (hash && $(hash).length) {
+					$('html, body').animate({
+						scrollTop: $(hash).offset().top - 20
+					}, 300);
+				}
+			});
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li class="active"><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<h2>Interoperability</h2>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">LINE has four implementations, in MATLAB, Java, Python and C++, and they interoperate on three levels: a solver in one language can hand the solve to another through the <code>lang</code> option; all four read and write the same <code>model.json</code> interchange document and the same external formats (JMT, LQN XML and SRVN, PNML); and each ships a command line that speaks those documents, beside the REST API and the MCP server.</p>
+	<p class="solver-subtitle">An R package, <code>linesolver</code>, sits beside them as a binding rather than a fifth implementation: it declares models in R, writes and reads the same <code>model.json</code> document, and hands every solve to the C++ engine, so its answers are the C++ answers.</p>
+	</div>
+
+	<h3 id="crosslang">Cross-Language Execution</h3>
+	<p>Every solver takes a <code>lang</code> option naming the implementation that will produce the numbers. MATLAB reaches all four implementations; native Python reaches the JAR and the C++ binary. The option is an assertion about which engine ran, not a hint: apart from an absent <code>line-cli</code> binary, a construct the chosen backend refuses is reported as an error rather than served quietly by the local solver.</p>
+
+	<table class="format-table">
+	<tr><th>Host</th><th><code>lang</code> values</th><th>Bridge</th><th>Transport</th></tr>
+	<tr><td>MATLAB</td><td><code>matlab</code> (default), <code>java</code>, <code>python</code>, <code>cpp</code></td><td><code>JLINE.m</code>, <code>PYLINE.m</code>, <code>CPPLINE.m</code></td><td>JVM objects in process; MATLAB <code>py.*</code> in process; <code>line-cli</code> subprocess over <code>model.json</code></td></tr>
+	<tr><td>Python</td><td><code>python</code> (default), <code>java</code>, <code>cpp</code></td><td><code>jar_dispatch.py</code>, <code>cpp_dispatch.py</code></td><td>Subprocess over <code>model.json</code> in both cases, so an install that never sets <code>lang</code> needs no JVM</td></tr>
+	<tr><td>Java, C++</td><td>not applicable</td><td>not applicable</td><td>Each is itself a backend the other two hosts delegate to</td></tr>
+	</table>
+
+	<p>Coverage differs by backend. <code>lang='python'</code> is wired for MVA, NC, CTMC, MAM, FLD, SSA, AUTO, LN, ENV and JMT, the native Python <code>SolverJMT</code> writing the same JSIM document and running the same <code>JMT.jar</code> as the MATLAB wrapper does. <code>lang='cpp'</code> serves AG, AUTO, BA, CTMC, ENV, FLD, JMT, LN, MAM, MVA, NC and SSA; LDES is a JSON subprocess client in every codebase and keeps its own path, while LQNS wraps external binaries (<code>lqns</code>, <code>lqsim</code> and <code>qnsolver</code>) the C++ port does not carry. An individual result a bridge cannot serve is refused with its reason, never answered from a different engine.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="python">Python</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% MATLAB: name the engine that produces the numbers
+model = Network('MyModel');
+% ... define model ...
+
+solver = MVA(model, 'lang','matlab');  % native MATLAB (default)
+solver = MVA(model, 'lang','java');    % the canonical JAR, in process
+solver = MVA(model, 'lang','python');  % native Python, through py.*
+solver = MVA(model, 'lang','cpp');     % the C++ line-cli binary
+
+AvgTable = solver.getAvgTable();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Python: name the engine that produces the numbers
+from line_solver import Network, MVA
+
+model = Network('MyModel')
+# ... define model ...
+
+solver = MVA(model, lang='python')  # native Python (default), no JVM
+solver = MVA(model, lang='java')    # the canonical JAR, as a subprocess
+solver = MVA(model, lang='cpp')     # the C++ line-cli binary
+
+table = solver.getAvgTable()</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h3 id="json">The model.json Interchange</h3>
+	<p>The canonical way a model crosses codebases is the LINE JSON document: a <code>{format, version, model}</code> envelope in the <code>line-model</code> format, carrying a Network, a LayeredNetwork, a Workflow or an Environment. All four implementations write it and read it back, as does the R binding, and the same document is what the <code>lang='cpp'</code> bridges, the LDES subprocess clients and the cross-codebase parity harness put on the wire. A model saved in one language is the same model in the other three.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+		<button class="language-tab" data-lang="r">R</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% MATLAB: write and read the interchange document
+linemodel_save(model, 'model.json');
+model = linemodel_load('model.json');</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Java: write and read the interchange document
+import jline.io.LineModelIO;
+import jline.lang.Network;
+
+LineModelIO.save(model, "model.json");
+Network reloaded = (Network) LineModelIO.load("model.json");</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Python: write and read the interchange document
+from line_solver import save_model, load_model
+
+save_model(model, 'model.json')
+model = load_model('model.json')</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// C++: write and read the interchange document
+#include "line/io/network_reader.h"
+#include "line/io/network_writer.h"
+
+using namespace line;
+
+qn::Network&lt;double&gt; model = io::read_network_json&lt;double&gt;("model.json");
+io::write_network_json(model.get_struct(), "roundtrip.json");</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="r">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-r"># R: write and read the interchange document
+library(linesolver)
+
+save_model(model, "model.json")
+model &lt;- load_model("model.json")</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h3 id="transforms">Model Transformations and Formats</h3>
+	<p>Beside its own interchange document, LINE imports and exports the formats of the tools it works with, converts between queueing formalisms, and writes a model back out as source code. Every row is ported to all four implementations. MATLAB is the reference, and each port carries its name: C++ spells it in lower case under <code>line::io</code>, and Python adds the snake_case form beside it (<code>load_pnml</code>, <code>qn2lqn</code>, <code>parse_xml</code>, <code>write_xml</code>).</p>
+
+	<table class="format-table">
+	<tr><th>Document or transform</th><th>MATLAB</th><th>Java</th><th>Python</th><th>C++</th></tr>
+	<tr><td>LINE JSON, write</td><td><code>linemodel_save</code></td><td><code>LineModelIO.save</code></td><td><code>save_model</code></td><td><code>io::linemodel_save</code></td></tr>
+	<tr><td>LINE JSON, read</td><td><code>linemodel_load</code></td><td><code>LineModelIO.load</code></td><td><code>load_model</code></td><td><code>io::linemodel_load</code></td></tr>
+	<tr><td>JMT <code>.jsimg</code>, import</td><td><code>JSIM2LINE</code></td><td><code>new M2M().JSIM2LINE</code></td><td><code>JSIM2LINE</code></td><td><code>io::jsim2line</code></td></tr>
+	<tr><td>JMT <code>.jsimg</code>, export</td><td><code>QN2JSIMG</code></td><td><code>QN2JSIMG.writeJSIM</code></td><td><code>QN2JSIMG</code></td><td><code>io::qn2jsimg</code></td></tr>
+	<tr><td>JMT <code>.jmva</code>, import</td><td><code>JMVA2LINE</code></td><td><code>new M2M().JMVA2LINE</code></td><td><code>JMVA2LINE</code></td><td><code>io::jmva2line</code></td></tr>
+	<tr><td>JMT <code>.jmva</code>, export</td><td><code>SolverJMT.writeJMVA</code></td><td><code>SolverJMT.writeJMVA</code></td><td><code>SolverJMT.writeJMVA</code></td><td><code>io::write_jmva</code></td></tr>
+	<tr><td>JMT, any format by extension</td><td><code>JMT2LINE</code></td><td><code>new M2M().JMT2LINE</code></td><td><code>JMT2LINE</code></td><td><code>io::jmt2line</code></td></tr>
+	<tr><td><a href="https://github.com/layeredqueuing/V6/tree/master/xml" target="_blank">LQN XML</a>, import</td><td><code>LayeredNetwork.parseXML</code></td><td><code>LayeredNetwork.parseXML</code></td><td><code>LayeredNetwork.parseXML</code></td><td><code>io::read_lqnx_model</code></td></tr>
+	<tr><td><a href="https://github.com/layeredqueuing/V6" target="_blank">LQN SRVN text</a> (<code>.in</code>, <code>.lqn</code>), import</td><td><code>LayeredNetwork.parseSRVN</code></td><td><code>LayeredNetwork.parseSRVN</code></td><td><code>LayeredNetwork.parse_srvn</code></td><td><code>io::read_srvn_model</code></td></tr>
+	<tr><td>LQN SRVN text (<code>.in</code>), export</td><td><code>writeSRVN</code></td><td><code>writeSRVN</code></td><td><code>write_srvn</code></td><td><code>io::write_srvn</code></td></tr>
+	<tr><td>LQN XML, export</td><td><code>writeXML</code></td><td><code>writeXML</code></td><td><code>writeXML</code></td><td><code>io::write_lqnx</code></td></tr>
+	<tr><td>PNML (ISO/IEC 15909-2), import</td><td><code>pnml_load</code></td><td><code>PnmlIO.load</code></td><td><code>pnml_load</code></td><td><code>io::pnml_load</code></td></tr>
+	<tr><td>PNML, export</td><td><code>pnml_save</code></td><td><code>PnmlIO.save</code></td><td><code>pnml_save</code></td><td><code>io::pnml_save</code></td></tr>
+	<tr><td>Network &#8594; layered network</td><td><code>QN2LQN</code></td><td><code>QN2LQN.convert</code></td><td><code>QN2LQN</code></td><td><code>io::qn2lqn</code></td></tr>
+	<tr><td>Layered network &#8594; Network</td><td><code>LQN2QN</code></td><td><code>LQN2QN.convert</code></td><td><code>LQN2QN</code></td><td><code>io::lqn2qn</code></td></tr>
+	<tr><td>Layered network &#8594; Petri net</td><td><code>LQN2PN</code></td><td><code>LQN2PN.convert</code></td><td><code>LQN2PN</code></td><td><code>io::lqn2pn</code></td></tr>
+	<tr><td>MAP network &#8594; random environment</td><td><code>map2renv</code></td><td><code>MAPQN2RENV.map2renv</code></td><td><code>map2renv</code></td><td><code>io::map2renv</code></td></tr>
+	<tr><td><a href="https://wfcommons.org/" target="_blank">WfCommons</a> workflow, import</td><td><code>WfCommonsLoader.load</code></td><td><code>WfCommonsLoader.load</code></td><td><code>WfCommonsLoader.load</code></td><td><code>io::wfcommons_load</code></td></tr>
+	<tr><td>Network &#8594; MATLAB script</td><td><code>QN2MATLAB</code></td><td><code>QN2MATLAB.generate</code></td><td><code>qn2matlab</code></td><td><code>io::qn2matlab</code></td></tr>
+	<tr><td>Network &#8594; Java program</td><td><code>QN2JAVA</code></td><td><code>QN2JAVA.generate</code></td><td><code>qn2java</code></td><td><code>io::qn2java</code></td></tr>
+	<tr><td>Layered network &#8594; MATLAB script</td><td><code>LQN2MATLAB</code></td><td><code>LQN2MATLAB.generate</code></td><td><code>lqn2matlab</code></td><td><code>io::lqn2matlab</code></td></tr>
+	<tr><td>Layered network &#8594; Java program</td><td><code>LQN2JAVA</code></td><td><code>LQN2JAVA.generate</code></td><td><code>lqn2java</code></td><td><code>io::lqn2java</code></td></tr>
+	<tr><td>Any model &#8594; MATLAB or Java, by type</td><td><code>LINE2MATLAB</code>, <code>LINE2JAVA</code></td><td><code>LINE2MATLAB.write</code>, <code>LINE2JAVA.write</code></td><td><code>line2matlab</code>, <code>line2java</code></td><td><code>io::line2matlab</code>, <code>io::line2java</code></td></tr>
+	<tr><td>Network &#8594; TikZ diagram</td><td><code>toTikZ</code>, <code>exportTikZ</code></td><td><code>toTikZ</code>, <code>exportTikZ</code></td><td><code>toTikZ</code>, <code>exportTikZ</code></td><td><code>io::to_tikz</code>, <code>io::export_tikz</code></td></tr>
+	<tr><td>MATLAB &#8596; JAR objects</td><td><code>JLINE.line_to_jline</code>, <code>JLINE.jline_to_line</code></td><td>not applicable</td><td>not applicable</td><td>not applicable</td></tr>
+	</table>
+
+	<p>Four entry points exist in one implementation only, because they serve that environment: <code>M2M().MAT2LINE</code> (Python, reads a MATLAB <code>.mat</code> model), <code>qn2python</code> and <code>lqn2python</code> (Python, write a native Python script), and <code>LQN2UML.export</code> (Java, draws a layered network as a UML diagram). The Java JMT importers are instance methods of <code>M2M</code>, so they are called on <code>new M2M()</code>. The C++ <code>io::linemodel_load</code> returns a <code>std::variant</code> over Network, layered network, Workflow and Environment; <code>io::read_network_json</code> is still there when the document is known to hold a Network.</p>
+
+	<p>The Python <code>JSIM2LINE</code> maps these JMT distributions one to one: Disabled, Exponential, Erlang, Deterministic, Hyperexponential, Coxian, Gamma, Pareto, Weibull, Lognormal, Uniform, Replayer, Trace, Burst (MMPP2), Burst (MAP) and Phase-Type (read as an <code>APH</code> when its subgenerator is upper triangular and as a general <code>PH</code> otherwise). Any other JMT distribution is imported with a warning by moment matching: its first parameter is read as the rate and its second as the coefficient of variation, and an <code>APH</code> is fitted to that mean and SCV (an <code>Exp</code> when there is no second parameter). Only when that fit fails does it fall back, with a second warning, to <code>Exp(1)</code>.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% MATLAB: model transformations
+model = Network('Example');
+% ... build model ...
+
+% Import a JMT model
+model = JSIM2LINE('mymodel.jsimg');
+AvgTable = MVA(model).getAvgTable();
+
+% Import a layered model
+lqn = LayeredNetwork.parseXML('system.lqnx');
+solver = LN(lqn);
+
+% Export to JMT and to LQN XML
+QN2JSIMG(model, 'exported_model.jsimg');
+lqn.writeXML('webservice.lqnx');
+
+% Convert between formalisms, and generate scripts that rebuild each model
+lqn = QN2LQN(model);
+qn = LQN2QN(lqn);
+LINE2MATLAB(model, 'rebuild_model.m');
+LINE2MATLAB(lqn, 'rebuild_layered.m');
+
+% Draw the network as a TikZ diagram
+model.exportTikZ('network.pdf');
+
+% Hand the model to the JAR and back
+java_model = JLINE.line_to_jline(model);
+recovered = JLINE.jline_to_line(java_model);</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Java: model transformations
+import jline.io.LineModelIO;
+import jline.io.M2M;
+import jline.io.PnmlIO;
+import jline.io.QN2JAVA;
+import jline.io.QN2JSIMG;
+import jline.io.QN2LQN;
+import jline.lang.Network;
+import jline.lang.layered.LayeredNetwork;
+
+// Import a JMT model
+Network model = new M2M().JSIM2LINE("mymodel.jsimg");
+
+// Import a layered model
+LayeredNetwork lqn = LayeredNetwork.parseXML("system.lqnx");
+
+// Export to JMT, to LQN XML and to PNML
+QN2JSIMG.writeJSIM(model, "exported_model.jsimg");
+lqn.writeXML("webservice.lqnx");
+PnmlIO.save(model, "model.pnml");
+
+// Convert between formalisms, generate source code, and save the interchange document
+LayeredNetwork asLayered = QN2LQN.convert(model);
+String javaSource = QN2JAVA.generate(model, "rebuildModel");
+LineModelIO.save(model, "model.json");</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Python: model transformations
+from line_solver import LayeredNetwork, MVA, save_model
+from line_solver.io import JSIM2LINE, QN2JSIMG, LQN2QN, pnml_save
+from line_solver.api.io.code_gen import qn2matlab, qn2python
+
+# Import a JMT model
+model = JSIM2LINE('mymodel.jsimg')
+table = MVA(model).getAvgTable()
+
+# Import a layered model, and flatten it to a queueing network
+lqn = LayeredNetwork.parse_xml('system.lqnx')
+qn = LQN2QN(lqn)
+
+# Export to JMT, to LQN XML and to PNML
+QN2JSIMG(model, 'exported_model.jsimg')
+lqn.write_xml('webservice.lqnx')
+pnml_save(model, 'model.pnml')
+
+# Generate scripts, draw the diagram, and save the interchange document
+print(qn2python(model, 'my_model'))
+print(qn2matlab(model, 'my_model'))
+model.exportTikZ('network.pdf')
+save_model(model, 'model.json')</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// C++: model transformations
+#include "line/io/code_gen.h"
+#include "line/io/jmt_import.h"
+#include "line/io/linemodel.h"
+#include "line/io/lqn2qn.h"
+#include "line/io/lqnx_io.h"
+#include "line/io/pnml.h"
+#include "line/io/qn2jsimg.h"
+#include "line/io/qn2lqn.h"
+#include "line/io/tikz.h"
+#include &lt;fstream&gt;
+
+using namespace line;
+
+// Import a JMT model, a layered model, or any interchange document the other three write
+qn::Network&lt;double&gt; model = io::jsim2line&lt;double&gt;("mymodel.jsimg");
+lqn::LqnModel&lt;double&gt; lqn = io::read_lqnx_model&lt;double&gt;("system.lqnx");
+io::LineModel&lt;double&gt; any = io::linemodel_load&lt;double&gt;("model.json");
+
+// Export to JMT and PNML, and convert between formalisms
+io::qn2jsimg(model, "exported_model.jsimg");
+io::pnml_save(model.get_struct(), "model.pnml");
+lqn::LqnModel&lt;double&gt; layered = io::qn2lqn(model);
+qn::Network&lt;double&gt; flat = io::lqn2qn(lqn);
+
+// Generate a MATLAB script, draw the diagram, write the interchange back out
+std::ofstream script("rebuild_model.m");
+io::qn2matlab(model, "my_model", script);
+io::export_tikz(model, "network.pdf");
+io::linemodel_save(model, "roundtrip.json");</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<!-- Hidden: MAP/PH Distribution Format Conversion
+	<h3 id="mapph">MAP/PH Distribution Format Conversion</h3>
+	<p>LINE uses the BUTools representation natively for Markovian Arrival Processes (MAPs) and Phase-Type (PH) distributions: a MAP is the matrix pair (D0, D1), a PH the initial vector and subgenerator (alpha, T). All four implementations store exactly those matrices, so a process fitted in one language crosses to the others unchanged, as an object through the <code>lang</code> bridges or as text through <code>model.json</code>. The format is directly compatible with the BUTools library and with other tools using this standard representation.</p>
+
+	<h4>Native BUTools Format</h4>
+	<p>The accessor spellings differ; the matrices do not.</p>
+
+	<table class="format-table">
+	<tr><th>Quantity</th><th>MATLAB</th><th>Java</th><th>Python</th><th>C++</th></tr>
+	<tr><td>MAP (D0, D1)</td><td><code>map.D(0)</code>, <code>map.D(1)</code></td><td><code>map.D(0)</code>, <code>map.D(1)</code></td><td><code>map.D0</code>, <code>map.D1</code></td><td><code>m.D0</code>, <code>m.D1</code></td></tr>
+	<tr><td>PH initial vector (alpha)</td><td><code>ph.getInitProb()</code></td><td><code>ph.getInitProb()</code></td><td><code>ph.getInitProb()</code>, <code>ph.alpha</code></td><td><code>ph.params</code></td></tr>
+	<tr><td>PH subgenerator (T)</td><td><code>ph.getSubgenerator()</code></td><td><code>ph.getSubgenerator()</code></td><td><code>ph.T</code></td><td><code>ph.D0</code></td></tr>
+	</table>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% MATLAB: accessing MAP matrices (BUTools format)
+map = MAP.rand(3);  % Create random 3-phase MAP
+
+% Extract D0 and D1 matrices (BUTools format)
+D0 = map.D(0);  % Generator matrix for transitions without arrivals
+D1 = map.D(1);  % Rate matrix for transitions with arrivals
+
+% These matrices can be used directly with BUTools functions
+% e.g., matlab/lib/thirdparty/BUTools/map/*
+
+% For PH distributions:
+ph = PH.fit(2.0, 1.5, 2.0);  % Fit from moments
+alpha = ph.getInitProb();    % Initial probability vector
+T = ph.getSubgenerator();    % Subgenerator matrix</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Java: Accessing MAP matrices (BUTools format)
+import jline.lang.processes.MAP;
+import jline.lang.processes.PH;
+import jline.util.matrix.Matrix;
+
+MAP map = MAP.rand(3);  // Create random 3-phase MAP
+
+// Extract D0 and D1 matrices (BUTools format)
+Matrix D0 = map.D(0);  // Generator matrix for transitions without arrivals
+Matrix D1 = map.D(1);  // Rate matrix for transitions with arrivals
+
+// For PH distributions:
+PH ph = PH.fit(2.0, 1.5, 2.0);  // Fit from moments
+Matrix alpha = ph.getInitProb();      // Initial probability vector
+Matrix T = ph.getSubgenerator();      // Subgenerator matrix</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Python: accessing MAP matrices (BUTools format)
+from line_solver import MAP, PH
+
+map_proc = MAP.rand(3)  # Create random 3-phase MAP
+
+# D0 and D1 are the process itself (numpy arrays, BUTools format)
+D0 = map_proc.D0  # Generator matrix for transitions without arrivals
+D1 = map_proc.D1  # Rate matrix for transitions with arrivals
+
+# For PH distributions:
+ph = PH.fit(2.0, 1.5, 2.0)  # Fit from moments
+alpha = ph.getInitProb()    # Initial probability vector, also ph.alpha
+T = ph.T                    # Subgenerator matrix</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// C++: accessing MAP matrices (BUTools format)
+#include "line/lang/distributions.h"
+
+using namespace line;
+
+MAP m(D0, D1);  // the matrix pair IS the representation
+
+const Matrix&lt;double&gt;&amp; d0 = m.D0;  // transitions without arrivals
+const Matrix&lt;double&gt;&amp; d1 = m.D1;  // transitions with arrivals
+
+// A PH is stored in its lowered MAP form: the subgenerator is D0,
+// and alpha rides in params
+PH ph(alpha, S);
+const Matrix&lt;double&gt;&amp; T = ph.D0;</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h4>MAP Representation Conversions</h4>
+	<p>Conversions come at two levels: methods on the process object, and the <code>api/mam</code> primitives that take the matrices directly. The primitives carry the same names in all four implementations; only the argument form differs, being a <code>{D0,D1}</code> cell in MATLAB, the two matrices in Java and Python, and a <code>mam::Map&lt;T&gt;</code> in C++.</p>
+
+	<table class="format-table">
+	<tr><th>Primitive</th><th>Description</th><th>Use case</th></tr>
+	<tr><td><code>map_mean</code>, <code>map_scv</code></td><td>Mean and squared coefficient of variation of the inter-arrival time</td><td>Summarise a fitted process</td></tr>
+	<tr><td><code>map_acf</code></td><td>Autocorrelation of the inter-arrival times at the given lags</td><td>Measure the correlation a renewal fit would drop</td></tr>
+	<tr><td><code>map_idc</code></td><td>Index of dispersion for counts</td><td>Quantify burstiness</td></tr>
+	<tr><td><code>map_timereverse</code></td><td>Time-reversed MAP</td><td>Queue analysis requiring reversed processes</td></tr>
+	<tr><td><code>map_renewal</code></td><td>Renewal (PH) process with the same marginal</td><td>Remove the correlation structure to simplify analysis</td></tr>
+	</table>
+
+	<p>Object-level conversions are less uniform: <code>toTimeReversed()</code> is a method in MATLAB, Java and Python; <code>getRenewalProcess()</code> is JAR-only, the other three reaching the same result through <code>map_renewal</code>; and the MAP to Markov-modulated deterministic process conversion is <code>map.toMMDP()</code> in MATLAB, <code>MMDP.fromMAP(map)</code> in Java and <code>mam::mmdp_from_map(D0, D1)</code> in C++, with no Python counterpart.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% MATLAB: MAP representation conversions
+map = MAP.rand(3);
+
+% Get time-reversed MAP (useful for queue analysis)
+map_reversed = map.toTimeReversed();
+
+% Convert to MMDP for fluid queue analysis
+mmdp = map.toMMDP();
+
+% The api/mam primitives take the pair as a {D0,D1} cell
+D = {map.D(0), map.D(1)};
+renewal = map_renewal(D);     % removes the temporal correlation
+mean_interarrival = map_mean(D);
+idc = map_idc(D);             % index of dispersion for counts
+acf = map_acf(D, [1,2,3]);    % autocorrelation at lags 1,2,3</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Java: MAP representation conversions
+import jline.api.mam.Map_idc;
+import jline.api.mam.Map_mean;
+import jline.lang.processes.MAP;
+import jline.lang.processes.MMDP;
+import jline.util.matrix.MatrixCell;
+
+MAP map = MAP.rand(3);
+
+// Get time-reversed MAP (useful for queue analysis)
+MAP mapReversed = map.toTimeReversed();
+
+// Convert to MMDP for fluid queue analysis
+MMDP mmdp = MMDP.fromMAP(map);
+
+// Get renewal process (removes temporal correlation)
+MatrixCell renewalProcess = map.getRenewalProcess();
+
+// Moments and statistics, from the object or from the matrices
+double meanInterarrival = map.getMean();
+double scv = map.getSCV();
+double idc = Map_idc.map_idc(map.D(0), map.D(1));
+double mean = Map_mean.map_mean(map.D(0), map.D(1));</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Python: MAP representation conversions
+from line_solver import MAP
+from line_solver.api.mam import map_acf, map_idc, map_mean, map_renewal, map_timereverse
+
+map_proc = MAP.rand(3)
+
+# Time-reversed MAP, as a method or as a primitive
+map_reversed = map_proc.toTimeReversed()
+D0r, D1r = map_timereverse(map_proc.D0, map_proc.D1)
+
+# Renewal process (removes temporal correlation)
+T, t = map_renewal(map_proc.D0, map_proc.D1)
+
+# Moments and statistics
+mean_interarrival = map_mean(map_proc.D0, map_proc.D1)
+idc = map_idc(map_proc.D0, map_proc.D1)
+acf = map_acf(map_proc.D0, map_proc.D1, [1, 2, 3])</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// C++: MAP representation conversions
+#include "line/api/mam/map_algebra.h"
+#include "line/api/mam/map_moment.h"
+#include "line/api/mam/map_transform.h"
+
+using namespace line;
+
+mam::Map&lt;double&gt; m;  // m.D0 and m.D1 are the BUTools matrices
+m.D0 = D0;
+m.D1 = D1;
+
+// Time-reversed MAP, and the renewal process with the same marginal
+mam::Map&lt;double&gt; reversed = mam::map_timereverse(m);
+mam::Map&lt;double&gt; renewal  = mam::map_renewal(m);
+
+// Moments and statistics
+double mean = mam::map_mean(m);
+double scv  = mam::map_scv(m);
+double idc  = mam::map_idc(m);
+std::vector&lt;double&gt; acf = mam::map_acf(m, {1u, 2u, 3u});</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h4>Compatibility Notes</h4>
+	<p>The LINE MAP/PH format is compatible with:</p>
+	<ul>
+		<li><strong>BUTools</strong> - Direct compatibility with D0/D1 matrices for MAPs and alpha/T for PH distributions</li>
+		<li><strong>M3A toolbox</strong> - LINE includes M3A for fitting Markovian Arrival Processes from traces</li>
+		<li><strong>KPC Toolbox</strong> - LINE includes KPC for Kronecker product composition and fitting</li>
+		<li><strong>QMAM Toolbox</strong> - Queueing and Matrix-Analytic Methods using MAP/PH inputs</li>
+		<li><strong>External tools</strong> - Export D0/D1 matrices as standard arrays for use in other software</li>
+	</ul>
+	<p>M3A, KPC and QMAM ship with the MATLAB tree, under <code>matlab/lib/</code>. The <code>map_*</code> and <code>mmap_*</code> primitives they are built on are ported to the JAR, Python and C++ as well, under <code>api/mam</code> in each, so a fitting result is reproducible outside MATLAB even where the fitting toolbox itself is not.</p>
+	-->
+
+	<h3 id="cli">Command-Line Interfaces</h3>
+	<p>Each implementation ships a command line, and they take the same flags and read the same documents, so a model file can be handed to whichever engine is installed and the answers compared directly.</p>
+
+	<table class="format-table">
+	<tr><th>Front end</th><th>Command</th><th>Reads</th><th>Writes</th></tr>
+	<tr><td>C++</td><td><code>common/line-cli</code></td><td>json, jsim, jsimg, jsimw, lqnx, xml, srvn, pnml</td><td>readable, json</td></tr>
+	<tr><td>Java</td><td><code>java -jar common/jline.jar</code> (<code>jline.cli.LineCLI</code>)</td><td>json, jsim, jsimg, jsimw, lqnx, xml, srvn, pnml</td><td>readable, json</td></tr>
+	<tr><td>Python</td><td><code>python3 -m line_solver.cli</code></td><td>json, jsim, jsimg, jsimw, lqnx, xml, srvn, pnml, mat, pkl</td><td>readable, json, csv, pickle, mat</td></tr>
+	<tr><td>MATLAB</td><td><code>matlab/cli/linemcr.m</code> (MATLAB Compiler / Docker)</td><td>json, jsim, jsimg, jsimw, lqnx, xml, pnml</td><td>json, obj</td></tr>
+	</table>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash"># One document, three engines, the same flags
+common/line-cli               -f model.json -i json -s mva -a avg
+java -jar common/jline.jar    -f model.json -i json -s mva -a avg
+python3 -m line_solver.cli    -f model.json -i json -s mva -a avg
+
+# -o json everywhere, for a machine-readable answer
+common/line-cli -f model.json -i json -s mva -a avg -o json</code></pre>
+	</div>
+
+	<p>Two differences are deliberate. The native-Python front end additionally reads <code>.mat</code> and <code>.pkl</code> and writes CSV, pickle and <code>.mat</code>, because it is the one that runs inside a Python session. And the node and class indices of <code>-n</code> and <code>-c</code> are 1-based in <code>line-cli</code>, as every station index that CLI takes is, and 0-based in the JAR and Python front ends, which index as their language does; the <code>lang</code> bridges convert for the CLI they drive, so this only bites when a command line is moved by hand from one to the other.</p>
+
+	<h3 id="rest">REST API Interface</h3>
+	<p>LINE ships a RESTful API for solving queueing models programmatically over HTTP. This enables integration with web applications, microservices, and any language that can make HTTP requests. The server lives in the <code>io/rest-api/</code> Maven module, which is built separately from the root reactor and requires <code>common/jline.jar</code> on its classpath.</p>
+
+	<h4>Starting the REST API Server</h4>
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="cli">Shell</button>
+		<button class="language-tab" data-lang="java">Docker</button>
+	</div>
+
+	<div class="language-content active" data-lang="cli">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-bash"># Build the module (jline.jar must be in io/rest-api/common/)
+cd io/rest-api
+mvn clean package
+
+# Start on the default port (8080)
+java -cp target/line-rest.jar:common/jline.jar jline.rest.LineRestServer
+
+# Custom port, API keys and rate limiting
+java -cp target/line-rest.jar:common/jline.jar jline.rest.LineRestServer \
+     --port 9000 --api-keys key1,key2 --rate-limit 100</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-bash"># Build and run the bundled image
+cd io/rest-api
+docker build -t line-rest .
+docker run -p 8080:8080 line-rest
+
+# Same, with authentication enabled
+docker run -p 8080:8080 -e LINE_API_KEYS="key1,key2" line-rest</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<p>Note that <code>python line-cli.py rest</code> does <em>not</em> start this server: it is an alias of <code>line-cli.py server</code> and launches the JAR WebSocket server instead.</p>
+
+	<h4>API Endpoints</h4>
+	<p>All routes are served under the base path <code>/api/v1</code>.</p>
+	<table class="format-table">
+	<tr><th>Endpoint</th><th>Method</th><th>Description</th></tr>
+	<tr><td><code>/api/v1/models/solve</code></td><td>POST</td><td>Solve a model synchronously. Model, solver and options travel in the JSON body.</td></tr>
+	<tr><td><code>/api/v1/models/solve/async</code></td><td>POST</td><td>Submit a solve as a background job, returning a job identifier.</td></tr>
+	<tr><td><code>/api/v1/models/validate</code></td><td>POST</td><td>Check model syntax and structure without solving.</td></tr>
+	<tr><td><code>/api/v1/models/convert</code></td><td>POST</td><td>Convert a model between supported formats.</td></tr>
+	<tr><td><code>/api/v1/models/describe</code></td><td>POST</td><td>Return the model as the LINE JSON interchange document.</td></tr>
+	<tr><td><code>/api/v1/jobs</code>, <code>/api/v1/jobs/{id}</code></td><td>GET, DELETE</td><td>List, inspect and cancel asynchronous jobs.</td></tr>
+	<tr><td><code>/api/v1/jobs/{id}/stream</code></td><td>GET</td><td>Stream job progress as server-sent events.</td></tr>
+	<tr><td><code>/api/v1/analysis/whatif</code></td><td>POST</td><td>Sweep one parameter and return the metric trajectory.</td></tr>
+	<tr><td><code>/api/v1/analysis/sensitivity</code></td><td>POST</td><td>Rank parameters by the sensitivity of a chosen metric.</td></tr>
+	<tr><td><code>/api/v1/analysis/bottleneck</code></td><td>POST</td><td>Identify saturated stations and report per-station metrics.</td></tr>
+	<tr><td><code>/api/v1/solvers</code>, <code>/api/v1/solvers/{id}</code></td><td>GET</td><td>Solver catalogue, formats, features and notes.</td></tr>
+	<tr><td><code>/api/v1/solvers/{id}/methods</code></td><td>POST</td><td>List the methods a solver admits for the posted model.</td></tr>
+	<tr><td><code>/api/v1/health</code>, <code>/api/v1/ready</code>, <code>/api/v1/info</code></td><td>GET</td><td>Liveness, readiness (heap-based) and server information.</td></tr>
+	<tr><td><code>/api/v1/metrics</code>, <code>/api/v1/metrics/json</code></td><td>GET</td><td>Request and solve-time counters, in Prometheus or JSON form.</td></tr>
+	<tr><td><code>/api/v1/models/calibrate</code>, <code>/api/v1/traces/import</code></td><td>POST</td><td>Estimate service rates from observed metrics; build a model from traces.</td></tr>
+	</table>
+
+	<h4>Solve Request Body</h4>
+	<table class="format-table">
+	<tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr>
+	<tr><td><code>model.format</code></td><td>string</td><td>required</td><td>Input format: jsim, jsimg, jsimw, lqnx, xml, json</td></tr>
+	<tr><td><code>model.content</code></td><td>string</td><td>required</td><td>Model document, optionally base64 encoded</td></tr>
+	<tr><td><code>model.base64</code></td><td>boolean</td><td>false</td><td>Whether <code>content</code> is base64 encoded</td></tr>
+	<tr><td><code>solver</code></td><td>string</td><td>required</td><td>Solver: mva, ctmc, fluid, jmt, nc, ssa, ldes for networks; ln, lqns, mva, nc for layered models</td></tr>
+	<tr><td><code>analysis</code></td><td>string</td><td>all</td><td>Analysis type: all, avg, sys</td></tr>
+	<tr><td><code>options</code></td><td>object</td><td>solver defaults</td><td>Solver options (seed, samples, tolerance, method)</td></tr>
+	</table>
+
+	<h4>Example Request</h4>
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="curl">cURL</button>
+		<button class="language-tab" data-lang="rest-python">Python</button>
+		<button class="language-tab" data-lang="javascript">JavaScript</button>
+	</div>
+
+	<div class="language-content active" data-lang="curl">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-bash"># Solve a JSIMG model using the MVA solver
+curl -X POST http://localhost:8080/api/v1/models/solve \
+     -H "Content-Type: application/json" \
+     -d "{\"model\":{\"format\":\"jsimg\",\"content\":\"$(base64 -w0 mymodel.jsimg)\",\"base64\":true},
+          \"solver\":\"mva\",\"analysis\":\"all\"}"
+
+# Health check
+curl http://localhost:8080/api/v1/health</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="rest-python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">import base64
+import requests
+
+# Read model file
+with open('mymodel.jsimg', 'rb') as f:
+    content = base64.b64encode(f.read()).decode('ascii')
+
+# Solve using REST API
+response = requests.post(
+    'http://localhost:8080/api/v1/models/solve',
+    json={
+        'model': {'format': 'jsimg', 'content': content, 'base64': True},
+        'solver': 'mva',
+        'analysis': 'all',
+    },
+)
+
+# Parse results
+results = response.json()
+print(results['status'], results['runtime'])
+print(results['results']['avgTable'])</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="javascript">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-javascript">// Solve a model using fetch API
+async function solveModel(modelContent) {
+    const response = await fetch(
+        'http://localhost:8080/api/v1/models/solve',
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model: { format: 'jsimg', content: modelContent, base64: false },
+                solver: 'mva',
+                analysis: 'all'
+            })
+        }
+    );
+
+    const results = await response.json();
+    console.log(results);
+    return results;
+}
+
+// Health check
+fetch('http://localhost:8080/api/v1/health')
+    .then(r => r.json())
+    .then(console.log);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h4>Response Format</h4>
+	<p>A solve returns <code>status</code> (<code>completed</code> or <code>failed</code>), the solver used, the runtime in seconds, and the result tables. Station metrics are indexed by station and then by class; system metrics are indexed by chain. A failed solve carries an <code>error</code> field instead of <code>results</code>.</p>
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-json">{
+  "status": "completed",
+  "solver": "mva",
+  "runtime": 0.123,
+  "results": {
+    "avgTable": {
+      "stations": ["Delay", "Queue1"],
+      "classes": ["Class1"],
+      "metrics": {
+        "QLen":   [[0.444], [2.5]],
+        "Util":   [[0.8],   [0.8]],
+        "RespT":  [[1.0],   [3.125]],
+        "ResidT": [[1.0],   [3.125]],
+        "ArvR":   [[0.8],   [0.8]],
+        "Tput":   [[0.8],   [0.8]]
+      }
+    },
+    "sysTable": {
+      "chains": ["Chain1"],
+      "metrics": {
+        "SysRespT": [4.125],
+        "SysTput":  [0.8]
+      }
+    }
+  }
+}</code></pre>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">← Back to Solvers Overview</a>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

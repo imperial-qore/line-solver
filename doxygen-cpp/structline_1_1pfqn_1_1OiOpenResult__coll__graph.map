@@ -1,0 +1,14 @@
+<map id="line::pfqn::OiOpenResult&lt; T &gt;" name="line::pfqn::OiOpenResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_oi_open, mirroring [Q, Usir, P0, stable, tau, method]." alt="" coords="5,308,224,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="10,5,49,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="27,44,21,83,18,132,22,185,36,236,48,258,65,277,99,306,95,310,61,281,44,261,31,238,17,186,13,132,16,82,21,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="46,109,175,134"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="49,40,104,107,99,110,45,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="45,212,184,237"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="117,251,117,308,112,308,112,251"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="114,148,117,212,112,212,109,148"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="218,212,305,237"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="234,247,134,310,131,306,231,242"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="200,101,339,141"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="269,155,265,212,260,212,264,155"/>
+</map>

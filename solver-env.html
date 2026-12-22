@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - ENV Solver Documentation" />
+	<meta name="keywords" content="LINE solver, ENV, Environment Solver, Blending" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>ENV Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>ENV (Environment/Blending Solver)</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The ENV solver analyzes queueing systems operating in random environments with multiple operational stages. The solver uses stage-dependent analysis where system parameters vary according to the current environmental state. Performance metrics are computed as ensemble averages over all environmental stages, enabling modeling of systems subject to external conditions or failures.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>ENV methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Alias of <code>meanfield</code>.</td></tr>
+	<tr><th scope="row"><code>meanfield</code></th><td>Mean-field coupling of the stages via the blending method.</td></tr>
+	<tr><th scope="row"><code>mean</code></th><td>Alias of <code>meanfield</code>.</td></tr>
+	<tr><th scope="row"><code>meancov</code></th><td>The meanfield method extended to carry covariances, seeding the next stage through <code>config.init_qlen</code>/<code>init_qcov</code>.</td></tr>
+	<tr><th scope="row"><code>blend</code></th><td>Alias of <code>default</code>/<code>meanfield</code>.</td></tr>
+	<tr><th scope="row"><code>blending</code></th><td>Alias of <code>blend</code>.</td></tr>
+	<tr><th scope="row"><code>statevec</code></th><td>Coupling of the stages via the blending method based on the full joint state distribution vector.</td></tr>
+	<tr><th scope="row"><code>statedep</code></th><td>Extension of the meanfield method in which the environment transition depends on the state it leaves.</td></tr>
+	<tr><th scope="row"><code>smp</code></th><td>The mean-field coupling with the stage probabilities recomputed from the embedded jump chain of the transition CDFs and the mean holding times. Transitions must still be Markovian (phase-type).</td></tr>
+	<tr><th scope="row"><code>avg</code></th><td>Fast-environment limit: the stages are averaged instead of iterated.</td></tr>
+	<tr><th scope="row"><code>dec</code></th><td>Slow-environment limit: the stages are decoupled and solved separately.</td></tr>
+	<tr><th scope="row"><code>occupation</code></th><td>Stages solved in steady state, as in <code>dec</code>, and weighted by the time the environment is expected to spend in each over the horizon or until absorption, so the environment may be absorbing. (<a class="ref-link" href="bibliography.html#ref-Mey80">[88]</a>)</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-iter_max"><code>iter_max</code></a>, <a href="solver-options.html#option-timespan"><code>timespan</code></a>, <a href="solver-options.html#option-init_sol"><code>init_sol</code></a>.</p>
+	<p>ENV defaults to <code>iter_max=100</code>. Configure each stage solver separately. The <code>meancov</code> coupling passes <a href="solver-fld.html#config-init_qlen">init_qlen</a> and <a href="solver-fld.html#config-init_qcov">init_qcov</a> to compatible fluid stage solvers. <code>statevec</code> requires CTMC or MAM stages and a finite time horizon. Use <code>config.da</code> for decomposition selection; <code>decomp</code> is a docstring name, not a field read by the code.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-da"><th scope="row"><code>da</code></th><td><code>'courtois'</code></td><td>Decomposition-aggregation algorithm for the coupled CTMC: <code>'courtois'</code>, <code>'kms'</code> (Koury-McAllister-Stewart), <code>'takahashi'</code>, <code>'multi'</code> (multigrid).</td></tr>
+	<tr id="config-da_iter"><th scope="row"><code>da_iter</code></th><td><code>10</code></td><td>Iterations of the <code>kms</code> and <code>takahashi</code> variants.</td></tr>
+	<tr id="config-decomp"><th scope="row"><code>decomp</code></th><td>see <code>da</code></td><td>The name the <code>ctmc_decompose</code> docstring uses for the same selector; the code reads <code>da</code>.</td></tr>
+	<tr id="config-env_alpha"><th scope="row"><code>env_alpha</code></th><td><code>0.01</code></td><td>Coupling threshold of the beam search that partitions an environment of more than 10 stages.</td></tr>
+	<tr id="config-env_init"><th scope="row"><code>env_init</code></th><td>first stage</td><td>Method <code>occupation</code>: initial probability of each environment stage, a vector over the stages.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates the ENV solver on a closed network whose server alternates between a Fast mode (service rate 4.0) and a Slow mode (service rate 1.0). The two modes are the stages of an <code>Environment</code>, which switches from Fast to Slow at rate 0.5 and back at rate 1.0. ENV solves each stage with a fluid solver and returns the metrics averaged over the environment.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Base model: a closed network with a delay and a queue
+baseModel = Network('BaseModel');
+delay = Delay(baseModel, 'ThinkTime');
+queue = Queue(baseModel, 'Server', SchedStrategy.FCFS);
+jobclass = ClosedClass(baseModel, 'Jobs', 5, delay);
+delay.setService(jobclass, Exp(1.0));
+queue.setService(jobclass, Exp(2.0));
+baseModel.link(Network.serialRouting(delay, queue));
+
+% Random environment with two stages
+env = Environment('ServerModes');
+fastModel = baseModel.copy();
+fastQueue = fastModel.getNodeByName('Server');
+fastQueue.setService(fastModel.classes{1}, Exp(4.0));
+env.addStage('Fast', 'operational', fastModel);
+slowModel = baseModel.copy();
+slowQueue = slowModel.getNodeByName('Server');
+slowQueue.setService(slowModel.classes{1}, Exp(1.0));
+env.addStage('Slow', 'degraded', slowModel);
+env.addTransition('Fast', 'Slow', Exp(0.5));
+env.addTransition('Slow', 'Fast', Exp(1.0));
+
+% Solve with ENV, using a fluid solver for each stage
+ENV(env, @(m) FLD(m)).avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Base model: a closed network with a delay and a queue
+Network baseModel = new Network("BaseModel");
+Delay delay = new Delay(baseModel, "ThinkTime");
+Queue queue = new Queue(baseModel, "Server", SchedStrategy.FCFS);
+ClosedClass jobclass = new ClosedClass(baseModel, "Jobs", 5, delay, 0);
+delay.setService(jobclass, new Exp(1.0));
+queue.setService(jobclass, new Exp(2.0));
+baseModel.link(Network.serialRouting(delay, queue));
+
+// Random environment with two stages
+Environment env = new Environment("ServerModes", 2);
+Network fastModel = baseModel.copy();
+((Queue) fastModel.getNodeByName("Server"))
+        .setService(fastModel.getClasses().get(0), new Exp(4.0));
+env.addStage(0, "Fast", "operational", fastModel);
+Network slowModel = baseModel.copy();
+((Queue) slowModel.getNodeByName("Server"))
+        .setService(slowModel.getClasses().get(0), new Exp(1.0));
+env.addStage(1, "Slow", "degraded", slowModel);
+env.addTransition(0, 1, new Exp(0.5));
+env.addTransition(1, 0, new Exp(1.0));
+
+// Solve with ENV, using a fluid solver for each stage
+new ENV(env, m -&gt; new FLD(m)).avgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+# Base model: a closed network with a delay and a queue
+base_model = Network('BaseModel')
+delay = Delay(base_model, 'ThinkTime')
+queue = Queue(base_model, 'Server', SchedStrategy.FCFS)
+jobclass = ClosedClass(base_model, 'Jobs', 5, delay)
+delay.set_service(jobclass, Exp(1.0))
+queue.set_service(jobclass, Exp(2.0))
+base_model.link(Network.serial_routing(delay, queue))
+
+# Random environment with two stages
+env = Environment('ServerModes', 2)
+fast_model = base_model.copy()
+fast_model.get_node_by_name('Server').set_service(fast_model.classes[0], Exp(4.0))
+env.add_stage(0, 'Fast', 'operational', fast_model)
+slow_model = base_model.copy()
+slow_model.get_node_by_name('Server').set_service(slow_model.classes[0], Exp(1.0))
+env.add_stage(1, 'Slow', 'degraded', slow_model)
+env.add_transition(0, 1, Exp(0.5))
+env.add_transition(1, 0, Exp(1.0))
+
+# Solve with ENV, using a fluid solver for each stage
+print(ENV(env, lambda m: FLD(m)).avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+		<h4>Output (native Python; the per-iteration progress lines and stage timespan warnings are omitted):</h4>
+		<pre>ENV analysis [method: default; type: approximate, deterministic; lang: python; env: 3.14.10] completed in 25.716286s. Iterations: 13.
+     Station JobClass     QLen     Util    RespT     Tput
+0  ThinkTime     Jobs  3.00004  3.00004  1.00000  3.00004
+1     Server     Jobs  1.99996  1.00000  0.66665  3.00000</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/lang/qn/environment.h"
+#include "line/solvers/solver.h"
+#include "line/solvers/env/env_dispatch.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Base model: a closed network with a delay and a queue
+    Network baseModel("BaseModel");
+    Delay delay(baseModel, "ThinkTime");
+    Queue queue(baseModel, "Server", SchedStrategy::FCFS);
+    ClosedClass jobclass(baseModel, "Jobs", 5, delay);
+    delay.set_service(jobclass, Exp(1.0));
+    queue.set_service(jobclass, Exp(2.0));
+    baseModel.link(baseModel.serial_routing({delay, queue}));
+
+    // Random environment with two stages
+    env::Environment&lt;double&gt; environment("ServerModes", 2);
+    Network fastModel = baseModel;
+    fastModel.set_service(queue, jobclass, Exp(4.0));
+    environment.set_stage(0, "Fast", "operational", fastModel.get_struct());
+    Network slowModel = baseModel;
+    slowModel.set_service(queue, jobclass, Exp(1.0));
+    environment.set_stage(1, "Slow", "degraded", slowModel.get_struct());
+    environment.add_transition(0, 1, Exp(0.5));
+    environment.add_transition(1, 0, Exp(1.0));
+
+    // Solve with ENV; each stage is solved by the fluid transient by default
+    env::EnvOptions opt;
+    const env::EnvAnalyzerSolution&lt;double&gt; res = env::solver_env(environment, opt);
+    const auto&amp; sn = baseModel.get_struct();
+    for (std::size_t i = 0; i &lt; sn.nstations; ++i)
+        std::printf("%-10s QLen=%.4f Util=%.4f Tput=%.4f\n", sn.stations[i].name.c_str(),
+                    res.QN(i, 0), res.UN(i, 0), res.TN(i, 0));
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

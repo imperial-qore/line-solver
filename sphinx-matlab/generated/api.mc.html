@@ -1,0 +1,2072 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.mc &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.mdd" href="api.mdd.html" />
+    <link rel="prev" title="api.mapqn" href="api.mapqn.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.mc</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.mc.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.mapqn.html" class="btn btn-neutral float-left" title="api.mapqn" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.mdd.html" class="btn btn-neutral float-right" title="api.mdd" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-mc">
+<h1>api.mc<a class="headerlink" href="#api-mc" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.mc">
+<dt class="sig sig-object mat" id="ctmc_multigrid">
+<span class="sig-name descname"><span class="pre">ctmc_multigrid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">MS</span></em>, <em class="sig-param"><span class="pre">MSS</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_multigrid" title="Link to this definition"></a></dt>
+<dd><p>CTMC_MULTIGRID - Multigrid aggregation-disaggregation method
+CTMC_Multigrid is the basic one step implementation of standard method of
+Multigrid. The complete implementation (e.g multi-level disaggregation)
+requires repetitive coarsening using the base method. For illustrative
+purpose, we only use two levels.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_testpf_kolmogorov">
+<span class="sig-name descname"><span class="pre">ctmc_testpf_kolmogorov</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_testpf_kolmogorov" title="Link to this definition"></a></dt>
+<dd><p>PF = CTMC_TESTPF_KOLMOGOROV(Q)</p>
+<p>Kolmogorov’s reversibility criterion used as a product-form test: an
+irreducible chain is reversible iff, for every simple cycle c0 -&gt; c1 -&gt; …
+-&gt; c0, the product of the rates around the cycle equals the product around
+the reverse cycle, both taken on the SAME generator (relative gap 1e-6).
+Negative off-diagonals are clipped and the diagonal is reset to close the
+rows before the test.</p>
+<p>The cost is exponential in the number of states (every simple cycle through
+every edge is enumerated); apply it to small chains only.</p>
+<p>Twins: JAR jline.api.mc.Ctmc_testpf_kolmogorov.ctmc_testpf_kolmogorov,
+C++ line/api/mc/ctmc_testpf_kolmogorov.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_hitting_dist">
+<span class="sig-name descname"><span class="pre">ctmc_hitting_dist</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">trans</span></em>, <em class="sig-param"><span class="pre">x0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_hitting_dist" title="Link to this definition"></a></dt>
+<dd><p>[F, INFO] = CTMC_HITTING_DIST(TRANS, X0, TARGET, T, OPTIONS)</p>
+<p>Distribution of the hitting time of a rarely visited set by regenerative
+simulation of a continuous-time Markov chain, with the five estimators of
+Glynn, Nakayama and Tuffin (WSC 2020): exponential, convolution, corrected
+convolution, gamma and bootstrap.</p>
+<p>The chain starts in the regeneration state X0, and a cycle ends at its first
+return to X0. With T the hitting time of the target set A and tau the cycle
+length, T = S + V, where S is the geometric sum of the M cycles completed
+before the first one that reaches A and V is the time to reach A inside that
+cycle. Every estimator needs p = P(T &lt; tau), which is small, and some cycle
+statistics under the original law. They are obtained by measure-specific
+importance sampling (Goyal et al. 1992): n*gamma cycles of crude simulation
+(CS) estimate the cycle statistics, and the other n*(1-gamma) cycles, run
+under the change of measure OPTIONS.istrans, estimate p and the law H of V.</p>
+<blockquote>
+<div><p>‘exp’    F(t) = 1 - exp(-t/mu), mu = E[T ^ tau]/p                (eq. 6)
+‘conv’   exponential law of S, mean eta, convolved with H        (eq. 10)
+‘corr’   Blanchet-Glynn corrected exponential law of S with H    (Estimator 3)
+‘gamma’  gamma law with the first two moments of T, E[T^2] from</p>
+<blockquote>
+<div><p>Proposition 1                                           (Estimator 4)</p>
+</div></blockquote>
+<p>‘boot’   semi-parametric bootstrap of S + V                      (Estimator 5)</p>
+</div></blockquote>
+<p>The convolutions are evaluated as E[I(V &lt;= t) G(t - V)]. The printed form of
+Estimator 3 writes G((t - V)^+) without the indicator, which is the same
+thing only for a law of S with no mass at 0; the corrected law has some.</p>
+<p>The change of measure acts on the embedded jump chain only. Holding times are
+drawn from the original total rate, so the likelihood ratio of a path is the
+product of P(x,y)/P’(x,y) over its jumps.</p>
+<dl>
+<dt>Input:</dt><dd><dl class="simple">
+<dt>TRANS  - either a function handle [Y, RATES] = TRANS(x), returning for a</dt><dd><p>1-by-d state x the m-by-d successor states Y and their rates (rows
+equal to x and zero rates are ignored), or a square generator
+matrix Q, in which case a state is its row index</p>
+</dd>
+</dl>
+<p>X0     - regeneration state (1-by-d, or a row index of Q); must not be in A
+TARGET - function handle tf = TARGET(x) returning true on A, or, with a</p>
+<blockquote>
+<div><p>matrix Q, a vector of row indices or a logical mask over the rows</p>
+</div></blockquote>
+<p>T      - vector of times at which the distribution is evaluated
+OPTIONS - struct with fields</p>
+<blockquote>
+<div><dl class="simple">
+<dt>method     ‘exp’, ‘conv’ (default), ‘corr’, ‘gamma’ or ‘boot’: which</dt><dd><p>estimate F returns. INFO carries all four analytic estimates.</p>
+</dd>
+</dl>
+<p>nsamples   total number of cycles n (default 10000)
+gamma      fraction of the n cycles run by crude simulation (default 0.5)
+istrans    change of measure: a function handle RATES’ = ISTRANS(x, Y,</p>
+<blockquote>
+<div><p>RATES) returning the importance rates of the successors Y that
+TRANS gave, or, with a matrix Q, an importance generator Q’ of
+the same size. Every transition with a positive rate must keep
+a positive importance rate. Default [] (no importance
+sampling, which suits a set that is only moderately rare).</p>
+</div></blockquote>
+<p>nboot      bootstrap replications n’ (default nsamples)
+maxbootdraws  cap on the expected number of cycle draws of the bootstrap,</p>
+<blockquote>
+<div><p>n’(1-p)/p (default 1e8)</p>
+</div></blockquote>
+<p>maxsteps   jumps allowed in one cycle (default 1e7)
+q          quantile levels for INFO.quantile and INFO.cte (default [])
+conflevel  level of the intervals in INFO (default 0.95)
+seed       nonnegative integer below 2^31 (default 23000)</p>
+</div></blockquote>
+</dd>
+<dt>Output:</dt><dd><p>F    - column vector, the estimate of P(T &lt;= t) at each entry of T
+INFO - struct with fields mu, muci (delta-method interval), p, zeta =</p>
+<blockquote>
+<div><p>E[T ^ tau], eta = E[S], theta and r (corrected law), shape and rate
+(gamma law), nCS, nIS, hitsCS, hitsIS, Fexp, Fconv, Fcorr, Fgamma,
+Fboot (only for method ‘boot’), and, when OPTIONS.q is set, the
+exponential quantile -log(1-q)*mu and conditional tail expectation
+(1-log(1-q))*mu of eq. (7) with their intervals.
+A field is NaN when its estimator is undefined on the sample: corr
+needs a CS cycle that returned before reaching A, gamma a positive
+variance estimate.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>RANDOM NUMBERS. All draws come from one MRG32k3a stream in L’Ecuyer’s
+double-precision form, seeded from OPTIONS.seed by the same affine map as
+SIM_PRIO_TAILQUANTILE and consumed in a fixed order: CS cycles, then IS
+cycles, then the bootstrap; in a cycle each jump takes the holding time
+first and the successor second. The JAR, Python and C++ ports consume the
+same stream in the same order.</p>
+<dl>
+<dt>Example (M/M/1, lambda = 0.5, mu = 1, A = {x &gt;= 10}, IS swaps the rates):</dt><dd><p>trans = &#64;(x) deal([x+1; x-1], [0.5; 1*(x&gt;0)]);
+istrans = &#64;(x, Y, r) 1*(Y &gt; x) + 0.5*(Y &lt; x);
+F = ctmc_hitting_dist(trans, 0, &#64;(x) x &gt;= 10, [1e3 4e3], …</p>
+<blockquote>
+<div><p>struct(‘istrans’, istrans));</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>Reference: P. W. Glynn, M. K. Nakayama, B. Tuffin, “Comparing regenerative-
+simulation-based estimators of the distribution of the hitting time to a
+rarely visited set”, Proc. Winter Simulation Conference 2020, 421-432.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CTMC_HITTING_TIME</span></code>, <code class="docutils literal notranslate"><span class="pre">CTMC_COSIMLA</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_pseudostochcomp">
+<span class="sig-name descname"><span class="pre">ctmc_pseudostochcomp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">I</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_pseudostochcomp" title="Link to this definition"></a></dt>
+<dd><p>[S,Q11,Q12,Q21,Q22,T] = CTMC_PSEUDOSTOCHCOMP(Q,I)</p>
+<p>Pseudo stochastic complement of the generator Q on the kept states I. The
+exact complement (CTMC_STOCHCOMP) censors the excursions through the
+complement Ic and needs the inverse of Q22; the pseudo complement replaces
+that inverse by the rank-one return law</p>
+<blockquote>
+<div><p>S = Q11 + Q12*1*y,   y = pi(Ic)*Q21 / sum(pi(Ic)*Q21),</p>
+</div></blockquote>
+<p>where pi is the stationary vector of Q, i.e. every excursion into Ic is
+assumed to re-enter I through the stationary re-entry distribution y,
+independently of where it left. T = Q12*1*y = S-Q11.</p>
+<p>I is 1-based here and 0-based in the Java and C++ twins; when omitted, the
+first ceil(n/2) states are kept.</p>
+<p>Twins: JAR jline.api.mc.Ctmc_pseudostochcomp.ctmc_pseudostochcomp,
+C++ line/api/mc/ctmc_pseudostochcomp.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_stmonotone">
+<span class="sig-name descname"><span class="pre">ctmc_stmonotone</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_stmonotone" title="Link to this definition"></a></dt>
+<dd><p>QUB=CTMC_STMONOTONE(Q)</p>
+<p>St-monotone upper bound of a CTMC. The generator Q (states in increasing
+order) is uniformized at q = max|Q| (q = 1 when Q is all zero), the chain
+P = I + Q/q is repaired with DTMC_MAKESTOCHASTIC, bounded with
+DTMC_STMONOTONE (Abu-Amsha and Vincent 1998) and mapped back to the
+generator QUB = q*(Pub - I). The stationary vector of QUB st-dominates that
+of Q, and QUB equals Q when I + Q/q is already st-monotone.</p>
+<p>All four codebases return q*(Pub - I), on the time scale of Q (the JAR and
+C++ twins returned Pub - I before 2026-11-21).</p>
+<p>Twins: python line_solver.api.mc.ctmc_stmonotone, JAR
+jline.api.mc.Ctmc_stmonotone.ctmc_stmonotone, C++ line/api/mc/ctmc_stmonotone.h.</p>
+<p>Reference: O. Abu-Amsha, J.-M. Vincent, “An algorithm to bound functionals of
+Markov chains with large state space”, 4th INFORMS Conference on
+Telecommunications, 1998; A. Busic, J.-M. Fourneau, “A matrix pattern
+compliant strong stochastic bound”, SAINT-W 2005.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_stmonotone">
+<span class="sig-name descname"><span class="pre">dtmc_stmonotone</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_stmonotone" title="Link to this definition"></a></dt>
+<dd><p>Q=DTMC_STMONOTONE(P)</p>
+<p>St-monotone upper bound of a DTMC by the algorithm of Abu-Amsha and Vincent
+(1998), as restated in Busic and Fourneau (SAINT-W 2005, Algorithm 1). For a
+row-stochastic P on a totally ordered state space (states in increasing
+order) it returns the row-stochastic Q whose row tails are</p>
+<blockquote>
+<div><p>sum_{k&gt;=l} Q(1,k) = sum_{k&gt;=l} P(1,k)
+sum_{k&gt;=l} Q(i,k) = max( sum_{k&gt;=l} Q(i-1,k), sum_{k&gt;=l} P(i,k) ),  i &gt;= 2</p>
+</div></blockquote>
+<p>Every row tail of Q dominates the same tail of P (P &lt;=st Q row-wise) and is
+nondecreasing in the row index (Q is st-monotone), so the stationary vector
+of Q st-dominates that of P (Busic and Fourneau 2005, Theorem 1). Each tail
+takes the smallest value the two constraints allow, so Q is the least such
+matrix. The first row of Q is the first row of P; every other entry is the
+difference of two consecutive tails, which are nonincreasing in the column
+index, so the entries are nonnegative in floating point as well.</p>
+<p>Twins: python line_solver.api.mc.dtmc_stmonotone, JAR
+jline.api.mc.Ctmc_stmonotone.dtmc_stmonotone, C++ line/api/mc/ctmc_stmonotone.h.</p>
+<p>Reference: O. Abu-Amsha, J.-M. Vincent, “An algorithm to bound functionals of
+Markov chains with large state space”, 4th INFORMS Conference on
+Telecommunications, 1998.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_ssd">
+<span class="sig-name descname"><span class="pre">dtmc_ssd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_ssd" title="Link to this definition"></a></dt>
+<dd><p>PROB=DTMC_SSD(C,R)</p>
+<p>Stochastically stable distribution of a perturbed Markov matrix (Wicks 2009):
+the off-diagonal transition probabilities behave as</p>
+<blockquote>
+<div><p>P_eps(i,j) ~ C(i,j) * eps^R(i,j)   as eps -&gt; 0+,   i ~= j,</p>
+</div></blockquote>
+<p>(row-stochastic, rows are sources; a zero entry is R = Inf) and PROB is
+lim_{eps-&gt;0+} of the stationary vector of P_eps, which must be irreducible for
+eps &gt; 0. The self-loops P_eps(i,i) do not enter the stationary vector, so the
+diagonals of C and R are ignored and P_eps(i,i) is whatever makes the rows
+sum to one. This is CTMC_SSD applied to P_eps - I; see CTMC_SSD for the
+algorithm.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_cesaro">
+<span class="sig-name descname"><span class="pre">dtmc_cesaro</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_cesaro" title="Link to this definition"></a></dt>
+<dd><p>J=DTMC_CESARO(P)</p>
+<p>Cesaro limit matrix J = lim_{N-&gt;inf} (1/N) sum_{k=0}^{N-1} P^k of a DTMC with
+transition matrix P, for ANY finite chain, periodic or reducible. The plain
+limit of P^n does not exist when a class is periodic; the Cesaro limit always
+does, and equals it whenever it exists. Row i of J is the long-run fraction of
+time spent in each state starting from state i, so pi0*J is the long-run
+distribution from the initial vector pi0. This is what DTMC_SOLVE_REDUCIBLE
+approximates by lumping SCCs, there without explicit treatment of periodic
+classes.</p>
+<p>J is computed as CTMC_CESARO(P - I): the Cesaro limit of P equals the limit of
+the uniformised process expm((P - I) t), both being the projector onto the
+null space of I - P along its range (Agaev and Chebotarev 2000, Sec. 8).
+See CTMC_CESARO for the construction.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_cosimla">
+<span class="sig-name descname"><span class="pre">dtmc_cosimla</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">trans</span></em>, <em class="sig-param"><span class="pre">reward</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_cosimla" title="Link to this definition"></a></dt>
+<dd><p>[ALPHA, CI, INFO] = DTMC_COSIMLA(A, K, TRANS, REWARD, OPTIONS)</p>
+<p>Stationary expectation of a discrete-time Markov chain with a large or
+infinite state space by COSIMLA (COmbined SIMulation and Linear Algebra)
+with a general finite regeneration set (Glynn and Zheng, WSC 2023,
+extending Zheng, Infanger and Glynn, WSC 2022). Linear algebra solves the
+finite center A exactly; simulation estimates the excursions that leave A,
+each run from a boundary state until it returns to the regeneration set
+K, a subset of A. Unlike truncation, the estimate targets the stationary
+expectation of the UNTRUNCATED chain.</p>
+<dl>
+<dt>Input:</dt><dd><p>A       - nA-by-d matrix, one state of the center set per row
+K       - row indices (or a logical mask over the rows) of A forming the</p>
+<blockquote>
+<div><p>regeneration set; non-empty</p>
+</div></blockquote>
+<dl class="simple">
+<dt>TRANS   - function handle [Y, P] = TRANS(x): for a 1-by-d state x, the</dt><dd><p>m-by-d successor states Y and their transition probabilities P
+(summing to 1; a self-loop is a row equal to x). It must accept
+any state the chain can reach, inside or outside A.</p>
+</dd>
+</dl>
+<p>REWARD  - function handle r = REWARD(x) returning a 1-by-R row of rewards
+OPTIONS - struct, all fields optional:</p>
+<blockquote>
+<div><p>.nsamples  paths simulated from each boundary state (1000)
+.seed      seed of the mt19937ar stream (23000); the global</p>
+<blockquote>
+<div><p>random stream is not touched</p>
+</div></blockquote>
+<dl class="simple">
+<dt>.maxsteps  cap on the length of one excursion (1e7); reaching</dt><dd><p>it is an error, never a silent truncation</p>
+</dd>
+</dl>
+<p>.conflevel confidence level of CI (0.95)</p>
+</div></blockquote>
+</dd>
+<dt>Output:</dt><dd><p>ALPHA - 1-by-R estimate of pi*r for each reward
+CI    - R-by-2 [lower upper] delta-method confidence interval
+INFO  - struct: halfwidth, stderr, conflevel, piK (stationary law of the</p>
+<blockquote>
+<div><p>chain watched on K), PK, D (boundary states), nA, nK, nD,
+nsamples, steps (simulated transitions), alphaTrunc (plain
+truncation estimate on the same center, mass leaving A kept in
+place), latime, simtime</p>
+</div></blockquote>
+</dd>
+<dt>Example (slotted queue of Section 4.1 of the paper):</dt><dd><p>p = 0.8/1.8; q = 1/1.8;
+trans = &#64;(x) deal([x+1; x; max(x-1,0)], [p; 1-p-q; q]);
+[a, ci] = dtmc_cosimla((0:20)’, 1:5, trans, &#64;(x) x);  % ~ p/(q-p) = 4</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CTMC_COSIMLA</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_cosimla">
+<span class="sig-name descname"><span class="pre">ctmc_cosimla</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">trans</span></em>, <em class="sig-param"><span class="pre">reward</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_cosimla" title="Link to this definition"></a></dt>
+<dd><p>[ALPHA, CI, INFO] = CTMC_COSIMLA(A, K, TRANS, REWARD, OPTIONS)</p>
+<p>Stationary expectation of a continuous-time Markov chain with a large or
+infinite state space by COSIMLA (COmbined SIMulation and Linear Algebra)
+with a general finite regeneration set (Glynn and Zheng, WSC 2023,
+extending Zheng, Infanger and Glynn, WSC 2022).</p>
+<p>The chain is analysed through its embedded jump chain: with q(x) the total
+outgoing rate, pi*r = E[sum r(X_j)/q(X_j)] / E[sum 1/q(X_j)] over one
+regenerative cycle of the jump chain, so the DTMC estimator of the paper
+applies with the reward r/q and the holding weight 1/q in place of the
+constant e. The confidence interval accounts for both.</p>
+<dl>
+<dt>Input:</dt><dd><p>A       - nA-by-d matrix, one state of the center set per row
+K       - row indices (or a logical mask over the rows) of A forming the</p>
+<blockquote>
+<div><p>regeneration set; non-empty</p>
+</div></blockquote>
+<dl class="simple">
+<dt>TRANS   - function handle [Y, RATES] = TRANS(x): for a 1-by-d state x,</dt><dd><p>the m-by-d successor states Y and the transition rates RATES
+(non-negative; a row equal to x is ignored). It must accept any
+state the chain can reach, inside or outside A.</p>
+</dd>
+</dl>
+<p>REWARD  - function handle r = REWARD(x) returning a 1-by-R row of rewards
+OPTIONS - struct, see DTMC_COSIMLA (nsamples, seed, maxsteps, conflevel)</p>
+</dd>
+<dt>Output:</dt><dd><p>ALPHA, CI, INFO - as in DTMC_COSIMLA. INFO.alphaTrunc is the stationary
+expectation of the generator truncated to A (arcs leaving A dropped),
+which is what SolverCTMC computes under a cutoff.</p>
+</dd>
+<dt>Example (M/M/1, lambda = 0.8, mu = 1, E[N] = 4):</dt><dd><p>trans = &#64;(x) deal([x+1; max(x-1,0)], [0.8; 1*(x&gt;0)]);
+[a, ci] = ctmc_cosimla((0:20)’, 1:5, trans, &#64;(x) x);</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">DTMC_COSIMLA</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_gth">
+<span class="sig-name descname"><span class="pre">dtmc_gth</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_gth" title="Link to this definition"></a></dt>
+<dd><p>[PROB,FLAG]=DTMC_GTH(P)</p>
+<p>Stationary distribution of a DTMC with transition matrix P by
+Grassmann-Taksar-Heyman elimination, i.e. CTMC_GTH(P - I): the stationary
+vectors of P and of the generator P - I coincide, and only the off-diagonal
+entries of P are read, so the self-loop probabilities never enter the
+computation. Periodic chains are fine: GTH solves the balance equations
+directly and never iterates P. See CTMC_GTH for accuracy, cost and FLAG.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_gth">
+<span class="sig-name descname"><span class="pre">ctmc_gth</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_gth" title="Link to this definition"></a></dt>
+<dd><p>[P,FLAG]=CTMC_GTH(Q)</p>
+<p>Stationary distribution of a CTMC by Grassmann-Taksar-Heyman (GTH)
+elimination (Grassmann, Taksar and Heyman 1985). GTH is Gaussian elimination
+on the balance equations with every pivot computed as the sum of the
+off-diagonal rates still present in its row, never as a difference, so the
+algorithm performs no subtraction at all. The stationary probabilities then
+carry small RELATIVE error componentwise, also on stiff and nearly completely
+decomposable chains whose small probabilities a Krylov or a plain LU solve
+returns with few or no correct digits. This is the numerical face of the
+Markov chain tree theorem, by which every pi_j is a sum of products of
+positive rates.</p>
+<p>Q is an infinitesimal generator, dense or sparse. Only its off-diagonal
+entries are read, so P is the same for any diagonal. The elimination is
+dense, O(n^3) time and O(n^2) memory, so it is meant for chains of up to a few
+thousand states, where accuracy matters more than the size limit.</p>
+<p>Unichain generators are accepted: the closed class is found from the
+transition graph, solved by GTH, and the transient states get zero mass.</p>
+<p>FLAG: 0 success; 1 the chain has several closed classes, so the stationary
+vector is not unique (use CTMC_CESARO, or CTMC_SOLVE_REDUCIBLE with an
+initial vector), and P is NaN. Without a second output argument a nonzero
+FLAG raises an error instead.</p>
+<p>Also reachable as CTMC_SOLVE(Q, options) with options.config.linsolver=’gth’
+(or options.method=’gth’), and DTMC_SOLVE(P, options) likewise.</p>
+<p>Reference: W. K. Grassmann, M. I. Taksar, D. P. Heyman, “Regenerative analysis
+and steady state distributions for Markov chains”, Operations Research
+33(5):1107-1116, 1985.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_ssd">
+<span class="sig-name descname"><span class="pre">ctmc_ssd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_ssd" title="Link to this definition"></a></dt>
+<dd><p>P=CTMC_SSD(C,R)</p>
+<p>Stochastically stable distribution of a perturbed CTMC (Wicks 2009). The
+off-diagonal rates of the generator Q_eps behave as</p>
+<blockquote>
+<div><p>Q_eps(i,j) ~ C(i,j) * eps^R(i,j)   as eps -&gt; 0+,   i ~= j,</p>
+</div></blockquote>
+<p>with cost C(i,j) &gt; 0 and resistance R(i,j) real; a zero rate is R(i,j) = Inf
+(or C(i,j) = 0). P = lim_{eps-&gt;0+} pi_eps, the limit of the stationary vector
+of Q_eps, which must be irreducible for eps &gt; 0, i.e. the graph of the finite
+resistances must have a single closed class. Diagonals of C and R are
+ignored. Typical uses: the eps -&gt; 0 limit of a nearly completely decomposable
+chain, the long-run states of a stochastic evolutionary game (Young’s
+stochastically stable states), and the ground states of simulated annealing.</p>
+<p>P is EXACT: no eps is ever substituted. The algorithm is Wicks’ Algorithm 2,
+written for generators, on the resistance/cost pairs:</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><p>shift R so that its minimum finite entry is 0 (scaling Q by eps^-r does
+not change pi); let G0 be the graph of the zero-resistance edges;</p></li>
+<li><p>if G0 has one closed class, P is the stationary vector of the constant
+generator on G0 (GTH elimination);</p></li>
+<li><p>else if G0 has a communicating class of two or more states, drop its
+positive-resistance internal edges (Wicks, Lemma 7.22) and censor all its
+states but one: the reduced rates are Q_ij + Q_is N0 Q_sj in (C,R)
+arithmetic, where N0 = (-Q0_ss)^{-1} is CONSTANT (Theorem 7.31); the
+censored states get P_s = P_k Q0_ks N0 afterwards;</p></li>
+<li><p>else all classes of G0 are single states and several are closed: divide
+the rates out of the closed states by eps^s, s their least resistance
+(Lemma 7.16); the stationary vector of the scaled chain, restricted to
+the closed states, is P up to normalisation.</p></li>
+</ol>
+</div></blockquote>
+<p>Each pass either stops, reduces the dimension, or merges closed classes of
+G0, so the recursion terminates. (C,R) arithmetic: a sum keeps the least
+resistance and adds the costs that attain it; a product adds resistances and
+multiplies costs. Resistances are compared with a relative tolerance of
+1e-10, so non-integer resistances are fine.</p>
+<p>DTMC_SSD is the form for a perturbed transition matrix P_eps.</p>
+<p>Reference: J. R. Wicks, “An algorithm to compute the stochastically stable
+distribution of a perturbed Markov matrix”, PhD thesis, Brown University,
+2009 (Ch. 7). Wicks uses column-stochastic matrices; here rows are sources.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_cesaro">
+<span class="sig-name descname"><span class="pre">ctmc_cesaro</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_cesaro" title="Link to this definition"></a></dt>
+<dd><p>J=CTMC_CESARO(Q)</p>
+<p>Limit matrix J = lim_{t-&gt;inf} expm(Q*t) of a CTMC with generator Q, for ANY
+finite chain: irreducible or not, with any number of closed classes. Row i of
+J is the limiting distribution of the chain started in state i, so the whole
+dependence of a reducible chain on its initial state comes out of one
+computation: the limit from an initial vector pi0 is pi0*J.</p>
+<p>J is the matrix of maximum out-forests of the transition digraph (Agaev and
+Chebotarev 2000): stochastic, idempotent (J*J = J), with Q*J = J*Q = 0, and
+equal to lim_{tau-&gt;inf} (I - tau*Q)^{-1}. It is assembled class by class:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>for each closed class C_k, the stationary vector pi_k of Q restricted to
+C_k, by GTH elimination (CTMC_GTH), so J(C_k,C_k) has every row pi_k;</p></li>
+<li><p>for the transient states T, the absorption probabilities
+H = (-Q_TT)^{-1} Q_{T,C} 1_k into each closed class, so J(i,C_k) = H(i,k) pi_k.</p></li>
+</ul>
+</div></blockquote>
+<p>Transient columns of J are zero. Only the off-diagonal entries of Q are read.</p>
+<p>DTMC_CESARO(P) is the discrete-time form, where the plain limit of P^n need
+not exist (periodic classes) and J is the Cesaro limit lim (1/N) sum P^k.</p>
+<p>Reference: R. P. Agaev, P. Yu. Chebotarev, “The matrix of maximum out forests
+of a digraph and its applications”, Automation and Remote Control
+61(9):1424-1450, 2000.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_sor">
+<span class="sig-name descname"><span class="pre">ctmc_sor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em>, <em class="sig-param"><span class="pre">omega</span></em>, <em class="sig-param"><span class="pre">p0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_sor" title="Link to this definition"></a></dt>
+<dd><p>[P,FLAG,RELRES,ITER,OMEGA]=CTMC_SOR(Q,TOL,MAXITER,OMEGA,P0)</p>
+<p>Stationary distribution of a CTMC by successive over-relaxation on
+Q’<a href="#id1"><span class="problematic" id="id2">*</span></a>x = 0 (Stewart 1994, sec. 3.2; Haverkort 1998, sec. 15.1.3). With
+Q’ = D + L + U each sweep is</p>
+<blockquote>
+<div><p>x &lt;- (D + omega*L) (((1-omega)*D - omega*U)*x),</p>
+</div></blockquote>
+<p>renormalised to sum 1; omega = 1 is Gauss-Seidel.</p>
+<p>OMEGA: a fixed relaxation factor in (0,2), or empty / &lt;= 0 (the default) for
+the adaptive choice. Adaptive SOR starts as Gauss-Seidel and every 10 sweeps
+estimates the SOR spectral radius lambda from the ratio of successive
+iterate differences, recovers the Jacobi radius mu from Young’s relation
+mu^2 = (lambda+omega-1)^2/(lambda*omega^2), and moves omega up to
+2/(1+sqrt(1-mu^2)) (Carre 1961; Young 1971), capped at 1.95. If the residual
+grows a hundredfold after a change, omega returns to 1 and stays there. The
+optimum formula is exact for consistently ordered matrices and a heuristic
+otherwise; the safeguard keeps it no worse than Gauss-Seidel. The OMEGA
+output is the factor in use when the iteration stopped.</p>
+<p>Periodic chains: as for CTMC_GAUSSSEIDEL.</p>
+<p>Q is an infinitesimal generator (rows sum to zero), dense or sparse. The
+stationary row vector P solves P*Q = 0, sum(P) = 1.</p>
+<p>Defaults: TOL=1e-12, MAXITER=10000, P0=ones(1,n)/n. RELRES is the scaled
+residual norm(P*Q,1)/max|q_ii| of the returned P, and TOL is tested against
+it, so the four classical solvers and the four codebases stop on one
+comparable quantity.</p>
+<p>FLAG: 0 converged, 1 MAXITER reached, 2 a state has zero outflow (diagonal
+splitting undefined, Jacobi/Gauss-Seidel/SOR only), 4 breakdown (a sweep
+summed to zero or to a non-finite value). ITER is the number of sweeps that
+produced P. Callers must check FLAG, as for CTMC_GMRES and CTMC_BICGSTAB.</p>
+<p>Reducible chains: with a single closed class the iteration converges to the
+unique stationary vector; with several closed classes the stationary vector
+is not unique and the iteration converges to the one reached from P0, the
+same non-uniqueness CTMC_GMRES and CTMC_BICGSTAB meet as a singular system.
+CTMC_SOLVE decomposes disconnected generators before calling any of them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_power">
+<span class="sig-name descname"><span class="pre">ctmc_power</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em>, <em class="sig-param"><span class="pre">p0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_power" title="Link to this definition"></a></dt>
+<dd><p>[P,FLAG,RELRES,ITER]=CTMC_POWER(Q,TOL,MAXITER,P0)</p>
+<p>Stationary distribution of a CTMC by the power method on the uniformised
+DTMC P = I + Q/q, with q = 1.1*max|q_ii| as in CTMC_UNIFORMIZATION (Stewart
+1994, sec. 3.1; Haverkort 1998, sec. 15.1.3). Each sweep is x &lt;- x*P.</p>
+<p>Periodic chains: because q exceeds every exit rate, every state of P keeps a
+self-loop of probability at least 1 - 1/1.1, so P is aperiodic even when the
+embedded jump chain of Q is periodic, and the iteration converges on any
+irreducible generator. The rate is the subdominant eigenvalue modulus of P.</p>
+<p>Q is an infinitesimal generator (rows sum to zero), dense or sparse. The
+stationary row vector P solves P*Q = 0, sum(P) = 1.</p>
+<p>Defaults: TOL=1e-12, MAXITER=10000, P0=ones(1,n)/n. RELRES is the scaled
+residual norm(P*Q,1)/max|q_ii| of the returned P, and TOL is tested against
+it, so the four classical solvers and the four codebases stop on one
+comparable quantity.</p>
+<p>FLAG: 0 converged, 1 MAXITER reached, 2 a state has zero outflow (diagonal
+splitting undefined, Jacobi/Gauss-Seidel/SOR only), 4 breakdown (a sweep
+summed to zero or to a non-finite value). ITER is the number of sweeps that
+produced P. Callers must check FLAG, as for CTMC_GMRES and CTMC_BICGSTAB.</p>
+<p>Reducible chains: with a single closed class the iteration converges to the
+unique stationary vector; with several closed classes the stationary vector
+is not unique and the iteration converges to the one reached from P0, the
+same non-uniqueness CTMC_GMRES and CTMC_BICGSTAB meet as a singular system.
+CTMC_SOLVE decomposes disconnected generators before calling any of them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_jacobi">
+<span class="sig-name descname"><span class="pre">ctmc_jacobi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em>, <em class="sig-param"><span class="pre">p0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_jacobi" title="Link to this definition"></a></dt>
+<dd><p>[P,FLAG,RELRES,ITER]=CTMC_JACOBI(Q,TOL,MAXITER,P0)</p>
+<p>Stationary distribution of a CTMC by the point Jacobi iteration on Q’<a href="#id3"><span class="problematic" id="id4">*</span></a>x = 0
+(Stewart 1994, sec. 3.2; Haverkort 1998, sec. 15.1.3). With Q’ = D + L + U
+each sweep is x &lt;- -D((L+U)*x), renormalised to sum 1. Componentwise,
+x_j &lt;- sum_{i~=j} x_i q_ij / <a href="#id13"><span class="problematic" id="id14">|q_jj|</span></a>, i.e. one step of the embedded jump chain
+weighted by the mean holding times.</p>
+<p>Periodic chains: the Jacobi iteration matrix is similar to the transition
+matrix of the embedded jump chain, so when that chain is periodic (every
+birth-death chain, every two-state chain) it has eigenvalues of modulus one
+besides the unit eigenvalue and the iteration oscillates instead of
+converging; it then stops with FLAG 1. Use CTMC_POWER, whose uniformised
+matrix carries self-loops, or CTMC_GAUSSSEIDEL in that case.</p>
+<p>Q is an infinitesimal generator (rows sum to zero), dense or sparse. The
+stationary row vector P solves P*Q = 0, sum(P) = 1.</p>
+<p>Defaults: TOL=1e-12, MAXITER=10000, P0=ones(1,n)/n. RELRES is the scaled
+residual norm(P*Q,1)/max|q_ii| of the returned P, and TOL is tested against
+it, so the four classical solvers and the four codebases stop on one
+comparable quantity.</p>
+<p>FLAG: 0 converged, 1 MAXITER reached, 2 a state has zero outflow (diagonal
+splitting undefined, Jacobi/Gauss-Seidel/SOR only), 4 breakdown (a sweep
+summed to zero or to a non-finite value). ITER is the number of sweeps that
+produced P. Callers must check FLAG, as for CTMC_GMRES and CTMC_BICGSTAB.</p>
+<p>Reducible chains: with a single closed class the iteration converges to the
+unique stationary vector; with several closed classes the stationary vector
+is not unique and the iteration converges to the one reached from P0, the
+same non-uniqueness CTMC_GMRES and CTMC_BICGSTAB meet as a singular system.
+CTMC_SOLVE decomposes disconnected generators before calling any of them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_gaussseidel">
+<span class="sig-name descname"><span class="pre">ctmc_gaussseidel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em>, <em class="sig-param"><span class="pre">p0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_gaussseidel" title="Link to this definition"></a></dt>
+<dd><p>[P,FLAG,RELRES,ITER]=CTMC_GAUSSSEIDEL(Q,TOL,MAXITER,P0)</p>
+<p>Stationary distribution of a CTMC by the forward Gauss-Seidel iteration on
+Q’<a href="#id5"><span class="problematic" id="id6">*</span></a>x = 0 (Stewart 1994, sec. 3.2; Haverkort 1998, sec. 15.1.3). With
+Q’ = D + L + U each sweep is x &lt;- -(D+L)(U*x), renormalised to sum 1, i.e.
+states are updated in index order using the components already updated in
+the same sweep. The result depends on the state ordering only through the
+convergence rate.</p>
+<p>Periodic chains: unlike Jacobi, Gauss-Seidel uses new values within a sweep
+and converges on the periodic embedded chains (birth-death, two-state) that
+stall Jacobi; it is SOR with omega = 1.</p>
+<p>Q is an infinitesimal generator (rows sum to zero), dense or sparse. The
+stationary row vector P solves P*Q = 0, sum(P) = 1.</p>
+<p>Defaults: TOL=1e-12, MAXITER=10000, P0=ones(1,n)/n. RELRES is the scaled
+residual norm(P*Q,1)/max|q_ii| of the returned P, and TOL is tested against
+it, so the four classical solvers and the four codebases stop on one
+comparable quantity.</p>
+<p>FLAG: 0 converged, 1 MAXITER reached, 2 a state has zero outflow (diagonal
+splitting undefined, Jacobi/Gauss-Seidel/SOR only), 4 breakdown (a sweep
+summed to zero or to a non-finite value). ITER is the number of sweeps that
+produced P. Callers must check FLAG, as for CTMC_GMRES and CTMC_BICGSTAB.</p>
+<p>Reducible chains: with a single closed class the iteration converges to the
+unique stationary vector; with several closed classes the stationary vector
+is not unique and the iteration converges to the one reached from P0, the
+same non-uniqueness CTMC_GMRES and CTMC_BICGSTAB meet as a singular system.
+CTMC_SOLVE decomposes disconnected generators before calling any of them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="smp_stage_quad">
+<span class="sig-name descname"><span class="pre">smp_stage_quad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arcs</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#smp_stage_quad" title="Link to this definition"></a></dt>
+<dd><p>[P, M, U] = SMP_STAGE_QUAD(ARCS, PROBS)</p>
+<p>Embedded jump probabilities P (1xE) and mean holding time M of one
+semi-Markov stage whose transitions are given as in SMP_STAGE_CIF: competing
+latent clocks when PROBS is empty, a kernel (destination drawn on entry, then
+its sojourn law) when PROBS is a 1xE vector.</p>
+<p>A kernel stage needs no quadrature: P = PROBS and M = sum_h PROBS(h) E[ARCS{h}].
+A competing stage has P(h) = CIF_h(Inf) and M = int_0^Inf prod_k (1-F_k(t)) dt,
+summed on a grid shared by all four codebases:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>U starts at the largest arc mean and doubles until the joint survival is
+at most 1e-12, or until U reaches 1e8 times that mean (heavy tails);</p></li>
+<li><p>the grid is 20001 equispaced points on [0,U], joined with 4001 points on
+[0, min(U, 40 E[ARCS{k}])] and the instant E[ARCS{k}] for every arc k, so
+a fast clock beside a slow one is resolved on its own scale and a Det arc
+jumps on a grid point;</p></li>
+<li><p>P sums the Stieltjes increments of SMP_STAGE_CIF and is renormalized to 1
+(the mass beyond U is below 1e-12), and M is Simpson’s rule per interval.</p></li>
+</ul>
+</div></blockquote>
+<p>U is returned for callers that integrate on the same support.</p>
+<p>Every arc must have a finite positive mean.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SMP_STAGE_CIF</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="smp_stage_cif">
+<span class="sig-name descname"><span class="pre">smp_stage_cif</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arcs</span></em>, <em class="sig-param"><span class="pre">probs</span></em>, <em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#smp_stage_cif" title="Link to this definition"></a></dt>
+<dd><p>[C, FHOLD] = SMP_STAGE_CIF(ARCS, PROBS, T)</p>
+<p>Cumulative incidence functions of the transitions out of one semi-Markov
+stage, and the stage’s holding-time CDF, on the ascending instants T.</p>
+<p>ARCS is a 1xE cell holding the law of each transition out of the stage, or []
+where there is none. PROBS selects how they combine:</p>
+<blockquote>
+<div><dl>
+<dt>[]      COMPETING arcs: each is a latent clock started on entry and the first</dt><dd><p>to ring picks the destination, so the transition intensity of arc h
+is the hazard of its own law (Asanjarani et al., Approach II) and</p>
+<blockquote>
+<div><p>CIF_h(t) = int_0^t prod_{k~=h} (1 - F_k(s)) dF_h(s),
+Fhold(t) = 1 - prod_k (1 - F_k(t)).</p>
+</div></blockquote>
+</dd>
+<dt>1xE     KERNEL arcs: the destination is drawn on entry with probability</dt><dd><dl class="simple">
+<dt>PROBS(h) and the sojourn then follows ARCS{h} (Approach I), so</dt><dd><p>CIF_h(t) = PROBS(h) F_h(t),   Fhold(t) = sum_h PROBS(h) F_h(t).</p>
+</dd>
+</dl>
+</dd>
+</dl>
+</div></blockquote>
+<p>C is E x numel(T), with zero rows where there is no arc. The competing
+integral is a Stieltjes sum with the survival of the other clocks at each
+interval’s midpoint; when T(1) &gt; 0 the stretch [0, T(1)] is summed on 200
+intervals of its own so that C(:,1) is not a one-interval guess.</p>
+<p>Reference: A. Asanjarani, B. Liquet, Y. Nazarathy, Estimation of semi-Markov
+multi-state models: a comparison of the sojourn times and transition
+intensities approaches, arXiv:2005.14462 (2020), Eqs. (7), (9), (12).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SMP_STAGE_QUAD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="smp_passage_time">
+<span class="sig-name descname"><span class="pre">smp_passage_time</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">hlst</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">tset</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#smp_passage_time" title="Link to this definition"></a></dt>
+<dd><p>[F, f, OUT] = SMP_PASSAGE_TIME(P, HLST, PI0, TARGET, TSET, OPTIONS)</p>
+<p>Cumulative distribution and density of the first passage time into the target
+state set for a semi-Markov chain, by inverting SMP_PASSAGE_LST through
+api/lti.</p>
+<p>There is no matrix-exponential route here: a semi-Markov chain has no
+generator to exponentiate, which is exactly the case uniformization does not
+reach and the transform does. This is the point the paper makes for
+preferring transform inversion over uniformization.</p>
+<p>OPTIONS.lti_method defaults to ‘euler’ RATHER THAN ‘weeks’. Semi-Markov
+passage densities are the case Sec. 4.2 singles out as slow-converging for a
+Laguerre series: a kernel with a deterministic or discontinuous holding time
+gives a density whose derivatives jump, and LAPLACE_WEEKS_SCALING then
+refuses by name rather than returning noise.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="smp_passage_moments">
+<span class="sig-name descname"><span class="pre">smp_passage_moments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">hmom</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">nmax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#smp_passage_moments" title="Link to this definition"></a></dt>
+<dd><p>[MALL, M] = SMP_PASSAGE_MOMENTS(P, HMOM, PI0, TARGET, NMAX)</p>
+<p>Moments of order 1..NMAX of the first passage time into the target state set
+for a semi-Markov chain with embedded transition matrix P and holding-time
+moments HMOM. MALL is (nstates x NMAX), row i for a passage started in state
+i, zero on the target. M is the PI0-weighted moment vector.</p>
+<p>Reference: P. G. Harrison and W. J. Knottenbelt, “Passage Time Distributions
+in Large Markov Chains”, 2002, Sec. 3.2.</p>
+<p>HMOM selects which of the paper’s two recursions runs, and they are NOT the
+same computation:</p>
+<blockquote>
+<div><dl>
+<dt>(nstates x NMAX) matrix    m_i(r), the holding time in i depends only on i.</dt><dd><dl class="simple">
+<dt>Eq. 7 with the u_i(r) recurrence of Eq. 8,</dt><dd><p>u_i(r) = -sum_{j=1..r} C(r,j) m_i(j) u_i(r-j),
+u_i(0) = 1,</p>
+</dd>
+</dl>
+<p>which are the derivatives at the origin of
+1/h*_i(s). Cheaper: no per-pair moments.</p>
+</dd>
+<dt>(nstates x nstates) cell   HMOM{i,k} = [m_ik(1) … m_ik(NMAX)], the r-th</dt><dd><p>moment of the holding time in i WHEN THE NEXT
+STATE IS k. Eq. 6, the full Markov-renewal
+kernel. m_ik(0) = P(i,k) is implied and must not
+be supplied.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Both solve one linear system of the size of the non-target block per order,
+with the lower-order terms already known – the iteration the paper
+describes. Unlike the Markov case, the n-th moment needs every moment from
+1 to n, so NMAX cannot be raised for free.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="smp_passage_lst">
+<span class="sig-name descname"><span class="pre">smp_passage_lst</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">hlst</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#smp_passage_lst" title="Link to this definition"></a></dt>
+<dd><p>L = SMP_PASSAGE_LST(P, HLST, PI0, TARGET, S)</p>
+<p>Laplace-Stieltjes transform of the first passage time into the target state
+set for a semi-Markov chain, at the (possibly complex) points S.</p>
+<p>Reference: P. G. Harrison and W. J. Knottenbelt, “Passage Time Distributions
+in Large Markov Chains”, 2002, Eqs. 4-5:</p>
+<blockquote>
+<div><p>L_i(s) = sum_{k not in B} r*_ik(s) L_k(s) + sum_{k in B} r*_ik(s)</p>
+</div></blockquote>
+<p>so (I - R*_AA(s)) L_A(s) = R*_AB(s) 1, one linear system per value of s.</p>
+<dl class="simple">
+<dt>HLST is either</dt><dd><dl class="simple">
+<dt>(nstates x 1) cell of handles h*_i(s)   the sojourn in i depends only on i,</dt><dd><p>so r*_ik(s) = P(i,k) h*_i(s) and
+the complex numbers stay on the
+DIAGONAL of the system (Eq. 5)</p>
+</dd>
+<dt>(nstates x nstates) cell of r*_ik(s)    the full Markov-renewal kernel; the</dt><dd><p>coefficients are then complex
+functions of s throughout, which is
+the harder case the paper flags</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Distribution objects supply their own transform: MARKOVIAN.evalLST gives the
+closed form pie (sI-D0)^{-1} (-D0) e for the phase-type family, so
+hlst{i} = &#64;(s) dist.evalLST(s) is the intended way to build these.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_mc">
+<span class="sig-name descname"><span class="pre">mexify_mc</span></span><a class="headerlink" href="#mexify_mc" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id25"><span class="problematic" id="id26">mc_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of Markov chain
+functions for improved performance.</p>
+<dl class="simple">
+<dt>Skipped functions (Coder-incompatible):</dt><dd><p>ctmc_courtois, ctmc_kms         - cell array args (MS), dtmc_solve dependency
+ctmc_takahashi                  - cell array args, dtmc_solve, ctmc_randomization
+ctmc_multigrid                      - cell array args, ctmc_solve_reducible
+ctmc_simulate                   - exprnd() not supported
+ctmc_uniformization             - speye(), sparse() not supported
+ctmc_transient                  - function handles (&#64;ctmc_transientode)
+ctmc_ssg, ctmc_ssg_reachability - State class OOP methods
+dtmc_solve_reducible            - stronglyconncomp() not supported
+ctmc_solve_reducible            - depends on dtmc_solve_reducible
+ctmc_solve_reducible_blkdecomp  - stronglyconncomp() not supported</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineGetAvailableMemory">
+<span class="sig-name descname"><span class="pre">lineGetAvailableMemory</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#lineGetAvailableMemory" title="Link to this definition"></a></dt>
+<dd><p>LINEGETAVAILABLEMEMORY  Portable available-physical-memory probe (bytes).</p>
+<p>Routes through the JVM OperatingSystemMXBean that MATLAB ships on every
+platform, so the same code path returns a valid figure on Windows, macOS
+and Linux without parsing /proc. Falls back to a conservative constant if
+the bean or method is unavailable (e.g. MATLAB started with -nojvm).</p>
+<p>Mirrors jline.solvers.ctmc.MemoryGuard.getAvailableMemoryBytes (JAR) and
+line_solver … memory_guard.get_available_memory_bytes (Python native).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_transient">
+<span class="sig-name descname"><span class="pre">dtmc_transient</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">steps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_transient" title="Link to this definition"></a></dt>
+<dd><p>PI_T = DTMC_TRANSIENT(P, PI0, STEPS)</p>
+<p>Transient distribution of a DTMC with transition matrix P, i.e. the rows
+PI(k) = PI0*P^k for k = 0,…,STEPS. Twin of the Python api.mc.dtmc_transient.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_solve_reducible">
+<span class="sig-name descname"><span class="pre">dtmc_solve_reducible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">pin</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_solve_reducible" title="Link to this definition"></a></dt>
+<dd><p>[PI,PIS,PI0,SCC,ISREC,PL,PIL] = DTMC_SOLVE_REDUCIBLE(P, PIN, OPTIONS)</p>
+<p>Estimate limiting distribution for a DTMC P that may have reducible
+components</p>
+<p>Input:
+P: dtmc transition matrix
+pin: initial vector, to be set to [] if not available
+options: struct where options.tol sets the tolerance</p>
+<p>Output:
+pi: - For an ergodic DTMC, this is the unique limiting distribution.</p>
+<blockquote>
+<div><ul class="simple">
+<li><dl class="simple">
+<dt>For a reducible DTMC:</dt><dd><ul>
+<li><p>if there is a single transient SCC then this
+is assumed to be the starting state with uniform probability
+across its states.</p></li>
+<li><p>if there are multiple transient SCCs then pi is the average
+of the limiting distributions in pis</p></li>
+</ul>
+</dd>
+</dl>
+</li>
+</ul>
+</div></blockquote>
+<p>pis: limiting distribution given initialization pi0 in a single SCC
+pi0: start vector of the lumped DTMC for each row of pis. For ergodic</p>
+<blockquote>
+<div><p>DTMCs, this is the empty vector.</p>
+</div></blockquote>
+<p>scc: mapping of state of P to SCCs
+isrec: element i is true if SCC i is recurrent or false otherwise
+Pl: lumped DTMC where each SCC is replaced by a single state
+pil: limiting distribution of the lumped DTMC</p>
+<p>WARNING: the script does not consider explicitly periodic SCCs</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dtmc_hitting_time">
+<span class="sig-name descname"><span class="pre">dtmc_hitting_time</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">targetStates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dtmc_hitting_time" title="Link to this definition"></a></dt>
+<dd><p>H = DTMC_HITTING_TIME(P, TARGETSTATES)</p>
+<p>Mean number of steps to reach any state in TARGETSTATES from each state of a
+DTMC with transition matrix P. Target states have zero hitting time; the
+others solve (I - P_NT) h_NT = 1 over the non-target block. Twin of the
+Python api.mc.dtmc_hitting_time; TARGETSTATES is 1-based here and 0-based
+there, as elsewhere between the two codebases.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_uniformization">
+<span class="sig-name descname"><span class="pre">ctmc_uniformization</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_uniformization" title="Link to this definition"></a></dt>
+<dd><p>[PI,KMAX]=CTMC_UNIFORMIZATION(PI0,Q,T,TOL,MAXITER)</p>
+<p>MAXITER caps the Poisson series truncation depth; pass a nonpositive
+value (or omit it) to size it adaptively as max(100, q*t+10*sqrt(q*t)+20).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_transient_sens">
+<span class="sig-name descname"><span class="pre">ctmc_transient_sens</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">dQ</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">t0</span></em>, <em class="sig-param"><span class="pre">t1</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_transient_sens" title="Link to this definition"></a></dt>
+<dd><p>[DPI, PI, T] = CTMC_TRANSIENT_SENS(Q, DQ, PI0, T0, T1)</p>
+<p>Sensitivity of the transient distribution of a CTMC to a scalar parameter
+theta, given the generator Q and its derivative DQ = dQ/dtheta.</p>
+<p>Differentiating the forward equations d pi(t)/dt = pi(t) Q with respect to
+theta, and assuming the initial vector does not depend on theta, gives</p>
+<blockquote>
+<div><p>d/dt (dpi(t)/dtheta) = (dpi(t)/dtheta) Q + pi(t) (dQ/dtheta),
+dpi(0)/dtheta = 0,</p>
+</div></blockquote>
+<p>i.e. Trivedi and Bobbio (2017), Eq. (9.82). The state and its sensitivity
+are integrated as one augmented system of size 2n, since the sensitivity
+equation is driven by pi(t) and the two cannot be advanced separately.</p>
+<p>&#64;param Q Generator matrix (n x n)
+&#64;param dQ Derivative of the generator with respect to theta (n x n)
+&#64;param pi0 Initial distribution (1 x n); uniform if empty
+&#64;param t0 Initial time; 0 if omitted
+&#64;param t1 Final time
+&#64;return dpi Sensitivity of the distribution at each time point (length(T) x n)
+&#64;return pi Distribution at each time point (length(T) x n)
+&#64;return t Column vector of time points</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_timeaverage">
+<span class="sig-name descname"><span class="pre">ctmc_timeaverage</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_timeaverage" title="Link to this definition"></a></dt>
+<dd><p>[PITIMEAVG,PIEXIT,KMAX]=CTMC_TIMEAVERAGE(PI0,Q,T,TOL,MAXITER)</p>
+<p>Time-averaged transient distribution of a CTMC with generator Q over [0,T],
+starting from the (arbitrary) initial distribution PI0, via Jensen’s
+uniformization. Companion of CTMC_UNIFORMIZATION, which returns only the
+endpoint PI0*exp(Q*T); this function additionally returns the time average</p>
+<blockquote>
+<div><p>PITIMEAVG = PI0 * (1/T) * int_0^T exp(Q*tau) d(tau)</p>
+</div></blockquote>
+<p>as well as the endpoint PIEXIT = PI0*exp(Q*T) (computed from the same series).
+Both are obtained without forming any dense matrix exponential.</p>
+<dl class="simple">
+<dt>Uniformization: with q = 1.1*max|diag(Q)| and P = I + Q/q (row-stochastic),</dt><dd><p>PI0*exp(Q*T)            = sum_j w_j(qT) * (PI0*P^j)
+PI0*int_0^T exp(Q*tau) = (1/q) * sum_j (1 - W_j(qT)) * (PI0*P^j)</p>
+</dd>
+</dl>
+<p>where w_j and W_j are the Poisson(qT) PMF and CDF. The time average divides
+the integral by T (equivalently the integral sum by q*T).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_takahashi">
+<span class="sig-name descname"><span class="pre">ctmc_takahashi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">MS</span></em>, <em class="sig-param"><span class="pre">numSteps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_takahashi" title="Link to this definition"></a></dt>
+<dd><p>CTMC_TAKAHASHI - Takahashi’s aggregation-disaggregation method
+[p,p_1,pcourt,Qperm,eps,epsMAX] = CTMC_TAKAHASHI(Q,MS,numSteps)
+– Input
+Q       : infinitesimal generator matrix
+MS      : cell array where MS{i} is the set of rows of Q in macrostate i
+numSteps: number of iterative steps
+– Output
+p       : estimated steady-state probability vector
+p_1     :
+pcourt  : steady-state probability vector estimated by ctmc_courtois
+Qperm   : permuted Q matrix w.r.t MS as returned by ctmc_courtois
+eps     : NCD index as returned by ctmc_courtois
+epsMAX  : max acceptable value for eps (otherwise Q is not NCD)
+– Remarks
+* The initial approximate solutions is obtained by calling CTMC_COURTOIS(Q,MS)
+* No convergence stop criterion is currently implented</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_accumulated">
+<span class="sig-name descname"><span class="pre">ctmc_accumulated</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_accumulated" title="Link to this definition"></a></dt>
+<dd><p>[L,PIT,KMAX]=CTMC_ACCUMULATED(PI0,Q,T,TOL,MAXITER)</p>
+<p>Accumulated state occupancy of a CTMC with generator Q over [0,T], starting
+from the initial distribution PI0, by uniformisation (Reibman and Trivedi
+1989; Haverkort 1998, sec. 15.2.4):</p>
+<blockquote>
+<div><p>L(T) = int_0^T PI0*exp(Q*s) ds,</p>
+</div></blockquote>
+<p>so that L(T)*r is the expected reward E[int_0^T r(X(s)) ds] accumulated by
+a rate-reward vector r, and L(T)*r/T its time average (with r the indicator
+of the up states, the interval availability). L(T)_i is the expected time
+spent in state i during [0,T], and sum(L(T)) = T.</p>
+<p>T may be a scalar or a vector of nondecreasing nonnegative time points; row
+k of L is L(T(k)) and row k of PIT is the transient distribution
+PI0*exp(Q*T(k)). The rows are marched one interval at a time through</p>
+<blockquote>
+<div><p>L(t1+t2) = L(t1) + int_0^t2 PI(t1)*exp(Q*s) ds,   PI(t1) = PI0*exp(Q*t1),</p>
+</div></blockquote>
+<p>each interval starting from the endpoint of the previous one.</p>
+<dl class="simple">
+<dt>Series: with q = 1.1*max|diag(Q)| and P = I + Q/q (as CTMC_UNIFORMIZATION),</dt><dd><p>int_0^h v*exp(Q*s) ds = (1/q) * sum_j (1 - W_j(q*h)) * (v*P^j),</p>
+</dd>
+</dl>
+<p>where W_j is the Poisson(q*h) CDF. The series is truncated at the first K for
+which both the Poisson right tail 1-W_K and the relative mass left out of the
+integral, (q*h - sum_{j&lt;=K} (1-W_j))/(q*h), are at most TOL; the second
+condition is the one that binds for small q*h, where the integral weights
+1-W_j are themselves of the order of the tail. An interval with q*h &gt; 500 is
+split into equal segments below that bound, the same split as
+CTMC_UNIFORMIZATION and CTMC_TIMEAVERAGE, so exp(-q*h) never underflows.</p>
+<p>Defaults: TOL=1e-12, MAXITER=max(100,ceil(q*h+10*sqrt(q*h)+20)) per segment
+(the CTMC_UNIFORMIZATION rule); MAXITER caps K. KMAX is the largest K used.
+A generator with no transitions gives L(T) = T*PI0. Each segment endpoint is
+rescaled to the mass of its starting vector, the generator conserving mass,
+so the at most TOL lost to truncation does not compound across segments.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_ssg_reachability">
+<span class="sig-name descname"><span class="pre">ctmc_ssg_reachability</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_ssg_reachability" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_state_space_logsize">
+<span class="sig-name descname"><span class="pre">ctmc_state_space_logsize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_state_space_logsize" title="Link to this definition"></a></dt>
+<dd><p>LOGNSTATES = CTMC_STATE_SPACE_LOGSIZE(SN, OPTIONS)</p>
+<p>Worst-case log-size of the CTMC state space induced by SN. The estimate is
+the product of six factors, summed in log space:</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><p>job placements: stars-and-bars C(n_k+M-1,M-1) per class, over the
+stations that do NOT keep an ordered buffer, with open classes
+holding AT MOST cutoff jobs over the non-Source stations, and a closed
+chain whose jobs switch class counted as ONE population unit over its
+(station, class) pairs;</p></li>
+<li><p>buffer orderings: a station outside the share family keeps the CLASS
+SEQUENCE of the jobs it holds, so with K&gt;1 classes each occupancy
+vector is as many states as its sequences. Bounded by the number of
+sequences of length at most sum(n_k) over K symbols, once per such
+station;</p></li>
+<li><p>service phases: the phase configurations of the jobs in service,
+C(s+P-1,P-1) for s jobs served over P phases, and the carried phase of a
+MAP service at a FCFS station, weighted INTO the placement count of
+factors 1-2 (a station’s phases ride with the jobs placed there); only
+the arrival phase of a Source stays a separate factor;</p></li>
+<li><p>routing state: one pointer over the outgoing links per (node,class)
+using RROBIN, and one position in the weighted cycle (sum of the
+rounded weights) per (node,class) using WRROBIN;</p></li>
+<li><p>cache content: the ordered items held by each Cache node; its in-transit
+job slot is summed with the placements, taking a closed job out of its chain;</p></li>
+<li><p>fork-join tags: the sibling groups in progress at the branch stations of
+an open or quorum fork-join section (ctmc_fj_tag_logsize).</p></li>
+</ol>
+</div></blockquote>
+<p>This is the quantity fed to CTMC_MEMORY_GATE. It is exposed separately so
+that SolverAUTO can screen CTMC out of a candidate ranking without building
+the chain; see SolverCTMC.isStateSpaceTractable.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_ssg">
+<span class="sig-name descname"><span class="pre">ctmc_ssg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_ssg" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_stochcomp">
+<span class="sig-name descname"><span class="pre">ctmc_stochcomp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">I</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_stochcomp" title="Link to this definition"></a></dt>
+<dd><p>[S,Q11,Q12,Q21,Q22,T,X] = CTMC_STOCHCOMP(Q,I)</p>
+<p>Stochastic complement S = Q11 + Q12*(-Q22)^{-1}*Q21 of the generator Q on the
+kept states I, with T = Q12*(-Q22)^{-1}*Q21.</p>
+<p>X = (-Q22)^{-1}*Q21 is the EXIT-PROBABILITY MATRIX of the eliminated states:
+X(i,j) is the probability that the chain, started in the i-th eliminated
+state, first re-enters the kept set at I(j). Its rows sum to one only when
+every eliminated state is certain to leave the eliminated set.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_solve_reducible">
+<span class="sig-name descname"><span class="pre">ctmc_solve_reducible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_solve_reducible" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_simulate">
+<span class="sig-name descname"><span class="pre">ctmc_simulate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_simulate" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_sens">
+<span class="sig-name descname"><span class="pre">ctmc_sens</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">dQ</span></em>, <em class="sig-param"><span class="pre">pi</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_sens" title="Link to this definition"></a></dt>
+<dd><p>DPI = CTMC_SENS(Q, DQ, PI)</p>
+<p>Sensitivity of the steady-state distribution of a CTMC to a scalar
+parameter theta, given the generator Q, its derivative DQ = dQ/dtheta, and
+the steady-state vector PI.</p>
+<p>Differentiating the balance equations pi*Q = 0 and pi*e = 1 with respect to
+theta gives the linear system</p>
+<blockquote>
+<div><p>(dpi/dtheta) * Q = -pi * (dQ/dtheta),   sum_i dpi_i/dtheta = 0,</p>
+</div></blockquote>
+<p>i.e. Trivedi and Bobbio (2017), Eq. (9.81). The system has the same
+coefficient matrix as the steady-state solve itself, so obtaining a
+sensitivity costs one extra solve against a matrix that is already
+assembled. The normalization replaces one column of the singular Q, exactly
+as in the steady-state solve.</p>
+<p>&#64;param Q Generator matrix (n x n)
+&#64;param dQ Derivative of the generator with respect to theta (n x n)
+&#64;param pi Steady-state distribution (1 x n); computed if omitted
+&#64;return dpi Derivative of the steady-state distribution (1 x n)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_saddlepoint">
+<span class="sig-name descname"><span class="pre">ctmc_saddlepoint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">pi0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_saddlepoint" title="Link to this definition"></a></dt>
+<dd><p>[P, LOGP, THETA, INFO] = CTMC_SADDLEPOINT(D0, D1, T, K, METHOD, PI0)</p>
+<p>Saddlepoint approximation of Pr{N(t)=k}, the probability that the counting
+process of the Markovian arrival process (D0,D1) records exactly k events
+in (0,t], starting from the phase distribution PI0. Throughout, K is the
+number of phases and k the event count.</p>
+<p>The counting generating function of a MAP is the matrix exponential</p>
+<blockquote>
+<div><p>sum_{k&gt;=0} P(k,t) z^k = exp(t*(D0 + z*D1)),</p>
+</div></blockquote>
+<p>where P(k,t) is the (i,j) probability of k events and phase j at time t. Its
+cumulant generating function is therefore</p>
+<blockquote>
+<div><p>eta(theta) = spectral abscissa of A(theta) = D0 + exp(theta)*D1,</p>
+</div></blockquote>
+<p>the Perron root of an irreducible Metzler matrix, which is real, simple and
+strictly convex in theta with eta(0)=0 and eta’(0)=lambda, the arrival rate.
+Inverting the generating function by the method of steepest descent gives
+Daniels (1954),</p>
+<blockquote>
+<div><p>Pr{N(t)=k} ~ g(theta*) * exp(t*eta(theta*) - k*theta*) / sqrt(2*pi*t*eta’’(theta*)),</p>
+</div></blockquote>
+<p>where the saddle theta* solves eta’(theta*) = k/t and g is the amplitude of
+the Perron projection, g(theta) = (pi0*v(theta))*(u(theta)*1) with u,v the
+left and right Perron vectors normalised by u*v = 1.</p>
+<p>THE EXPANSION PARAMETER IS K2 = t*eta’’(theta*), THE VARIANCE OF THE COUNT,
+not its mean and not t. Measured across the process family, the two error
+laws are</p>
+<blockquote>
+<div><p>err(‘daniels’)  = 0.083 / K2,      err(‘daniels2’) = 0.017 / K2^2,</p>
+</div></blockquote>
+<p>with the constants flat to two digits over Erlang orders 1..8 and horizons
+10..160. For a renewal Erlang(r) the count variance rate is lambda/r, so
+K2 = lambda*t/r and an Erlang-4 at t=50 is as accurate as a Poisson at
+t=12.5: low variability SHRINKS the parameter, it does not break the method.
+Below K2 = 5 the expansion is outside its regime and the call warns; INFO.K2
+carries the value per point.</p>
+<p>The approximation therefore IMPROVES with the horizon, which is where the
+block-by-block expansions of exp(t*X) lose their digits to cancellation, and
+it keeps relative accuracy on probabilities far below the double-precision
+floor when read through LOGP. Its cost is one eigenproblem of order K per
+Newton step and is independent of both t and k.</p>
+<p>This is an asymptotic method, not a quadrature: use it for rare-event and
+large-deviation coefficients, where k/t is away from lambda or where the
+probability underflows. For the bulk of the transient distribution, i.e.
+every block k=0..N-1 at once at moderate t, uniformization
+(CTMC_UNIFORMIZATION, CTMC_FOXGLYNN) is both exact and faster.</p>
+<dl class="simple">
+<dt>&#64;param D0 Generator of the phase process with the counted transitions</dt><dd><p>removed (K x K). May instead be a MAP cell {D0,D1}, in which case the
+remaining arguments shift left by one.</p>
+</dd>
+<dt>&#64;param D1 Rates of the counted transitions (K x K, nonnegative). D0+D1 must</dt><dd><p>be an irreducible generator.</p>
+</dd>
+</dl>
+<p>&#64;param t Time horizon; scalar, or an array broadcast against the count
+&#64;param k Event count, a nonnegative integer; scalar, or an array broadcast</p>
+<blockquote>
+<div><p>against the horizon</p>
+</div></blockquote>
+<dl class="simple">
+<dt>&#64;param method ‘daniels2’ (default) second-order saddlepoint, the Daniels</dt><dd><p>bracket plus the amplitude’s own curvature along the contour, error
+O(1/K2^2); ‘daniels’ is the first-order form with the Perron
+amplitude, error O(1/K2); ‘plain’ is the bare first-order form with
+the amplitude set to 1</p>
+</dd>
+<dt>&#64;param pi0 Initial phase distribution (1 x K); the stationary distribution</dt><dd><p>of D0+D1 if empty or omitted</p>
+</dd>
+</dl>
+<p>&#64;return p Approximation of Pr{N(t)=k}, of the broadcast size of t and k
+&#64;return logp Its natural logarithm, evaluated without forming P, so that it</p>
+<blockquote>
+<div><p>stays accurate below the smallest positive double</p>
+</div></blockquote>
+<dl class="simple">
+<dt>&#64;return theta The saddle theta*, -Inf where k=0, the one point at which it</dt><dd><p>runs off to minus infinity</p>
+</dd>
+<dt>&#64;return info Struct with the per-point fields eta, deta, d2eta, d3eta,</dt><dd><p>d4eta, ampl (the Perron amplitude g), corr (the bracket multiplying
+the leading term), k2 (t*eta’’(theta*), the expansion parameter –
+read this to know how far the answer can be trusted), iter (Newton
+steps), exact (true where the value
+was computed exactly rather than approximated), and the scalar
+field lambda (the stationary event rate eta’(0))</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<dl class="simple">
+<dt>MAP = {[-1 0.2 0.1; 0.05 -2 0.3; 0.1 0.1 -0.9], …</dt><dd><p>[0.4 0.2 0.1; 0.5 0.15 1.0; 0.3 0.2 0.2]};</p>
+</dd>
+</dl>
+<p>p = ctmc_saddlepoint(MAP, 200, 66)                   % one coefficient
+[p, logp] = ctmc_saddlepoint(MAP, 1e6, 330298);      % logp = -1.95e5
+p = ctmc_saddlepoint(MAP, 100, 120:140)              % a stretch of counts
+[p, ~, ~, info] = ctmc_saddlepoint(MAP, 40, 34);     % info.k2 = 36.06</p>
+<p>Measured relative error on that MAP, against Pr{N(t)=k} read off the block
+chain by dense expm (independently cross-checked against uniformization
+summed from n=0):</p>
+<blockquote>
+<div><blockquote>
+<div><blockquote>
+<div><p>t     k      K2    Pr{N(t)=k}    daniels    daniels2   plain</p>
+</div></blockquote>
+<p>20    26    27.2    1.109e-02     3.1e-03    6.0e-06    5.0e-03</p>
+</div></blockquote>
+<p>100   132   137.8    9.749e-07     6.1e-04    2.4e-07    2.7e-03
+200    66    71.4    5.354e-19     1.1e-03    6.2e-07    1.1e-02
+500   165   178.6    1.316e-44     4.6e-04    1.0e-07    1.1e-02
+500   660   688.8    2.984e-25     1.2e-04    9.6e-09    2.2e-03</p>
+</div></blockquote>
+<p>The three columns are the three regimes of the expansion: ‘plain’ carries an
+amplitude error that does not vanish, ‘daniels’ is O(1/K2), ‘daniels2’ is
+O(1/K2^2). Over the point processes and horizons of LINE’s own transient
+examples (MAP, MMPP2, Erlang, APH and Exp sources at t = 5..1000; 25 cases,
+222 sampled counts at k/lambda*t in [0.15, 2.5]), ‘daniels2’ was never worse
+than ‘daniels’ at any point, and better by one to three orders almost
+everywhere. Where both fail is small K2, and there they fail together: the
+second-order correction goes nonpositive, the call falls back to first order
+and warns.</p>
+<p>ATTRIBUTION. The first-order form is Daniels (1954). The AMPLITUDE g and the
+whole ‘daniels2’ bracket are NOT a rederivation: they are Jensen, “Saddlepoint
+Expansions for Sums of Markov Dependent Variables on a Continuous State
+Space”, Probab. Th. Rel. Fields 89, 1991, Eq. (4.4) with the coefficients on
+p.191. His gamma_0(s) = (sum_i c_i)(sum_i r_i P(Y_0=i)) is exactly g, under
+his own normalisation sum_i r_i c_i = 1; expanding his
+alpha_0 + (1/n){-alpha_3/2 + alpha_4/8 - 5*alpha_5/24} reproduces
+g*(1 + lam4/8 - 5*lam3^2/24) - g’’/(2*K2) + g’<a href="#id7"><span class="problematic" id="id8">*</span></a>K3/(2*K2^2) term for term, and
+his Theorem 4.1 gives the O(n^-2) error this file measures as 0.017/K2^2.
+Jensen works with discrete-n sums over a Markov chain; the continuous-time MAP
+counting process here is that result transcribed, n -&gt; t and the kernel
+eigenvalue -&gt; the Perron root of D0+exp(theta)*D1. He also states the reason
+the amplitude cannot be dropped (p.183): the large-deviation limit discards
+any factor of order one, but a local approximation must carry the projection
+onto the eigenspace, not just the maximal eigenvalue.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_rand">
+<span class="sig-name descname"><span class="pre">ctmc_rand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_rand" title="Link to this definition"></a></dt>
+<dd><p>Q=CTMC_RAND(N)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_time">
+<span class="sig-name descname"><span class="pre">ctmc_passage_time</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">tset</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_time" title="Link to this definition"></a></dt>
+<dd><p>[F, f, OUT] = CTMC_PASSAGE_TIME(Q, PI0, TARGET, TSET, OPTIONS)</p>
+<p>Cumulative distribution F and density f of the first passage time from the
+initial law PI0 into the target state set, on the grid TSET.</p>
+<blockquote>
+<div><p>F(t) = 1 - alpha exp(St) 1        f(t) = alpha exp(St) s0</p>
+</div></blockquote>
+<dl class="simple">
+<dt>OPTIONS.method selects the route:</dt><dd><dl class="simple">
+<dt>‘expm’ (default)  exact, one matrix exponential reused along a uniform</dt><dd><p>grid, in the manner of the CTMC response-time getters</p>
+</dd>
+<dt>‘lt’              the transform of Eqs. 1-2 inverted through api/lti;</dt><dd><p>OPTIONS.lti_method picks the inverter (‘euler’ default)</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>‘lt’ exists for chains whose non-target block is too large for a dense
+exp(St), not because it needs fewer time points: see CTMC_PASSAGE_LST. On a
+small chain ‘expm’ is both faster and more accurate, which is why it is the
+default.</p>
+<p>OUT carries .atom (the mass of PI0 already inside the target, i.e. F(0)),
+.alpha, .S, .s0 and .keep.</p>
+<p>Reference: P. G. Harrison and W. J. Knottenbelt, “Passage Time Distributions
+in Large Markov Chains”, 2002.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_taboo_moments">
+<span class="sig-name descname"><span class="pre">ctmc_passage_taboo_moments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">taboo</span></em>, <em class="sig-param"><span class="pre">nmax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_taboo_moments" title="Link to this definition"></a></dt>
+<dd><p>[MALL, M, PB] = CTMC_PASSAGE_TABOO_MOMENTS(Q, PI0, TARGET, TABOO, NMAX)</p>
+<p>Moments of order 1..NMAX of the first passage time into the TARGET set B,
+CONDITIONAL on entering B before the TABOO set C:</p>
+<blockquote>
+<div><p>E[T^k | B before C] = k! alpha (-S)^{-(k+1)} s_B / Pr{B before C}</p>
+</div></blockquote>
+<p>evaluated as (-S) y_k = k y_(k-1) from y_0 = pB, one sparse solve per order,
+with S, pB and the partition of CTMC_PASSAGE_TABOO.</p>
+<p>MALL is (nstates x NMAX), one row per starting state: zero on B and NaN where
+B cannot be entered before C, since the conditional moment is then undefined.
+M is the moment vector for the initial law PI0 (NaN if B is never entered
+first). PB is the (nstates x 1) probability of entering B before C.</p>
+<p>With an empty TABOO and B entered surely, the moments equal those of
+CTMC_PASSAGE_MOMENTS.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_taboo">
+<span class="sig-name descname"><span class="pre">ctmc_passage_taboo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">taboo</span></em>, <em class="sig-param"><span class="pre">tset</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_taboo" title="Link to this definition"></a></dt>
+<dd><p>[F, f, OUT] = CTMC_PASSAGE_TABOO(Q, PI0, TARGET, TABOO, TSET, OPTIONS)</p>
+<p>First passage into the TARGET state set B under a TABOO state set C: the
+passage is completed by entering B and is lost for good by entering C first.
+F is the DEFECTIVE distribution</p>
+<blockquote>
+<div><dl class="simple">
+<dt>F(t) = Pr{ B is entered by time t, and C is not entered before B }</dt><dd><p>= atom + alpha (-S)^{-1} (I - exp(St)) s_B</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>on the grid TSET, and f its density alpha exp(St) s_B. F tends to the reach
+probability OUT.reachprob &lt; 1 rather than to one. In temporal-logic terms this
+is the time-bounded until Pr{ not C  U&lt;=t  B }.</p>
+<p>The chain is cut into four parts: B and C, made absorbing; the states N that
+can reach neither, also absorbing, since they can only hold the passage up
+forever; and the transient states K, on which S = Q(K,K) is nonsingular by
+construction. A state in both B and C counts as B: entering it completes the
+passage.</p>
+<p>The ultimate probabilities come from the exit-probability matrix of the
+stochastic complement onto B, C and N (CTMC_STOCHCOMP, output X), so they
+are one linear solve and need no time grid.</p>
+<p>PI0 may be empty, in which case the conditional stationary law on the
+complement of B is used, as in CTMC_PASSAGE_PH. TSET may be empty, in which
+case only OUT is computed. An Inf entry of TSET returns OUT.reachprob and a
+negative one returns zero. TARGET and TABOO are 1-based here and 0-based in
+the Java, Python and C++ twins.</p>
+<p>OPTIONS.method is ‘expm’ (default) or ‘lt’ as in CTMC_PASSAGE_TIME, and
+OPTIONS.lti_method selects the inverter of ‘lt’.</p>
+<p>OUT carries .atom (mass of PI0 already in B, i.e. F(0)), .reachprob and
+.tabooprob (probability of entering B, resp. C, first), .pB and .pC (the same
+per starting state, n x 1), .alpha, .S, .sB, .sC, .keep (the rows of S as
+state indices), .target, .taboo and .method.</p>
+<p>With an empty TABOO, F equals the CDF of CTMC_PASSAGE_TIME.</p>
+<p>Reference: C. Baier, B. Haverkort, H. Hermanns, J.-P. Katoen, “Model-checking
+algorithms for continuous-time Markov chains”, IEEE TSE 29(6), 2003.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_ph">
+<span class="sig-name descname"><span class="pre">ctmc_passage_ph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_ph" title="Link to this definition"></a></dt>
+<dd><p>[ALPHA, S, S0, KEEP, ATOM] = CTMC_PASSAGE_PH(Q, PI0, TARGET)</p>
+<p>Phase-type representation of the first passage time from the initial law PI0
+into the target state set TARGET, in the CTMC with generator Q.</p>
+<p>This is the primitive behind the whole ctmc_passage_* family. With A the
+complement of TARGET,</p>
+<blockquote>
+<div><p>S     = Q(A,A)          sub-generator: the passage has not completed
+s0    = -S*1  (= Q(A,TARGET)*1)   exit vector
+alpha = PI0(A)          UNNORMALIZED, see below
+atom  = sum(PI0(TARGET))</p>
+</div></blockquote>
+<p>so that L(s) = alpha (sI - S)^{-1} s0 + atom and F(t) = 1 - alpha exp(St) 1.
+Compare Eqs. 1-2 of P. G. Harrison and W. J. Knottenbelt, “Passage Time
+Distributions in Large Markov Chains”, 2002, which write the same system as
+n linear equations with L_i = 1 on the target.</p>
+<p>ALPHA IS DELIBERATELY NOT NORMALIZED. Its mass is 1 - ATOM; the missing mass
+is the ATOM AT ZERO carried by initial states already in the target set. A
+caller that normalizes alpha and forgets the atom reports F(0) = 0 for a
+passage that has already completed with probability ATOM.</p>
+<p>PI0 may be empty, in which case the conditional stationary law on A is used.
+TARGET is 1-based here and 0-based in the Java, Python and C++ twins.</p>
+<p>KEEP maps the rows of S back to state indices of Q.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_moments">
+<span class="sig-name descname"><span class="pre">ctmc_passage_moments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">nmax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_moments" title="Link to this definition"></a></dt>
+<dd><p>[MALL, M] = CTMC_PASSAGE_MOMENTS(Q, PI0, TARGET, NMAX)</p>
+<p>Moments of order 1..NMAX of the first passage time into the target state
+set. MALL is (nstates x NMAX): row i is the moment vector for a passage
+STARTED IN STATE i, zero on target states and Inf where the target cannot be
+reached. M is the (1 x NMAX) moment vector for the initial law PI0.</p>
+<p>This is Eq. 3 of P. G. Harrison and W. J. Knottenbelt, “Passage Time
+Distributions in Large Markov Chains”, 2002,</p>
+<blockquote>
+<div><p>-q_ii M_i(n) = sum_{k not in target} q_ik M_k(n) + n M_i(n-1)</p>
+</div></blockquote>
+<p>i.e. (-S) M(n) = n M(n-1) with M(0) = 1, solved once per order: NMAX sparse
+solves and no transform inversion at all. The equivalent closed form is
+n! alpha (-S)^{-n} 1, which is NOT how it is evaluated here – forming the
+inverse of the sub-generator destroys the sparsity the recursion preserves.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_passage_lst">
+<span class="sig-name descname"><span class="pre">ctmc_passage_lst</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_passage_lst" title="Link to this definition"></a></dt>
+<dd><p>L = CTMC_PASSAGE_LST(Q, PI0, TARGET, S)</p>
+<p>Laplace-Stieltjes transform of the first passage time from PI0 into the
+target state set, evaluated at the (possibly complex) points S.</p>
+<blockquote>
+<div><p>L(s) = alpha (sI - S)^{-1} s0 + atom</p>
+</div></blockquote>
+<p>which is Eqs. 1-2 of P. G. Harrison and W. J. Knottenbelt, “Passage Time
+Distributions in Large Markov Chains”, 2002: one linear system per value of
+s, of the size of the non-target block.</p>
+<p>ONE SPARSE SOLVE PER s, NOT PER (s,t) PAIR. The saving over a dense matrix
+exponential is that the solves are sparse, so this route reaches chains a
+dense expm cannot hold. It is NOT a saving in the number of time points:
+every Abate-Whitt inverter places its nodes at s = beta/t, so a grid of T
+points costs T*|beta| solves. On a small chain ctmc_passage_time’s default
+‘expm’ route is faster.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_memory_gate">
+<span class="sig-name descname"><span class="pre">ctmc_memory_gate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">logNstates</span></em>, <em class="sig-param"><span class="pre">force</span></em>, <em class="sig-param"><span class="pre">verbose</span></em>, <em class="sig-param"><span class="pre">safetyFraction</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_memory_gate" title="Link to this definition"></a></dt>
+<dd><p>CTMC_MEMORY_GATE  Hardware-aware, profiling-calibrated CTMC memory pre-gate.</p>
+<p>[ok,msg] = ctmc_memory_gate(logNstates, force, verbose, safetyFraction)</p>
+<p>Decides whether a CTMC steady-state solve of a state space of worst-case
+size exp(logNstates) is safe on the current host. The budget is a fraction
+of the memory actually available (see lineGetAvailableMemory); the per-state
+cost is calibrated by profiling the local sparse LU once and caching the
+fitted power law per machine in tempdir.</p>
+<p>ok is false only when the predicted peak footprint exceeds the budget and
+force is not set. This replaces the historical hard-coded threshold.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_solve_reducible_blkdecomp">
+<span class="sig-name descname"><span class="pre">ctmc_solve_reducible_blkdecomp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">pin</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_solve_reducible_blkdecomp" title="Link to this definition"></a></dt>
+<dd><p>[PI,PIS,PI0,SCC,ISREC] = CTMC_SOLVE_REDUCIBLE_BLKDECOMP(Q, PIN, OPTIONS)</p>
+<p>Compute limiting distribution for a CTMC with reducible generator Q
+using direct block decomposition on the generator matrix.</p>
+<dl class="simple">
+<dt>Algorithm:</dt><dd><ol class="arabic simple">
+<li><p>Decompose states into transient and recurrent classes via SCC</p></li>
+<li><p>For transient states: solve sojourn * Q_tt = -p0_t for expected sojourn</p></li>
+<li><p>Compute hitting probabilities: hit = sojourn * Q_ta + p0_r</p></li>
+<li><p>For each recurrent class: solve pi_c * Q_cc = 0, scale by hitting prob</p></li>
+</ol>
+</dd>
+</dl>
+<p>Input:
+Q:       infinitesimal generator matrix
+pin:     initial distribution vector, set to [] if not available
+options: struct where options.tol sets the tolerance</p>
+<p>Output:
+pi:    limiting distribution (1 x N)</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>For an ergodic CTMC, this is the unique limiting distribution.</p></li>
+<li><dl class="simple">
+<dt>For a reducible CTMC:</dt><dd><ul>
+<li><p>if PIN is supplied, this is the exact limiting distribution
+for that initial vector: each recurrent class (BSCC) carries
+its absorption probability from PIN and every transient state
+carries zero.</p></li>
+<li><p>otherwise, if there is a single transient SCC then this is the
+limiting distribution when starting uniformly within it, and
+failing that pi is the weighted average of pis rows.</p></li>
+</ul>
+</dd>
+</dl>
+</li>
+</ul>
+</div></blockquote>
+<p>pis:   limiting distribution given initialization in a single SCC (numSCC x N)
+pi0:   starting distribution for each row of pis (numSCC x N), so PIN is the</p>
+<blockquote>
+<div><p>vector the caller supplies and PI0 the ones this routine builds</p>
+</div></blockquote>
+<p>scc:   mapping of each state of Q to its SCC index
+isrec: element i is true if SCC i is recurrent</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_makeinfgen">
+<span class="sig-name descname"><span class="pre">ctmc_makeinfgen</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_makeinfgen" title="Link to this definition"></a></dt>
+<dd><p>Q=CTMC_MAKEINFGEN(Q)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_kms">
+<span class="sig-name descname"><span class="pre">ctmc_kms</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">MS</span></em>, <em class="sig-param"><span class="pre">numSteps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_kms" title="Link to this definition"></a></dt>
+<dd><p>CTMC_KMS - Koury-McAllister-Stewart aggregation-disaggregation method
+[p,p_1,Qperm,eps,epsMAX,pcourt] = CTMC_KMS(Q,MS,numSteps)
+– Input
+Q       : infinitesimal generator matrix
+MS      : cell array where MS{i} is the set of rows of Q in macrostate i
+numSteps: number of iterative steps
+– Output
+p       : estimated steady-state probability vector
+p_1
+Qperm   : permuted Q matrix w.r.t MS as returned by ctmc_courtois
+eps     : NCD index as returned by ctmc_courtois
+epsMAX  : max acceptable value for eps (otherwise Q is not NCD)
+pcourt  : steady-state probability vector estimated by ctmc_courtois
+– Remarks
+* The initial approximate solutions is obtained by calling CTMC_COURTOIS(Q,MS)
+* No convergence stop criterion is currently implented</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_isfeasible">
+<span class="sig-name descname"><span class="pre">ctmc_isfeasible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_isfeasible" title="Link to this definition"></a></dt>
+<dd><p>BOOL = CTMC_ISFEASIBLE(Q, TOL)</p>
+<p>True when Q is a valid infinitesimal generator: square, non-negative
+off-diagonal entries, non-positive diagonal, and zero row sums, each up to
+TOL (default 1e-10). Twin of the Python api.mc.ctmc_isfeasible; note that
+dtmc_isfeasible instead returns a precision level rather than a flag.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_hitting_time">
+<span class="sig-name descname"><span class="pre">ctmc_hitting_time</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">targetStates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_hitting_time" title="Link to this definition"></a></dt>
+<dd><p>H = CTMC_HITTING_TIME(Q, TARGETSTATES)</p>
+<p>Mean time to reach any state in TARGETSTATES from each state of a CTMC with
+generator Q. Target states have zero hitting time; a state that cannot reach
+the set has an infinite one.</p>
+<p>Continuous-time twin of DTMC_HITTING_TIME, and the first-moment special case
+of CTMC_PASSAGE_MOMENTS: (-S) h = 1 on the non-target block, where
+DTMC_HITTING_TIME solves (I - P_NT) h = 1. TARGETSTATES is 1-based here and
+0-based in the Java, Python and C++ twins.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_gmres">
+<span class="sig-name descname"><span class="pre">ctmc_gmres</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">restart</span></em>, <em class="sig-param"><span class="pre">maxit</span></em>, <em class="sig-param"><span class="pre">x0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_gmres" title="Link to this definition"></a></dt>
+<dd><p>[X,FLAG,RELRES,ITER]=CTMC_GMRES(A,B,TOL,RESTART,MAXIT,X0)</p>
+<p>Solve the sparse nonsymmetric linear system A*x=b by restarted GMRES with an
+ILUT right preconditioner, falling back to a Jacobi preconditioner when the
+incomplete factorization breaks down. This is the iterative counterpart of the
+direct sparse solve used by CTMC_SOLVE, intended for generators whose LU
+fill-in exceeds available memory.</p>
+<p>Two preparation steps are not optional on a generator. Rows are equilibrated
+to unit max norm, so the O(1) normalization row does not mix with rows
+carrying rates of a different magnitude. The states are then reordered by
+reverse Cuthill-McKee: in the natural ordering of a birth-death chain the
+unpivoted elimination has growth factor (mu/lambda)^n, which overflows by a
+few thousand states, and a fill-reducing ordering rather than pivoting is what
+removes it.</p>
+<p>A is the already-assembled coefficient matrix; no CTMC-specific processing is
+performed here, so the same kernel serves the stochastic complementation and
+aggregation kernels.</p>
+<p>Defaults: TOL=1e-12, RESTART=min(n,50), MAXIT=ceil(n/RESTART), X0=ones(n,1)/n.
+TOL is a linear-solve residual and is therefore much tighter than the
+fixed-point tolerance options.iter_tol.</p>
+<p>FLAG follows the MATLAB GMRES convention: 0 converged, 1 iteration limit
+reached, 2 preconditioner ill-conditioned, 3 stagnation. Callers must check
+it and fall back to the direct solve when it is nonzero.</p>
+<p>ITER counts matrix-vector products with A, i.e. total inner iterations across
+all restart cycles, so that the four codebases report one comparable scalar.</p>
+<p>The recurrence is in the private GMRES_ITERATE rather than the built-in GMRES,
+which applies the preconditioner on the LEFT; see that function for what that
+costs on a generator.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_foxglynn">
+<span class="sig-name descname"><span class="pre">ctmc_foxglynn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_foxglynn" title="Link to this definition"></a></dt>
+<dd><p>[PI,LEFT,RIGHT,W]=CTMC_FOXGLYNN(PI0,Q,T,TOL,MAXITER)</p>
+<p>Transient distribution of the CTMC by uniformization, with Poisson weights
+and truncation points obtained by the Fox-Glynn algorithm, with Jansen’s
+correction to the right tail estimate. Neither exp(-q*t) nor (q*t)^k/k! is
+ever formed, so the method is free of overflow and underflow and needs no
+horizon splitting. MAXITER caps the right truncation point; pass a
+nonpositive value (or omit it) to leave it uncapped.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_fau">
+<span class="sig-name descname"><span class="pre">ctmc_fau</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">epsilon</span></em>, <em class="sig-param"><span class="pre">delta</span></em>, <em class="sig-param"><span class="pre">maxsteps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_fau" title="Link to this definition"></a></dt>
+<dd><p>[PIT,INFO]=CTMC_FAU(PI0,Q,T,EPSILON,DELTA,MAXSTEPS)</p>
+<p>Transient distribution of a CTMC at time T by fast adaptive uniformization.</p>
+<p>ADAPTIVE UNIFORMIZATION (van Moorsel and Sanders, 1994). Ordinary
+uniformization fixes one rate q &gt;= max_i <a href="#id15"><span class="problematic" id="id16">|q_ii|</span></a> over the WHOLE state space
+and mixes the powers of P = I + Q/q against a Poisson(q*t) law. Its cost is
+therefore set by the fastest state anywhere, including states that carry no
+probability at time t. Adaptive uniformization instead picks a rate per step
+from the states the iterate actually occupies,</p>
+<blockquote>
+<div><p>Lambda_n &gt;= max{ <a href="#id17"><span class="problematic" id="id18">|q_ii|</span></a> : i in supp(u^(n)) },  u^(n+1) = u^(n)(I + Q/Lambda_n),</p>
+</div></blockquote>
+<p>which keeps every entry of u^(n+1) nonnegative. The subordinating process is
+then no longer Poisson but the pure birth process N(t) with rates
+Lambda_0, Lambda_1, …, and</p>
+<blockquote>
+<div><p>pi(t) = sum_{n&gt;=0} P{N(t)=n} u^(n).</p>
+</div></blockquote>
+<p>FAST ADAPTIVE UNIFORMIZATION (Mateescu, Wolf, Didier and Henzinger, 2010)
+adds the second half: an entry of u^(n) below DELTA is dropped rather than
+propagated, so the support tracks the states of non-negligible occupancy
+instead of the reachable set. Dropping only removes nonnegative
+contributions, so PIT is a componentwise LOWER BOUND on the exact
+distribution. Nothing is renormalized anywhere, so the error is not
+estimated but MEASURED: the three approximations (the birth index truncated
+at K, the Poisson window of the weight computation, the DELTA threshold)
+each remove mass and none puts any back, whence</p>
+<blockquote>
+<div><p>0 &lt;= pi(t) - PIT  componentwise, and
+<a href="#id9"><span class="problematic" id="id10">|</span></a>pi(t) - PIT|_1 = sum(PI0) - sum(PIT) = INFO.errorBound.</p>
+</div></blockquote>
+<p>This is what replaces a blind population cutoff on an open model by a
+numerical one whose error is a returned quantity. It is a transient method:
+it produces no stationary distribution.</p>
+<p>THE BIRTH WEIGHTS ARE COMPUTED EXACTLY, not quadratured. The rates
+Lambda_0..Lambda_K generate a bidiagonal generator B on the birth index
+0..K plus one absorbing overflow index, and P{N(t)=n} is the transient
+distribution of that scalar chain, obtained by uniformizing it at
+Lstar = max_n Lambda_n and applying the shipped Fox-Glynn weights. Every
+entry of the uniformized bidiagonal kernel lies in [0,1], so there is no
+cancellation, and the mass reaching the overflow index IS the truncation
+error INFO.weightTail. The alternative found in most implementations,
+integrating the convolution
+b_n(s) = Lambda_{n-1} int_0^s b_{n-1}(v) exp(-Lambda_n (s-v)) dv
+on a time grid, carries a quadrature error that the reported bound would
+then have to absorb.</p>
+<p>THE SWEEP RUNS TWICE, and this is the one real cost of the exact weights.
+b_n(t) needs the rates up to n, which are not known before the sweep ends,
+while u^(n) is needed after them; storing every iterate would cost
+K * <a href="#id19"><span class="problematic" id="id20">|support|</span></a> doubles. The sweep is therefore replayed, and since it is
+deterministic the second pass reproduces the first rate for rate and drop
+for drop. Two sparse sweeps still beat ordinary uniformization whenever
+Lstar is well below max_i <a href="#id21"><span class="problematic" id="id22">|q_ii|</span></a> or the occupied support is well below n.</p>
+<p>STOPPING IS CERTIFIED, not heuristic. S_{K+1} = sum_{m&lt;=K} Exp(Lambda_m)
+dominates an Erlang(K+1, Lstar) stochastically, so
+P{N(t) &gt; K} = P{S_{K+1} &lt;= t} &lt;= P{Poisson(Lstar*t) &gt;= K+1}, bounded above
+by the Chernoff exponent of that Poisson tail. The sweep stops at the first
+K meeting EPSILON, which also shows that this method never takes more steps
+than uniformization at the largest rate it visited.</p>
+<p>– Input
+PI0      : initial distribution, 1xn
+Q        : infinitesimal generator, nxn (sparse is used as given)
+T        : time horizon, T &gt;= 0
+EPSILON  : birth-process truncation tolerance (default 1e-6)
+DELTA    : occupancy threshold below which a state is dropped (default 1e-12)
+MAXSTEPS : cap on birth steps; nonpositive for the default cap of 1e6</p>
+<p>– Output
+PIT  : 1xn defective distribution at time T, a lower bound on pi(T)
+INFO : struct with fields</p>
+<blockquote>
+<div><p>steps        number of birth steps K+1 actually taken
+lambdaMin    smallest adaptive rate used
+lambdaMax    largest adaptive rate used, the Lstar above
+uniformRate  max_i <a href="#id23"><span class="problematic" id="id24">|q_ii|</span></a>, the rate ordinary uniformization would use
+weightTail   mass reaching the overflow index, i.e. P{N(T) &gt; K}
+weightWindow Poisson mass outside the Fox-Glynn window of the weights
+droppedMass  probability removed by the DELTA threshold
+errorBound   sum(PI0)-sum(PIT), which IS <a href="#id11"><span class="problematic" id="id12">|</span></a>pi(T)-PIT|_1
+supportMax   largest occupied support over the sweep
+supportFinal support at the last step
+truncated    true if MAXSTEPS stopped the sweep
+absorbed     true if the support emptied or became absorbing</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_courtois">
+<span class="sig-name descname"><span class="pre">ctmc_courtois</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">MS</span></em>, <em class="sig-param"><span class="pre">q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_courtois" title="Link to this definition"></a></dt>
+<dd><p>CTMC_COURTOIS - Courtois decomposition
+[p,Qperm,Qdec,eps,epsMAX,P,B,C,q] = CTMC_COURTOIS(Q,MS)
+– Input
+Q      : infinitesimal generator matrix
+MS     : cell array where MS{i} is the set of rows of Q in macrostate i
+q      : (optional) randomization coefficient
+– Output
+p      : approximate steady-state probability vector
+Qperm  : Q reordered according to macrostates
+Qdec   : infinitesimal generator for the macrostates
+P      : probability matrix obtained from Qperm with randomization
+B      : part of P not modelled by decomposition
+eps    : nearly-complete decomposability (NCD) index
+epsMAX : max acceptable value for eps (otherwise Q is not NCD)
+q      : randomization coefficient</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_gmres_multi">
+<span class="sig-name descname"><span class="pre">ctmc_gmres_multi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">restart</span></em>, <em class="sig-param"><span class="pre">maxit</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_gmres_multi" title="Link to this definition"></a></dt>
+<dd><p>[X,FLAG]=CTMC_GMRES_MULTI(A,B,TOL,RESTART,MAXIT)</p>
+<p>Solve A*X=B for every column of B by restarted GMRES, reusing one ILUT
+factorization across all of them and starting each column from the previous
+solution. This is the shape of the stochastic complement, whose right-hand
+side is a whole block of the generator: refactorizing per column would cost
+more than the direct solve it replaces.</p>
+<p>Preparation follows CTMC_GMRES: rows are equilibrated to unit max norm and the
+states reordered by reverse Cuthill-McKee, without which the unpivoted
+elimination overflows on a chain of a few thousand states.</p>
+<p>FLAG is 0 only if every column converged. On any other value X must be
+discarded and the caller must fall back to the direct solve; returning a
+partial block would leave the fallback ambiguous.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_bicgstab">
+<span class="sig-name descname"><span class="pre">ctmc_bicgstab</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxit</span></em>, <em class="sig-param"><span class="pre">x0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_bicgstab" title="Link to this definition"></a></dt>
+<dd><p>[X,FLAG,RELRES,ITER]=CTMC_BICGSTAB(A,B,TOL,MAXIT,X0)</p>
+<p>Solve the sparse nonsymmetric linear system A*x=b by the stabilized biconjugate
+gradient method of van der Vorst (1992), with the same equilibration and
+reordering as CTMC_GMRES and a non-pivoting incomplete factorization (see the
+ILU note below, which is where the two kernels part company). It is the short-recurrence counterpart of
+that kernel: work and storage per iteration are constant rather than growing
+with the Krylov dimension, so it does not restart and does not lose the
+optimality that restarting costs GMRES. Where GMRES(m) stagnates because the
+useful subspace is wider than m, this converges; where it does not, GMRES(m)
+is the more robust of the two, hence the order in which CTMC_SOLVE tries them.</p>
+<p>Preparation is not optional on a generator and is identical to CTMC_GMRES:
+rows are equilibrated to unit max norm, so the O(1) normalization row does not
+mix with rows carrying rates of a different magnitude, and the states are then
+reordered by reverse Cuthill-McKee, since in the natural ordering of a
+birth-death chain the unpivoted elimination has growth factor (mu/lambda)^n.</p>
+<p>A is the already-assembled coefficient matrix; no CTMC-specific processing is
+performed here, so the same kernel serves the stochastic complementation and
+aggregation kernels.</p>
+<p>Defaults: TOL=1e-12, MAXIT=min(n,200), X0=ones(n,1)/n. TOL is a linear-solve
+residual and is therefore much tighter than the fixed-point tolerance
+options.iter_tol.</p>
+<p>FLAG follows the MATLAB BICGSTAB convention: 0 converged, 1 iteration limit
+reached, 2 preconditioner ill-conditioned, 3 stagnation, 4 a scalar quantity
+became too small or too large to continue. Callers must check it and fall back
+to another solve when it is nonzero.</p>
+<p>ITER counts matrix-vector products with A: two per complete iteration, and one
+when the iteration converges at its half step. Reporting the product count
+rather than the iteration count is what makes it comparable with the ITER of
+CTMC_GMRES and across the four codebases, whose iteration bookkeeping differs.</p>
+<p>The recurrence is in the private BICGSTAB_ITERATE rather than the built-in
+BICGSTAB, which applies the preconditioner on the LEFT and breaks down on the
+systems a generator produces; see that function for the measurement.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_bicgstab_multi">
+<span class="sig-name descname"><span class="pre">ctmc_bicgstab_multi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">maxit</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_bicgstab_multi" title="Link to this definition"></a></dt>
+<dd><p>[X,FLAG]=CTMC_BICGSTAB_MULTI(A,B,TOL,MAXIT)</p>
+<p>Solve A*X=B for every column of B by stabilized biconjugate gradients, reusing
+one ILUT factorization across all of them and starting each column from the
+previous solution. This is the shape of the stochastic complement, whose
+right-hand side is a whole block of the generator: refactorizing per column
+would cost more than the direct solve it replaces.</p>
+<p>Preparation follows CTMC_BICGSTAB: rows are equilibrated to unit max norm and
+the states reordered by reverse Cuthill-McKee, without which the unpivoted
+elimination overflows on a chain of a few thousand states. The iteration is
+the private BICGSTAB_ITERATE, the same one CTMC_BICGSTAB runs.</p>
+<p>FLAG is 0 only if every column converged. On any other value X must be
+discarded and the caller must fall back to another solve; returning a partial
+block would leave the fallback ambiguous.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.mapqn.html" class="btn btn-neutral float-left" title="api.mapqn" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.mdd.html" class="btn btn-neutral float-right" title="api.mdd" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

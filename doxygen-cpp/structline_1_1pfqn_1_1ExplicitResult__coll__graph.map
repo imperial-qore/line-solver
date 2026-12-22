@@ -1,0 +1,9 @@
+<map id="line::pfqn::ExplicitResult&lt; T &gt;" name="line::pfqn::ExplicitResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_explicit, mirroring [lG, G, method, lossDigits]." alt="" coords="5,211,224,236"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="61,95,99,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="86,133,100,186,111,209,106,212,95,188,81,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="123,95,210,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="158,134,123,211,118,209,153,131"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="97,5,236,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="169,59,169,94,164,94,164,59"/>
+</map>

@@ -1,0 +1,17 @@
+<map id="line::mam::BgchainCtmc&lt; T &gt;" name="line::mam::BgchainCtmc&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The solved background modulating chain." alt="" coords="1063,105,1283,130"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="785,31,968,71"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="980,71,1116,102,1115,107,979,76"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="493,88,668,128"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="682,107,1062,113,1062,118,682,112"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="681,86,785,66,786,71,682,91"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,114,291,139"/>
+<area shape="poly" id="edge5_Node000002_Node000004" title=" " alt="" coords="261,105,314,84,437,56,535,45,635,45,761,47,785,47,785,52,761,52,635,50,536,51,438,61,315,89,263,110"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="304,120,493,110,493,115,304,125"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="493,185,668,225"/>
+<area shape="poly" id="edge9_Node000006_Node000004" title=" " alt="" coords="285,140,315,148,494,186,493,192,314,153,284,146"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,171,44,197"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="57,172,180,137,181,142,58,178"/>
+<area shape="poly" id="edge8_Node000006_Node000005" title=" " alt="" coords="58,183,493,199,493,205,58,188"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="682,204,818,198,894,191,967,180,1062,155,1139,128,1141,133,1064,160,969,185,894,196,819,204,682,209"/>
+</map>

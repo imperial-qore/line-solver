@@ -1,0 +1,37 @@
+<map id="include/line/api/aoi/aoi_types.h" name="include/line/api/aoi/aoi_types.h">
+<area shape="rect" id="Node000001" title="Shared return types and arithmetic helpers for the templated Age of Information port." alt="" coords="447,5,592,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="379,174,441,199"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="488,47,461,68,438,95,423,128,415,161,410,160,418,126,433,92,458,64,485,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="616,93,695,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="553,43,625,84,622,89,551,48"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="719,93,805,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="578,43,714,86,713,92,577,48"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="295,174,354,199"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="489,48,420,95,380,131,346,165,342,162,376,127,416,91,486,43"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="829,93,921,119"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="593,40,816,89,815,94,592,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="211,174,271,199"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="480,48,386,96,270,169,267,164,383,91,477,43"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="945,93,1008,119"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="592,33,745,56,932,90,931,96,744,61,592,39"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="447,93,591,119"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="522,46,522,79,517,79,517,46"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="154,93,271,119"/>
+<area shape="poly" id="edge15_Node000001_Node000014" title=" " alt="" coords="447,48,271,92,270,87,446,43"/>
+<area shape="poly" id="edge9_Node000009_Node000002" title=" " alt="" coords="505,121,439,168,436,164,502,117"/>
+<area shape="poly" id="edge10_Node000009_Node000005" title=" " alt="" coords="490,121,368,169,364,171,362,166,366,164,488,116"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="639,167,794,207"/>
+<area shape="poly" id="edge11_Node000009_Node000010" title=" " alt="" coords="549,116,657,159,655,164,547,121"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="818,167,973,207"/>
+<area shape="poly" id="edge12_Node000009_Node000011" title=" " alt="" coords="575,116,805,164,804,169,574,121"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="997,167,1196,207"/>
+<area shape="poly" id="edge13_Node000009_Node000012" title=" " alt="" coords="592,114,605,116,793,139,984,164,983,169,792,144,604,121,591,120"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="466,167,615,207"/>
+<area shape="poly" id="edge14_Node000009_Node000013" title=" " alt="" coords="525,118,534,153,529,154,520,120"/>
+<area shape="poly" id="edge18_Node000014_Node000005" title=" " alt="" coords="231,117,299,164,296,168,228,121"/>
+<area shape="poly" id="edge19_Node000014_Node000007" title=" " alt="" coords="219,118,234,160,229,162,214,120"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="5,174,76,199"/>
+<area shape="poly" id="edge16_Node000014_Node000015" title=" " alt="" coords="189,121,79,171,77,166,187,116"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="100,174,187,199"/>
+<area shape="poly" id="edge17_Node000014_Node000016" title=" " alt="" coords="204,121,165,165,161,162,200,117"/>
+</map>

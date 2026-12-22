@@ -1,0 +1,2029 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lang.+State &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="lang.constant" href="lang.constant.html" />
+    <link rel="prev" title="lang" href="lang.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">lang.+State</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/lang.+State.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.html" class="btn btn-neutral float-left" title="lang" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.constant.html" class="btn btn-neutral float-right" title="lang.constant" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="lang-state">
+<h1>lang.+State<a class="headerlink" href="#lang-state" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-lang.+State">
+<dt class="sig sig-object mat" id="State.transitionMemorySlot">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">transitionMemorySlot</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">mode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.transitionMemorySlot" title="Link to this definition"></a></dt>
+<dd><p>SLOT = TRANSITIONMEMORYSLOT(SN, IND, MODE)</p>
+<p>Column of the local-variable block (space_var) of Transition IND that holds
+the firing phase memory of MODE, or 0 when the mode keeps none.</p>
+<p>A mode timed by a Markov-modulated process (MAP or MMPP2, the transition
+analogue of ismkvmodclass at a queue) keeps one variable, shared by all its
+servers, holding the phase the last firing landed in: the destination phase
+of the D1 transition, updated by the D0 moves of a busy server as well. A
+server that ENABLE starts takes that phase instead of the embedded
+stationary phase firingpie, so the firing process keeps its lag
+correlation. The variable is exact for one server; with several servers
+they share it, as the servers of a queue share its one MAP variable.</p>
+<p>Layout: the variables sit in the shared node column nvars(ind,2*R+1), one
+per memory mode in mode order (see MNetwork.refreshLocalVars). A mode that
+sn_nonmarkov_toph converted to a phase-type surrogate is a renewal process
+and keeps no variable.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.matchingSpace">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">matchingSpace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">initialOnly</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.matchingSpace" title="Link to this definition"></a></dt>
+<dd><p>SPACE = MATCHINGSPACE(SN, IND, N, INITIALONLY)</p>
+<p>Local states of a Matching (FCFM) station with per-class waiting counts N.
+The state is the ordered word of waiting jobs, oldest first, stored as
+(class, patience phase) pairs and zero-padded to the capacity:</p>
+<blockquote>
+<div><p>[c_1 k_1 c_2 k_2 … c_W k_W],  W = sn.cap(ist),</p>
+</div></blockquote>
+<p>with k_p = 1 for a class that has no patience. The waiting classes always
+form an independent set of the compatibility graph, so a count vector whose
+support is not independent, or that exceeds the capacity, has no state.
+INITIALONLY (default false) keeps only the patience phases that a newly
+arrived job can start in; otherwise every phase combination is listed.</p>
+<p>An uncapped node has no fixed-width word: only the empty state exists,
+which is all SolverNC needs from the default initial state.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.matchingPhases">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">matchingPhases</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">r</span></em>, <em class="sig-param"><span class="pre">initialOnly</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.matchingPhases" title="Link to this definition"></a></dt>
+<dd><p>PH = MATCHINGPHASES(SN, IST, R, INITIALONLY)</p>
+<p>Patience phases a waiting class-R job can be in at Matching station IST:
+1 when the class has no patience; otherwise 1..K for a K-phase Markovian
+patience, restricted to the phases with positive initial probability when
+INITIALONLY is true.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationMatching">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationMatching</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationMatching" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] = AFTEREVENTSTATIONMATCHING(…)</p>
+<p>Event handler for a Matching (SchedStrategy.FCFM) station.</p>
+<p>State layout (State.matchingSpace): the ordered word of waiting jobs, oldest
+first, as (class, patience phase) pairs zero-padded to the capacity W,</p>
+<blockquote>
+<div><p>[c_1 k_1 … c_W k_W | routing vars (V)].</p>
+</div></blockquote>
+<p>The waiting classes always form an independent set of the compatibility
+graph G = sn.nodeparam{ind}.compatibility.</p>
+<ul class="simple">
+<li><p>ARV (passive): a class-r arrival is matched with the OLDEST waiting job of
+a class s with G(r,s) = 1, which is removed from the word; the arrival
+itself never enters. Both leave the node at once, in a single transition,
+so no vanishing state is created. With no compatible job waiting the
+arrival is appended in a patience phase drawn from the initial vector of
+its patience law, or lost when the word already holds W jobs.</p></li>
+<li><p>PHASE: a waiting class-r job moves between the transient phases of its
+phase-type patience (D0 off-diagonal).</p></li>
+<li><p>RENEGE: a waiting class-r job in phase k abandons at the exit rate of
+that phase, D1(k,:) * 1.</p></li>
+<li><p>DEP: none. Matched jobs leave inside the ARV transition, and their
+throughput is recovered from the stationary distribution by
+SOLVER_CTMC_MATCHING_TPUT.</p></li>
+</ul>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.ctmcHeldServers">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">ctmcHeldServers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.ctmcHeldServers" title="Link to this definition"></a></dt>
+<dd><p>H = CTMCHELDSERVERS(SN, IND, SPACE_VAR)</p>
+<p>Servers held at node IND by synchronous calls awaiting their REPLY, one
+entry per row of SPACE_VAR. Under server parallelism (sn.ctmcstate{ind}
+.parallel) a pending call of class r holds the n_r servers its job seized,
+not one, so the per-class counts of State.replyBlocked are weighted by the
+degrees. Without parallelism it is the plain count.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventExt">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventExt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">noPromote</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventExt" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, OUTSTART, OUTPREEMPT, HANDLED] = AFTEREVENTEXT(SN, IND, INSPACE, EVENT, CLASS, ISSIMULATION, NOPROMOTE)</p>
+<p>Station extensions that SolverCTMC prepares on its own copy of the struct
+(sn.ctmcstate{ind}, see solver_ctmc_setup, solver_ctmc_attempts and
+solver_ctmc_parallelism) and that wrap the ordinary events of
+State.afterEvent. MATLAB twin of the wrappers in the Python after_event
+(state/setup_delayoff.py, state/retrial_attempts.py,
+state/server_parallelism.py):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>setup     server setup and delay-off at an FCFS station: the ARV first</dt><dd><p>applies the block move (wake a DELAYOFF server, else start an
+OFF server’s setup under the arriving class’s law), the DEP
+starts the departing class’s delay-off on a server it freed onto
+an empty buffer, and SETUP/DELAYOFF are the block’s own clocks.</p>
+</dd>
+<dt>attempts  retrial with a finite number of attempts: the attempt-level</dt><dd><p>counters ride along the ARV (an arrival joining the orbit
+enters level 0) and split the RETRY over the levels; a job
+failing its last allowed retry is lost.</p>
+</dd>
+<dt>parallel  server parallelism at an FCFS station: a DEP frees its job’s</dt><dd><p>servers without the ordinary one-for-one promotion, then the
+head-of-line jobs start while the head fits.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>HANDLED is false when the event is not one the extension wraps, in which
+case the caller proceeds with the ordinary handlers. The inner calls go
+through State.afterEvent with its BYPASS flag set.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.ctmcServerBound">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">ctmcServerBound</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">Seff</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.ctmcServerBound" title="Link to this definition"></a></dt>
+<dd><p>SEFF = CTMCSERVERBOUND(SN, IND, SPACE_BUF, SPACE_SRV, SPACE_VAR, CLASS, SEFF)</p>
+<p>Per-row server bound an FCFS arrival compares its jobs-in-service count
+with, under the SolverCTMC station extensions (sn.ctmcstate, see
+State.afterEventExt). SEFF is returned unchanged at a station without them.</p>
+<p>Setup and delay-off: a server OFF, setting up or in delay-off is not an idle
+server, so the trailing block’s total is subtracted (the arrival’s own
+wake-up has already been applied by State.afterEventExt). Server
+parallelism: the job starts only when nobody waits and its n_r servers are
+free, so the bound is the row’s jobs in service plus one when it may start,
+and the jobs in service otherwise. A DEP passes CLASS = 0 and asks only for
+the setup part.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basDepVariants">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basDepVariants</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">codes</span></em>, <em class="sig-param"><span class="pre">staterow</span></em>, <em class="sig-param"><span class="pre">class_a</span></em>, <em class="sig-param"><span class="pre">node_p</span></em>, <em class="sig-param"><span class="pre">class_p</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basDepVariants" title="Link to this definition"></a></dt>
+<dd><p>[VNEW, VRATE, VXFER, VSTART, VPREEMPT] = BASDEPVARIANTS(SN, IND, CODES, STATEROW, CLASS_A, NODE_P, CLASS_P)</p>
+<p>Hashed outcomes of a DEP of CLASS_A at the true-BAS blocking station IND,
+from local row STATEROW of sn.space, toward an arrival of CLASS_P at NODE_P
+(BUG-110). The trailing block counts, per target code (State.basCodes), the
+completed jobs the station holds for that target, so a DEP splits into</p>
+<blockquote>
+<div><dl class="simple">
+<dt>transfer (VXFER true)   a job held for exactly this target enters it: rate</dt><dd><p>1e7 (effectively instant), no routing probability
+(it was drawn when the job blocked), and the
+outcome row has one held job fewer for the target;</p>
+</dd>
+<dt>fresh    (VXFER false)  a job still in service completes at the DEP rate</dt><dd><p>times free/in-service of its class (held jobs are
+not being served); the block is unchanged. Absent
+when a single server is holding a job.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>A row holding jobs is fired as the same row with its block cleared, since
+the cleared row always exists while the held one minus a job may not; the
+block is then reattached to every outcome row. VNEW are local row indices
+(-1 when the outcome has no row), VRATE the rates, VSTART/VPREEMPT the
+START/PREEMPT tags of State.afterEventHashed replicated per outcome. All
+outputs are empty when the DEP has no outcome. Mirrors bas_dep_variants and
+bas_dep_arcs in the native Python.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basExpandSpace">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basExpandSpace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basExpandSpace" title="Link to this definition"></a></dt>
+<dd><p>OUT = BASEXPANDSPACE(SN, IND, SPACE)</p>
+<p>Append the true-BAS held-job block to every row of SPACE (the local states
+of node IND without the block): each row is repeated once per held vector
+State.basHeldCombos admits for its in-service counts (BUG-110).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basFree">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basFree</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">codes</span></em>, <em class="sig-param"><span class="pre">curvec</span></em>, <em class="sig-param"><span class="pre">h</span></em>, <em class="sig-param"><span class="pre">class_a</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basFree" title="Link to this definition"></a></dt>
+<dd><p>[NR, FREE] = BASFREE(SN, IND, CODES, CURVEC, H, CLASS_A)</p>
+<p>Class CLASS_A jobs in service NR at the true-BAS station IND in the local
+row CURVEC, and how many of them are still being served (FREE = NR minus
+the class-CLASS_A jobs held in the block H).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basBlockArc">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basBlockArc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">codes</span></em>, <em class="sig-param"><span class="pre">curvec</span></em>, <em class="sig-param"><span class="pre">class_a</span></em>, <em class="sig-param"><span class="pre">node_p</span></em>, <em class="sig-param"><span class="pre">class_p</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basBlockArc" title="Link to this definition"></a></dt>
+<dd><p>[FACTOR, ROW] = BASBLOCKARC(SN, IND, CODES, CURVEC, CLASS_A, NODE_P, CLASS_P)</p>
+<p>Become-blocked arc of the true-BAS station IND for a completion of CLASS_A
+refused by CLASS_P at NODE_P, from the local row CURVEC: FACTOR =
+free/in-service of CLASS_A (held jobs do not count as being served) and ROW
+is CURVEC with one more held job for that target. ROW is empty when there is
+no such arc: the target has no code, no class-A job is free, or a single
+server is already holding a job. Mirrors bas_block_arc in the native Python.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basHeldCombos">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basHeldCombos</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">codes</span></em>, <em class="sig-param"><span class="pre">sir</span></em>, <em class="sig-param"><span class="pre">single</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basHeldCombos" title="Link to this definition"></a></dt>
+<dd><p>H = BASHELDCOMBOS(SN, CODES, SIR, SINGLE)</p>
+<p>Every held-job vector (one row per vector, one column per code, at least one
+column) a true-BAS station row with in-service counts SIR (1 x R) may carry:
+per class r the jobs held across r’s targets cannot exceed the class-r jobs
+in service, and a single-server station (SINGLE) holds at most one job.
+Mirrors _bas_held_combos in the native Python.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basSingleServer">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basSingleServer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basSingleServer" title="Link to this definition"></a></dt>
+<dd><p>TF = BASSINGLESERVER(SN, IST)</p>
+<p>True when the true-BAS station IST holds at most one completed job in total:
+a non-INF station with a single server. A holding single server is blocked
+and completes nothing until the held job transfers.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basBlockCols">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basBlockCols</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">rowlen</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basBlockCols" title="Link to this definition"></a></dt>
+<dd><p>COLS = BASBLOCKCOLS(SN, IND, ROWLEN)</p>
+<p>Column indices, in a local state row of length ROWLEN of node IND, of the
+true-BAS held-job block: one counter per target code of State.basCodes, in
+the same order, at least one column. The block owns the shared node-block
+column group sn.nvars(IND,2*R+1), so it trails the modulation and routing
+variables and precedes only the synchronous-call (REPLY) counters.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basDecode">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basDecode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">code</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basDecode" title="Link to this definition"></a></dt>
+<dd><p>[R, JST, S] = BASDECODE(SN, CODE)</p>
+<p>Inverse of the true-BAS target code (State.basCodes): the held job’s class
+R, the destination station JST it waits for and the class S it enters as,
+all 1-based.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.basCodes">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">basCodes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.basCodes" title="Link to this definition"></a></dt>
+<dd><p>CODES = BASCODES(SN, IND)</p>
+<p>Sorted target codes of the true-BAS held-job block of node IND (row vector,
+empty when IND is not a true-BAS blocking station). One code per (held class
+r, destination station jst, arriving class s) such that the routing sends
+class r at IND to class s at jst with positive probability and a refusal of
+class s at jst blocks IND (BAS declared on IND or on jst, jst a finite
+capacity station directly downstream of IND, as in declaresBlockedMarker of
+refreshLocalVars). The code is</p>
+<blockquote>
+<div><p>code = 1 + (r-1) + R*((s-1) + R*(jst-1))</p>
+</div></blockquote>
+<p>the same value as bas_code in the native Python (0-based r, s, jst there).
+A destination whose capacity is at least the total closed population can
+never refuse, so no job is ever held for it and it has no code.</p>
+<p>The block of held-job counters (one per code, State.basBlockCols) replaced
+the single {0,1} blocked marker (BUG-110): with one marker a multi-server
+station feeding a full BAS destination could hold only one completed job,
+and the CTMC split into closed communicating classes.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingLandAll">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingLandAll</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">pieist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingLandAll" title="Link to this definition"></a></dt>
+<dd><p>[ROWS, PROBS, STARTS] = POLLINGLANDALL(PINFO, B, SPACE_BUF, SPACE_SRV, SPACE_VAR, K, KS, PIEIST)</p>
+<p>Materialize the state rows of the outcomes B returned by
+State.pollingAdvance, as State.pollingLand does for State.pollingNext. A
+visit (mode 1) pulls a waiting class-B.q job into service, split across the
+entry phases of its service; a switchover or a park moves no job. STARTS
+holds the class that starts service on each row (0 for none), for the START
+arc tags. PROBS multiplies the outcome probability by the entry probability.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingChoose">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingChoose</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">i</span></em>, <em class="sig-param"><span class="pre">nbuf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingChoose" title="Link to this definition"></a></dt>
+<dd><p>J = POLLINGCHOOSE(PINFO, I, NBUF)</p>
+<p>Next buffer of a load-dependent polling order (Haverkort section 16.2.4),
+decided when the server stops serving buffer I with buffers NBUF (service
+facility empty). Returns 0 when no polled buffer holds work.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>SKIPEMPTY  the first non-empty buffer in cyclic order after I, I itself</dt><dd><p>being examined last.</p>
+</dd>
+<dt>LQF        the longest queue; ties go to the first in cyclic order after</dt><dd><p>I, I itself last.</p>
+</dd>
+<dt>THRESHOLD  the priority class when its buffer holds more than L jobs, and</dt><dd><p>otherwise SKIPEMPTY. With 1-limited service this is the
+threshold priority policy of Lee and Sengupta (Table 16.3).</p>
+</dd>
+</dl>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingAdvance">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingAdvance</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">nbuf</span></em>, <em class="sig-param"><span class="pre">arrived</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingAdvance" title="Link to this definition"></a></dt>
+<dd><p>B = POLLINGADVANCE(PINFO, C, NBUF, ARRIVED)</p>
+<p>Resolve every tangible controller state a polling server can reach once it
+stops serving, generalizing State.pollingNext to polling tables,
+load-dependent orders and visit timers. C is the full controller vector
+[pos, swk, ctr, src, tht, trt_1..trt_R] at the decision instant (see
+State.pollingInfo), pos being the position the server LEAVES (ARRIVED false)
+or has just reached (ARRIVED true: a switchover into pos has completed, or a
+parked server resumes). NBUF holds the buffer contents with the service
+facility empty.</p>
+<p>A decision may branch: a switchover starts in one of the entry phases of its
+law, a LOCAL timer in one of its entry phases, and in GLOBAL mode every token
+arrival restarts the rotation timer of that buffer from an entry phase. B
+therefore lists the outcomes with their probabilities:</p>
+<blockquote>
+<div><p>B.C     one full controller vector per outcome
+B.mode  1 visit (pull a class-B.q job into service), 2 switchover, 0 park
+B.q     class whose job starts service (mode 1), 0 otherwise
+B.prob  probability of the outcome; the column sums to one</p>
+</div></blockquote>
+<dl>
+<dt>Visit rules at a token arrival at position p of class r:</dt><dd><p>no timer   visit when r has work;
+LOCAL      visit when r has work, the holding timer starting afresh;
+GLOBAL     visit when r has work and TRT_r has not expired, the visit</p>
+<blockquote>
+<div><p>being bounded by what TRT_r still has to run (tht continues in
+the phase TRT_r was in, which is exact for a phase-type
+target rotation time); TRT_r restarts at every arrival,
+whether the token is used, passed on empty or passed on late.</p>
+</div></blockquote>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.rrSpace">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">rrSpace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space</span></em>, <em class="sig-param"><span class="pre">initOnly</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.rrSpace" title="Link to this definition"></a></dt>
+<dd><p>SPACE = RRSPACE(SN, IND, SPACE, INITONLY)</p>
+<p>Append the round-robin node block (State.rrInfo) to the rows of SPACE, which
+must hold the [buffer | server | modulation and routing vars] layout of an
+RR station. Each row is expanded into one row per way of splitting the
+server count of every (class, service phase) pair over the quantum phases,
+so the block is always consistent with the server counts it refines.</p>
+<p>With INITONLY true, a row gets a single block instead, with every job in
+service in the first quantum phase that the quantum can start in: this is
+the deterministic initial state of State.initDefault, and the remaining
+configurations are reached by the dynamics.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.rrInfo">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">rrInfo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.rrInfo" title="Link to this definition"></a></dt>
+<dd><p>RINFO = RRINFO(SN, IND)</p>
+<p>Derived description of the round-robin (SchedStrategy.RR) node block at the
+station of node IND. Returns [] when the node is not an RR station.</p>
+<p>An RR station keeps the FCFS preempt-resume layout [buffer | server | vars]
+(the buffer holds right-aligned (class, phase) pairs, the oldest job on the
+right) and adds, in the shared node-block column group nvars(ind,2*R+1), the
+joint counts m(r,k,q) of the class-r jobs IN SERVICE whose service is in
+phase k and whose current time slice (quantum) is in phase q. The block is
+laid out class by class, service phase by service phase:</p>
+<blockquote>
+<div><p>col(r,k,q) = off(r) + (k-1)*Q(r) + q,   off(r) = sum_{s&lt;r} K(s)*Q(s)</p>
+</div></blockquote>
+<p>with K(r) the service phases and Q(r) the quantum phases of class r. The
+server counts of the layout are sum_q m(r,k,q); the block refines them.</p>
+<dl>
+<dt>Fields:</dt><dd><p>K, Q        1xR service and quantum phase counts
+off         1xR block offset of each class
+width       number of block columns, sum(K.*Q)
+qT, qt      1xR cells: quantum sub-generator D0 (QxQ) and exit-rate column</p>
+<blockquote>
+<div><p>vector -D0*1 (Qx1); the expiry restarts nothing, since a new
+quantum is drawn from qa at the next entry into service</p>
+</div></blockquote>
+<p>qa          1xR cells: quantum initial probability vector (1xQ)
+markovian   1xR logical, false for a quantum with no renewal phase-type</p>
+<blockquote>
+<div><p>form (Det, Uniform, MAP, ME, …), which only simulation solves; such a quantum is
+sized as one placeholder phase so the model still builds</p>
+</div></blockquote>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingSetFull">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingSetFull</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">c</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingSetFull" title="Link to this definition"></a></dt>
+<dd><p>SPACE_VAR = POLLINGSETFULL(PINFO, SPACE_VAR, C)</p>
+<p>Write the full polling controller vector C = [pos, swk, ctr, src, tht,
+trt_1..trt_R] into the local-variable columns of a state row, dropping the
+columns State.pollingInfo elides.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingGetFull">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingGetFull</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">srvclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingGetFull" title="Link to this definition"></a></dt>
+<dd><p>C = POLLINGGETFULL(PINFO, SPACE_VAR, SRVCLASS)</p>
+<p>Read the full polling controller vector [pos, swk, ctr, src, tht,
+trt_1..trt_R] out of the local-variable columns of a single state row.
+SRVCLASS is the class in the service facility, 0 when it is empty. Columns
+that State.pollingInfo elides are reconstructed as in State.pollingGet: pos
+from the class in service or the canonical park, src as the one law shared by
+every timed load-dependent leg, and the rest as 0.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationRR">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationRR</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">pie</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">phi</span></em>, <em class="sig-param"><span class="pre">proc</span></em>, <em class="sig-param"><span class="pre">capacity</span></em>, <em class="sig-param"><span class="pre">classcap</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">lldscaling</span></em>, <em class="sig-param"><span class="pre">lldlimit</span></em>, <em class="sig-param"><span class="pre">cdscaling</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationRR" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] = AFTEREVENTSTATIONRR(…)</p>
+<p>Event handler for round-robin (SchedStrategy.RR) stations: FCFS service
+with a finite time slice (quantum), Haverkort (1998), Sect. 6.4. The job in
+service runs until its service completes or its quantum expires, whichever
+is first. On expiry it is preempted, keeps its service phase (preemptive
+resume) and rejoins the TAIL of the queue, while the head of the queue
+enters service. Every entry into service draws a fresh quantum. There is no
+context-switch overhead.</p>
+<p>State layout (State.fromMarginal, State.rrInfo): the FCFS preempt-resume
+row [buffer | server | vars]. The buffer holds right-aligned (class, phase)
+pairs, the OLDEST waiting job on the right and empty pairs on the left; a
+fresh arrival that waits stores the service phase drawn at arrival, a
+preempted job the phase it held. The server columns count the class-r jobs
+in service per service phase, and the node block of the vars (nvars column
+2*R+1) refines them into m(r,k,q), the jobs in service phase k whose
+quantum is in phase q.</p>
+<ul class="simple">
+<li><p>ARV (passive): the job enters an idle server in service phase k ~ pie
+and quantum phase q ~ alpha_r, or else joins the buffer tail.</p></li>
+<li><p>DEP (active): a class-<cite>class</cite> job completes from (k,q) at rate
+m(class,k,q) t_k; the head of the buffer then enters service with a
+fresh quantum.</p></li>
+<li><p>PHASE (active, class <cite>class</cite>): the service phase moves k-&gt;k’ at rate
+m D0(k,k’) keeping q; the quantum phase moves q-&gt;q’ at rate m T(q,q’);
+the quantum expires at rate m tq(q). An expired job goes to the buffer
+tail and the head enters service with a fresh quantum; with an empty
+buffer the expired job restarts at once with a fresh quantum, which is a
+self-loop when the quantum is exponential and is then not emitted.</p></li>
+</ul>
+<p>Load and class dependence scale the service transitions only: the quantum
+is a time slice of wall-clock time and is not sped up with the server.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.toMarginalAggr">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">toMarginalAggr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">state_i</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.toMarginalAggr" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSD&gt;
+TOMARGINALAGGR Compute aggregate marginal distributions for a specific node</p>
+<p>[NI, NIR] = TOMARGINALAGGR(SN, IND, STATE_I, K, KS, SPACE_BUF, SPACE_SRV, SPACE_VAR)</p>
+<p>&#64;brief Computes aggregate marginal job counts from state information without phase details</p>
+<p>Provides a simplified version of toMarginal that computes
+aggregate job counts per node and per class, without considering individual
+service phases. It is more efficient when phase-level detail is not required.</p>
+<p>&#64;param sn Network structure or Network object
+&#64;param ind Node index to extract marginal information for
+&#64;param state_i Global state matrix or vector
+&#64;param K Vector of population for each class
+&#64;param Ks Matrix of populations per chain and class
+&#64;param space_buf Buffer space configuration
+&#64;param space_srv Service space configuration
+&#64;param space_var Variable space configuration</p>
+<p>&#64;return ni Total jobs in node IND (aggregate across all classes)
+&#64;return nir Jobs per class in node IND [vector: classes]</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.toMarginal">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">toMarginal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">state_i</span></em>, <em class="sig-param"><span class="pre">phasesz</span></em>, <em class="sig-param"><span class="pre">phaseshift</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.toMarginal" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSD&gt;
+TOMARGINAL Compute marginal distributions for a specific node</p>
+<p>[NI, NIR, SIR, KIR] = TOMARGINAL(SN, IND, STATE_I, PHASESZ, PHASESHIFT, SPACE_BUF, SPACE_SRV, SPACE_VAR)</p>
+<p>&#64;brief Extracts marginal job statistics from global state information for a specific node</p>
+<p>Processes the global network state to compute marginal
+distributions and job counts for a specific node, considering different
+scheduling strategies, service phases, and node types.</p>
+<p>&#64;param sn Network structure or Network object
+&#64;param ind Node index to extract marginal information for
+&#64;param state_i Global state matrix or vector
+&#64;param phasesz Vector of phase sizes for each class
+&#64;param phaseshift Phase shift parameters for state extraction
+&#64;param space_buf Buffer space configuration
+&#64;param space_srv Service space configuration
+&#64;param space_var Variable space configuration</p>
+<p>&#64;return ni Total jobs in node IND
+&#64;return nir Total jobs per class in node IND [matrix: states x classes]
+&#64;return sir Total jobs in service per class in node IND [matrix: states x classes]
+&#64;return kir Total jobs in service per class and per phase in node IND [3D array: states x classes x phases]</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.tagPad">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">tagPad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tags</span></em>, <em class="sig-param"><span class="pre">ntot</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.tagPad" title="Link to this definition"></a></dt>
+<dd><p>TAGS = TAGPAD(TAGS, NTOT, R)</p>
+<p>Bring a START/PREEMPT tag matrix up to NTOT rows, one per successor, so that
+it can be indexed with the same row indices as outspace. Arcs that carry no
+tag are zero rows, which is why the tag sites only ever write the rows they
+touch (see State.tagArc).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.tagArc">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">tagArc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tags</span></em>, <em class="sig-param"><span class="pre">ntot</span></em>, <em class="sig-param"><span class="pre">nblk</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">cls</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.tagArc" title="Link to this definition"></a></dt>
+<dd><p>TAGS = TAGARC(TAGS, NTOT, NBLK, R, CLS)</p>
+<p>Record a START or PREEMPT tag on the block of NBLK successor rows that ends
+at row NTOT of outspace, i.e. on the rows just appended by the caller. CLS
+is the class the tag refers to: a scalar shared by the whole block, or one
+entry per row of the block, with 0 meaning “no tag on this row”.</p>
+<p>Rows appended earlier and left untagged are padded with zeros here rather
+than at their own append site, so only the arcs that actually carry a tag
+need to say anything. The caller pads the tail once, after the last append,
+with State.tagPad.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceLocalVars">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceLocalVars</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">maxPending</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceLocalVars" title="Link to this definition"></a></dt>
+<dd><p>SPACE = SPACELOCALVARS(QN, IND, MAXPENDING)</p>
+<p>MAXPENDING (optional, default 0) bounds the number of secondary (delayed-hit)
+requests that a cache node may merge onto a single in-flight fetch.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingRequirePH">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingRequirePH</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingRequirePH" title="Link to this definition"></a></dt>
+<dd><p>POLLINGREQUIREPH(PINFO) - Refuse a polling station whose switchover legs are
+not all phase-type.</p>
+<p>Called by the state-space walkers (State.afterEventStation, solver_ssa_nrm)
+before they read swD0/swD1. State.pollingInfo sizes a non-Markovian leg (Det,
+Uniform, Gamma, …) as one placeholder phase so that the model stays
+buildable for the solvers that read the law itself, and records it in
+pinfo.nonPH; it has no matrices for a generator or a jump chain to walk.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceGenerator">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceGenerator" title="Link to this definition"></a></dt>
+<dd><p>SPACEGENERATOR Generate complete state space for queueing network analysis</p>
+<p>&#64;brief Creates the complete state space including all possible network states
+&#64;param sn Network structure representing the queueing network
+&#64;param cutoff Population cutoff limits for open classes (scalar or matrix)
+&#64;param options Optional configuration structure for state generation
+&#64;return SS Complete state space matrix
+&#64;return SSh Hashed state space for efficient lookups
+&#64;return sn Updated network structure with state space information
+&#64;return Adj Adjacency matrix for state transitions (SPN support)
+&#64;return ST State transition information (SPN support)</p>
+<p>The state space generator creates all possible states for the queueing
+network, including those not reachable from the initial state. This is
+essential for steady-state analysis and performance metric computation.
+For open classes, a cutoff parameter limits the maximum population.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceClosedSingle">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceClosedSingle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">caps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceClosedSingle" title="Link to this definition"></a></dt>
+<dd><p>SS = SPACECLOSEDSINGLE(M, N)
+SS = SPACECLOSEDSINGLE(M, N, CAPS)</p>
+<p>All the ways N identical jobs of ONE class can sit at M nodes. CAPS, when
+given, is a 1xM per-node bound on the class: the recursion is then pruned AT
+THE BRANCH rather than after it, so a class that can only occupy one node out
+of M enumerates M rows instead of nchoosek(N+M-1,M-1).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceClosedMultiCS">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceClosedMultiCS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">chains</span></em>, <em class="sig-param"><span class="pre">caps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceClosedMultiCS" title="Link to this definition"></a></dt>
+<dd><p>SS = SPACECLOSEDMULTICS(M, N, CHAINS)
+SS = SPACECLOSEDMULTICS(M, N, CHAINS, CAPS)</p>
+<p>CAPS, when given, is an MxK per (node, class) capacity handed through to
+spaceClosedMulti so the per-class distribution is pruned at the branch.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceClosedMulti">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceClosedMulti</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">caps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceClosedMulti" title="Link to this definition"></a></dt>
+<dd><p>SS = SPACECLOSEDMULTI(M, N)
+SS = SPACECLOSEDMULTI(M, N, CAPS)</p>
+<p>CAPS, when given, is an MxR per (node, class) bound. It is handed straight
+through to spaceClosedSingle, which prunes the per-class enumeration at the
+branch: a (node, class) pair the class never visits has capacity 0 and
+contributes only the zero slot.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceCachePendings">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceCachePendings</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">maxPending</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceCachePendings" title="Link to this definition"></a></dt>
+<dd><p>P = SPACECACHEPENDINGS(S, MAXPENDING)</p>
+<p>Enumerate the ways in which up to MAXPENDING secondary (delayed-hit) requests
+can be distributed over S concurrent in-flight fetches. Returns one row per
+assignment, each row holding S non-negative counts summing to at most
+MAXPENDING. For S = 0 the single empty assignment is returned.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceGeneratorNodes">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceGeneratorNodes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceGeneratorNodes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceCache">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceCache</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">retrievalSystemCapacity</span></em>, <em class="sig-param"><span class="pre">maxPending</span></em>, <em class="sig-param"><span class="pre">retrievalClassItems</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceCache" title="Link to this definition"></a></dt>
+<dd><p>SS = SPACECACHE(N, M, RETRIEVALSYSTEMCAPACITY, MAXPENDING, RETRIEVALCLASSITEMS)</p>
+<dl>
+<dt>Generate the local-variable state space of a cache node.</dt><dd><p>n  : total number of distinct items
+m  : per-level cache capacity (row vector)
+retrievalSystemCapacity (optional, default 0): number of items that may be in</p>
+<blockquote>
+<div><p>the retrieval system simultaneously. When &gt; 0 each emitted row carries the
+retrieval blocks described below after the cache contents.</p>
+</div></blockquote>
+<dl class="simple">
+<dt>maxPending (optional, default 0): maximum number of secondary (delayed-hit)</dt><dd><p>requests that may be merged onto the in-flight fetches of the cache.</p>
+</dd>
+<dt>retrievalClassItems (optional, default []): item index served by each</dt><dd><p>retrieval class, one entry per retrieval class.</p>
+</dd>
+</dl>
+</dd>
+<dt>Local-variable layout: [cache contents | block A | block B]</dt><dd><p>cache contents  totalCacheCapacity columns holding 1..n item indices
+block A         n columns, one per item; 1 iff a fetch of that item is in</p>
+<blockquote>
+<div><p>flight (the historical occupancy bitmap, semantics unchanged)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>block B         one column per retrieval class holding the number of</dt><dd><p>secondary requests of that class merged onto the in-flight
+fetch of its item; present only when maxPending &gt; 0</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Block B keys the merged requests by retrieval class rather than by item so that
+the originating job class, hence its hit class, is recoverable when the fetch
+completes and the merged requests are released as delayed hits.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.signalBatchPMF">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">signalBatchPMF</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">ntot</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.signalBatchPMF" title="Link to this definition"></a></dt>
+<dd><p>[KVALS, KPROBS] = SIGNALBATCHPMF(SN, CLASS, NTOT)</p>
+<p>Batch-size distribution of the jobs removed by signal class CLASS when
+NTOT eligible jobs are present. Without a removal distribution a signal
+removes exactly one job. With one, the pmf is clipped at NTOT: a batch
+larger than the eligible population empties it instead of driving the
+queue negative, so the tail P(B &gt;= NTOT) lumps onto “remove NTOT”. This
+matches the min(B, n) clipping in SolverLDES and the tail term that
+SolverMAM puts on the empty state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.spaceCacheCompositions">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">spaceCacheCompositions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">total</span></em>, <em class="sig-param"><span class="pre">parts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.spaceCacheCompositions" title="Link to this definition"></a></dt>
+<dd><p>C = SPACECACHECOMPOSITIONS(TOTAL, PARTS)</p>
+<p>Enumerate the weak compositions of TOTAL into exactly PARTS non-negative
+integers, one composition per row.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.replyBlocked">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">replyBlocked</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.replyBlocked" title="Link to this definition"></a></dt>
+<dd><p>[B, NB] = REPLYBLOCKED(SN, IND, SPACE_VAR)</p>
+<p>Servers held at node IND by jobs that made a synchronous call and are waiting
+for their REPLY signal. B is (rows x nclasses) per-class counts, one row per
+row of SPACE_VAR, and NB is the (rows x 1) total. Returns zeros when the node
+carries no synchronous-call block, so callers can subtract NB from the server
+count unconditionally.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.replyBlockInfo">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">replyBlockInfo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.replyBlockInfo" title="Link to this definition"></a></dt>
+<dd><p>RINFO = REPLYBLOCKINFO(SN, IND)</p>
+<p>Layout of the synchronous-call (REPLY signal) blocked-server block that node
+IND carries in its local-variable state, as a struct with fields</p>
+<blockquote>
+<div><p>classes : calling classes that can hold a server at this node
+off     : offset of the block inside the node’s local-variable vector
+slot    : 1 x nclasses index into the local-variable vector, 0 when the</p>
+<blockquote>
+<div><p>class holds no slot here</p>
+</div></blockquote>
+<p>width   : number of columns in the block</p>
+</div></blockquote>
+<p>A job of a class R with SN.SYNCREPLY(R) &gt;= 0 makes a synchronous call: it
+leaves this station for the callee but KEEPS its server, which stays held
+until the matching REPLY signal class comes back here. The held servers are
+not derivable from the marginal state (the job is at the callee, not here),
+so they are counted per class in this block. LDES keys the same information
+by job id (Solver_ssj.pendingReplyMap); a CTMC has no job identity, so it
+carries counts.</p>
+<p>The block trails the modulation, routing and node blocks of SN.NVARS
+(columns 1..R, R+1..2R and 2R+1), occupying columns 2R+1+r. Appending keeps
+every existing nvars reader valid, and the columns stay zero-width for models
+without reply signals, so no other model changes state width.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.reachableSpaceGenerator">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">reachableSpaceGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.reachableSpaceGenerator" title="Link to this definition"></a></dt>
+<dd><p>[SSQ,SSH,QN] = REACHABLESPACEGENERATOR(QN,OPTIONS)</p>
+<p>This differs from spaceGenerator as it is restricted to states reachable
+from the initial state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.reachabilityAnalysis">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">reachabilityAnalysis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.reachabilityAnalysis" title="Link to this definition"></a></dt>
+<dd><p>[SS] = RECHABILITYANALSYSIS(QN, CUTOFF)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.priorityCanonicalPerms">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">priorityCanonicalPerms</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">S</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.priorityCanonicalPerms" title="Link to this definition"></a></dt>
+<dd><p>MI = PRIORITYCANONICALPERMS(SN, N, S)</p>
+<p>&#64;brief Job-position rows of an LCFSPRIO station in the multiset_perms layout of fromMarginal
+&#64;param sn Network structure, read for classprio
+&#64;param n 1xR per-class jobs at the station
+&#64;param S number of servers
+&#64;return mi One row per (in-service mix, canonical buffer): waiting jobs first, the min(S,sum(n)) jobs in service last</p>
+<p>A non-preemptive server may hold any class mix, so every split of n into
+min(S,sum(n)) jobs in service is crossed with the canonical buffers of the
+rest (State.priorityCanonicalBuffers). The in-service columns list each class
+once per job in ascending class order, as only their per-class counts are
+read.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.priorityCanonicalBuffers">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">priorityCanonicalBuffers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.priorityCanonicalBuffers" title="Link to this definition"></a></dt>
+<dd><p>BUFS = PRIORITYCANONICALBUFFERS(SN, B)</p>
+<p>&#64;brief Waiting-buffer contents of an LCFSPRIO station in the priority-canonical layout
+&#64;param sn Network structure, read for classprio
+&#64;param b 1xR per-class waiting counts
+&#64;return bufs One row per canonical buffer (class ids, length sum(b)); zeros(1,0) when b is empty</p>
+<p>An LCFSPRIO server takes the most recent arrival of the most urgent level
+present (lowest classprio), so the order ACROSS levels is never read. The
+buffer is grouped by level, the least urgent level leftmost and the most
+urgent one at the head (rightmost, the end afterEventStation serves from),
+and only the order WITHIN a level is enumerated. afterEventStation keeps the
+layout by inserting an arrival at the tail of its own level. Enumerating the
+cross-level sequence as well priced a two-class queue at cutoff 25 at about
+1e14 states against 1301 here. HOL and FCFSPRIO keep the full arrival-order
+sequence (owner decision 2026-10-16).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingSpace">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingSpace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">space</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingSpace" title="Link to this definition"></a></dt>
+<dd><p>SPACE = POLLINGSPACE(SN, IND, SPACE)</p>
+<p>Append the polling controller columns to the rows of SPACE, which must hold
+the [buffer, server, routing-variable] layout of a polling station. Rows are
+expanded into one row per controller configuration the discipline can
+occupy, and rows for which no configuration exists are dropped.</p>
+<p>Enumerating the controller per row rather than as a blind cartesian product
+is what keeps the state space tight and the chain irreducible: pos is pinned
+to the class in service, a switchover excludes a busy service facility, and a
+park excludes a non-empty station. A cartesian product would instead admit
+states such as “serving buffer 1 while a class-2 job occupies the server”,
+which no transition can reach or leave in a way consistent with the marginals.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingSet">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingSet</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">pos</span></em>, <em class="sig-param"><span class="pre">swk</span></em>, <em class="sig-param"><span class="pre">ctr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingSet" title="Link to this definition"></a></dt>
+<dd><p>SPACE_VAR = POLLINGSET(PINFO, SPACE_VAR, POS, SWK, CTR)</p>
+<p>Write the polling controller into the local-variable columns of a state row.
+Columns that State.pollingInfo elides are dropped: they are reconstructible
+from the rest of the state (see State.pollingGet), so materializing them
+would split each state into copies that no observation can tell apart.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingProject">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingProject</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">trips</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingProject" title="Link to this definition"></a></dt>
+<dd><p>BLOCK = POLLINGPROJECT(PINFO, TRIPS)</p>
+<p>Project full [pos, swk, ctr] controller triples onto the columns that
+State.pollingInfo materializes. The elided columns are reconstructible from
+the rest of the state (see State.pollingGet), so keeping them would split
+each state into copies no observation can tell apart.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingNext">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingNext</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">pos</span></em>, <em class="sig-param"><span class="pre">nbuf</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">arrived</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingNext" title="Link to this definition"></a></dt>
+<dd><p>[Q, MODE, BUDGET] = POLLINGNEXT(PINFO, POS, NBUF, R, ARRIVED)</p>
+<p>Resolve the tangible controller state a polling server reaches once it stops
+serving buffer POS. NBUF(r) is the number of class-r jobs waiting in the
+buffer (the service facility is empty at this point).</p>
+<p>ARRIVED (default false) selects where the cyclic walk starts. When false the
+server is LEAVING pos, so the walk starts at pos+1; when true the server has
+just ARRIVED at pos (a switchover into pos has completed, or the server is
+parked at pos) and pos itself is examined first, without charging its
+switchover a second time.</p>
+<dl class="simple">
+<dt>MODE = 1  start a visit to buffer q: q has work and is reached in zero time.</dt><dd><p>BUDGET is the initial value of the ctr column for that visit.</p>
+</dd>
+<dt>MODE = 2  enter the switchover into buffer q: a strictly positive timer, so</dt><dd><p>this is where the server dwells. BUDGET is 0 (the visit budget is
+only set once the server arrives at q).</p>
+</dd>
+<dt>MODE = 0  park at q: the walk completed a full lap without finding work and</dt><dd><p>without meeting a timed switchover, which can only happen when the
+station is empty and every switchover is immediate. The server
+would otherwise cycle in zero time forever, so it is held here
+until the next arrival. q is canonical and unobservable.</p>
+</dd>
+</dl>
+<p>The walk is what makes an Immediate() switchover a zero-time leg rather than
+a state: the server passes straight through such a buffer when it has no
+work, and only stops at a buffer that either has work or costs time to reach.
+This is the classical cyclic-polling discipline, in which the server visits
+the buffers in strict cyclic order and pays the switchover of every buffer it
+moves to, whether or not that buffer turns out to have work.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingLand">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingLand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">q</span></em>, <em class="sig-param"><span class="pre">mode</span></em>, <em class="sig-param"><span class="pre">budget</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">pieist</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingLand" title="Link to this definition"></a></dt>
+<dd><p>[ROWS, PROBS] = POLLINGLAND(PINFO, Q, MODE, BUDGET, SPACE_BUF, SPACE_SRV, SPACE_VAR, K, KS, PIEIST, R)</p>
+<p>Materialize the state rows a polling server lands in after State.pollingNext
+has resolved (Q, MODE, BUDGET), together with the probability of each. The
+three inputs SPACE_BUF/SPACE_SRV/SPACE_VAR are single rows describing the
+station at the instant the decision is taken, i.e. with the completed job (if
+any) already removed from the service facility.</p>
+<p>PROBS splits a landing across the entry phases of a phase-type: which phase a
+service or a switchover starts in is a random choice, so one decision yields
+one row per entry phase, weighted by the corresponding entry probability.
+Callers fold PROBS into the transition rate rather than into outprob, since
+the branching happens at the instant the active event fires.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingInit">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingInit</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">nbuf</span></em>, <em class="sig-param"><span class="pre">srvclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingInit" title="Link to this definition"></a></dt>
+<dd><p>BLOCK = POLLINGINIT(SN, IND, NBUF, SRVCLASS)</p>
+<p>Canonical initial value of the polling controller columns for a station whose
+buffers hold NBUF and whose service facility holds a class-SRVCLASS job (0
+when empty). Returns a 1-by-pinfo.width row, empty when the node is not a
+polling station or carries no materialized controller column.</p>
+<p>The row is always one that State.pollingBlocks also enumerates, so that the
+initial state is a member of the generated state space.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingInfo">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingInfo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingInfo" title="Link to this definition"></a></dt>
+<dd><p>PINFO = POLLINGINFO(SN, IND)</p>
+<p>Derived description of the polling controller at the station of node IND.
+Returns [] when the node is not a polling station.</p>
+<p>The polling controller is stored in the trailing local-variable block of the
+station state, whose width is sn.nvars(ind,2*R+1). The block holds, in order,
+the columns [pos, swk, ctr]; each is materialized only when the discipline
+actually needs it (see the widths below), so that a polling station never
+carries state that its dynamics cannot distinguish.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>pos  index of the buffer the server is currently at (serving) or heading to</dt><dd><p>(switching). It is materialized only when at least one switchover is
+non-immediate: while a job is in service pos always equals the class of
+that job, and while the station is empty and every switchover is
+immediate the server position is unobservable (see PARKED below).</p>
+</dd>
+<dt>swk  0 when the server sits at pos, otherwise the phase of the switchover</dt><dd><p>PH into buffer pos. Materialized only when some switchover is
+non-immediate.</p>
+</dd>
+<dt>ctr  the visit budget, materialized for every discipline except EXHAUSTIVE:</dt><dd><dl class="simple">
+<dt>GATED        jobs of class pos admitted at the polling instant that</dt><dd><p>have not completed yet (the job in service counts as
+one of them), so the visit ends when ctr reaches 0;</p>
+</dd>
+<dt>KLIMITED     services still permitted in this visit, the one in</dt><dd><p>progress included;</p>
+</dd>
+<dt>GLIMITED     as GATED, but at most K of the jobs present at the</dt><dd><p>polling instant are admitted (G-limited);</p>
+</dd>
+<dt>DECREMENTING the target class-pos population: the visit ends once</dt><dd><p>the population has dropped to ctr, i.e. one below the
+level found at the polling instant (semi-exhaustive).</p>
+</dd>
+</dl>
+</dd>
+</dl>
+</div></blockquote>
+<p>Three further columns extend the block, again only when the feature that
+needs them is set (Queue.setPollingTable/setPollingOrder/setPollingTimer):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>src  load-dependent order only: the buffer whose switchover law the server</dt><dd><p>is walking (the switchover is charged on the buffer LEFT, while pos
+holds the buffer the server is heading to). Materialized only when
+the timed legs do not all share one law.</p>
+</dd>
+<dt>tht  visit timer: 0 when no timer runs (or, while serving, once a</dt><dd><p>non-preemptive timer has expired and the visit ends at the next
+completion), otherwise the phase of the holding timer (LOCAL) or of
+the residual rotation time that bounds the visit (GLOBAL).</p>
+</dd>
+<dt>trt  GLOBAL timer only, one column per polled class: the phase of the</dt><dd><p>token rotation timer TRT_r, 0 once it has expired (token late).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>With a polling table (Haverkort section 9.1.2) the server walks the table
+positions 1..M cyclically, pinfo.ring(p) being the class served at
+position p, and pos holds the table POSITION. In the cyclic order ring is
+1..R, so position and class coincide and the state is the classical one.
+pos is materialized in table mode also when the table repeats a class, since
+the class in service then no longer determines the position.</p>
+<p>The full controller vector handled by State.pollingGetFull/pollingSetFull
+and State.pollingBlocks is [pos, swk, ctr, src, tht, trt_1..trt_R], of width
+5+R; State.pollingProject keeps the materialized columns.</p>
+<dl>
+<dt>The three tangible controller configurations are therefore</dt><dd><p>SERVING(p)   swk=0, one class-p job in the service facility;
+SWITCHING(p) swk&gt;0, service facility empty;
+PARKED       swk=0, service facility empty, station empty. Reachable only</p>
+<blockquote>
+<div><p>when every switchover is immediate, in which case a server that
+completes a full lap without finding work would otherwise cycle
+in zero time forever. pos is then unobservable and canonical.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>Immediate() switchovers are NOT represented as states: Immediate.getProcess
+returns an exponential of rate GlobalConstants.Immediate, and taking that
+literally would put a ~1e8 rate in the generator (stiff, and a spurious state
+per buffer). They are instead folded into the enclosing transition by
+State.pollingNext, which walks the cyclic order until a tangible state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingGet">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingGet</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">srvclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingGet" title="Link to this definition"></a></dt>
+<dd><p>[POS, SWK, CTR] = POLLINGGET(PINFO, SPACE_VAR, SRVCLASS)</p>
+<p>Read the polling controller out of the local-variable columns of a single
+state row. SRVCLASS is the class currently in the service facility, or 0 when
+the facility is empty.</p>
+<p>The columns that State.pollingInfo elides are reconstructed here, so that
+callers always see a complete controller:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>pos  when not materialized, every switchover is immediate, so the server is</dt><dd><p>either serving (and then it stands at the buffer of the job in
+service) or parked (and then its position is unobservable: from a park
+with only immediate switchovers the walk reaches any buffer in zero
+time, so all positions have identical dynamics and 1 is canonical).</p>
+</dd>
+<dt>swk  when not materialized, no switchover takes time, so the server is</dt><dd><p>never inside one.</p>
+</dd>
+<dt>ctr  when not materialized the discipline is EXHAUSTIVE, which bounds a</dt><dd><p>visit by the buffer draining rather than by a budget.</p>
+</dd>
+</dl>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingBudget">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingBudget</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">nbufq</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingBudget" title="Link to this definition"></a></dt>
+<dd><p>BUDGET = POLLINGBUDGET(PINFO, NBUFQ)</p>
+<p>Initial value of the ctr column of a visit that starts at a buffer holding
+NBUFQ waiting jobs. NBUFQ is the class-q population at the polling instant:
+the service facility is empty when a visit starts, so it is the whole
+class-q population at the station.</p>
+<p>See State.pollingInfo for the meaning of ctr under each discipline.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.pollingBlocks">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">pollingBlocks</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pinfo</span></em>, <em class="sig-param"><span class="pre">srvclass</span></em>, <em class="sig-param"><span class="pre">nbuf</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.pollingBlocks" title="Link to this definition"></a></dt>
+<dd><p>TRIPS = POLLINGBLOCKS(PINFO, SRVCLASS, NBUF, R)</p>
+<p>Every controller configuration compatible with a service facility holding a
+class-SRVCLASS job (0 when empty) and buffers holding NBUF. Returns one
+[pos, swk, ctr] triple per configuration, in full regardless of which columns
+State.pollingInfo materializes (project with State.pollingProject), and zero
+rows when the combination is unoccupiable.</p>
+<p>The three tangible configurations of State.pollingInfo map as follows.</p>
+<p>SERVING(p): the server stands at the buffer of the job it is serving, so pos
+is pinned to srvclass. The visit budget is free within the bounds its
+discipline can have left it in:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>GATED        ctr counts the jobs admitted at the polling instant that have</dt><dd><p>not completed, the one in service included, so ctr &gt;= 1; and
+the ctr-1 still uncompleted ones are all waiting in the
+buffer, so ctr-1 &lt;= nbuf(p).</p>
+</dd>
+</dl>
+<p>KLIMITED     1 &lt;= ctr &lt;= K, the one in service counted.
+GLIMITED     as GATED, and the admitted count is also capped at K, so</p>
+<blockquote>
+<div><p>1 &lt;= ctr &lt;= min(K, nbuf(p)+1).</p>
+</div></blockquote>
+<dl class="simple">
+<dt>DECREMENTING ctr is the population the visit is driving the class down to;</dt><dd><p>it started at one below the level found and the visit is still
+running, so the current population nbuf(p)+1 exceeds it.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>SWITCHING(q): the facility must be empty, and q must be a buffer whose
+switchover takes time, since a zero-time one is never dwelt in. Every phase
+of that switchover is reachable. Jobs may wait meanwhile: this is exactly the
+configuration that makes a polling station non-work-conserving.</p>
+<p>PARKED: the facility and the whole station are empty and no switchover takes
+time. With work waiting and only immediate switchovers the server would have
+reached it in zero time, so an idle facility and a non-empty station is
+unoccupiable and yields no rows at all. That pruning matters even when no
+column is materialized: leaving those rows in the state space would make the
+generator reducible.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.passAndSwap">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">passAndSwap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">G</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.passAndSwap" title="Link to this definition"></a></dt>
+<dd><p>[CNEW, DEPCLASS, CHAIN] = PASSANDSWAP(C, P, G)</p>
+<p>Applies the pass-and-swap mechanism (Dorsman &amp; Gardner 2024, Queueing
+Systems 107:205-256, Sect. 2.3) triggered by the service completion of the
+job in position P of an order-independent/pass-and-swap (PAS) queue.</p>
+<dl>
+<dt>Inputs:</dt><dd><p>c - 1 x n ordered state vector of class indices; c(1) is the oldest job.
+p - position (1..n) of the job whose service token completes.
+G - (nclasses x nclasses) swapping graph adjacency (G(i,j)~=0 iff a class-i</p>
+<blockquote>
+<div><p>job may take the place of a class-j job; undirected, self-loops allowed).</p>
+</div></blockquote>
+</dd>
+<dt>Outputs:</dt><dd><p>cnew     - 1 x (n-1) ordered state vector after the pass-and-swap transition.
+depClass - class index of the job that departs the system.
+chain    - sequence of positions (in the original c) visited by the scan;</p>
+<blockquote>
+<div><p>chain(1)=p is the vacated slot, c(chain(end)) is the departing job.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>Mechanism: starting at position p, the completing job scans backwards (towards
+newer/later positions) for the first job whose class is swappable with its own
+per G; it takes that job’s place, ejecting it. The ejected job repeats the
+scan from its new position. The chain ends when an ejected job finds no
+swappable successor: that job departs. Classes shift one step along the chain
+and the head-of-chain slot is removed.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.isValid">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">isValid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.isValid" title="Link to this definition"></a></dt>
+<dd><p>ISVALID Validate network state against capacity and scheduling constraints</p>
+<p>&#64;brief Checks if a given state is valid according to network constraints
+&#64;param sn Network structure or Network object
+&#64;param n Number of jobs per class at the station
+&#64;param s Number of jobs per class that are currently running/being served
+&#64;param options Optional validation configuration parameters
+&#64;return isValid Boolean indicating if the state satisfies all constraints</p>
+<p>Validates whether a proposed network state is feasible
+given the network’s capacity limitations, scheduling constraints, and
+other structural requirements. It is essential for state space generation
+and state-based analysis methods.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.isPhysicalCapacity">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">isPhysicalCapacity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.isPhysicalCapacity" title="Link to this definition"></a></dt>
+<dd><p>TF = ISPHYSICALCAPACITY(SN, IST, CLASS)</p>
+<p>True when the capacity bound at station IST for CLASS is a PHYSICAL finite
+capacity (setCapacity/setClassCapacity), as opposed to a state-space CUTOFF
+imposed on an open class only to bound enumeration.</p>
+<p>This distinction matters because the producer’s capacity/classcap arguments
+have the open-class cutoff folded in: solver_ssa overwrites sn.cap/sn.classcap
+with min(cutoff, physical), so at the cutoff boundary they are finite even
+when there is no physical cap. Treating a cutoff boundary as a physical one
+would turn a state-space truncation into a self-loop loss (wrong ArvR and a
+perturbed sample path). Only a physical cap should trigger the loss/block
+refusal semantics; a cutoff-only refusal must fall back to the pre-change
+truncation (place the job, let the en_o capacity filter delete the row).</p>
+<p>The reliable in-producer signal is the DROP RULE. refreshCapacity sets a
+finite-capacity drop rule (DROP, or a blocking/retrial rule) exactly when the
+station has a physical finite capacity for the class; an open class bounded
+only by the cutoff keeps the WAITQ default. So a non-WAITQ, non-unset drop
+rule marks a physical capacity. (A user who explicitly sets WAITQ on a
+physical cap is the one ambiguous case; it is already ill-defined – CTMC
+drops, JMT blocks – and is treated here as a cutoff, i.e. truncated.)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.isCatastropheSignal">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">isCatastropheSignal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.isCatastropheSignal" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISCATASTROPHESIGNAL(SN, CLASS)</p>
+<p>True if signal class CLASS empties a station on arrival. The signaltype is
+consulted alongside the iscatastrophe flag so that the two encodings of a
+catastrophe cannot disagree (SolverMAM applies the same test).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.initialOccupancy">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">initialOccupancy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">r</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.initialOccupancy" title="Link to this definition"></a></dt>
+<dd><p>N = INITIALOCCUPANCY(SN, IND, R)</p>
+<p>Number of class-R jobs held by node IND in the DECLARED initial state, or 0
+when no initial state is available.</p>
+<p>Used to bound the enumerated local state space from below. A station whose
+visit ratio is zero is never re-entered, but it may still hold jobs at time
+zero: an SPN place with no input arc is a TRANSIENT state of the chain, not an
+absent one. Enumerating up to the initial occupancy keeps that state in the
+space; the unreachable-state pruning in solver_ctmc then removes whatever the
+chain cannot actually reach.</p>
+<p>See _kb/11-conventions-and-gotchas.md.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.immfeedSyncMask">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">immfeedSyncMask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">sync</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.immfeedSyncMask" title="Link to this definition"></a></dt>
+<dd><p>MASK = IMMFEEDSYNCMASK(SN, SYNC)</p>
+<p>Logical vector, one entry per synchronization, marking the ones that are an
+IMMEDIATE-FEEDBACK SELF-LOOP: a departure whose passive half is an arrival
+back at the same station, in a class the station holds its server for
+(sn.immfeed, set by Queue.setImmediateFeedback or JobClass.setImmediateFeedback).</p>
+<p>The departure half of such a synchronization must run with NOPROMOTE, so the
+vacated server is not given to a waiting job and the fed-back arrival seizes
+it instead. Every solver that walks sn.sync must consult this, or it answers
+a model in which the self-looping job re-queues behind the waiting jobs.</p>
+<p>The class read is the PASSIVE one: after a class switch the job comes back as
+the class it was switched INTO, and refreshSync folds the switch into sn.rt,
+so a class-switching self-loop is still one synchronization with
+passive.node == active.node.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.getHashOrAdd">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">getHashOrAdd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.getHashOrAdd" title="Link to this definition"></a></dt>
+<dd><p>[HASHID, QN] = GETHASHORADD(QN, IND, INSPACE)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.getHash">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">getHash</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.getHash" title="Link to this definition"></a></dt>
+<dd><p>HASHID = GETHASH(QN, IND, INSPACE)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarginalPool">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarginalPool</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarginalPool" title="Link to this definition"></a></dt>
+<dd><p>SPACE = FROMMARGINALPOOL(SN, IND, N)</p>
+<p>Local states with marginal N at a station with heterogeneous server pools,
+as rewritten for the CTMC by solver_ctmc_pools (see
+State.afterEventStationPool for the layout and the semantics). A row is
+[buffer | servers | pool order]: every split of the jobs into in-service
+(per class and pool, within the pool sizes) and waiting ones such that no
+waiting job has a free compatible server, every phase assignment of the jobs
+in service, every order of the waiting jobs (per-class counts under SIRO),
+and, under ALIS/FAIRNESS with a rotating pool order, every order index.</p>
+<p>The ordered buffer is W = max(1, min(sum(N), cap)) wide, so the widest
+marginal fixes the width of the station space, as at an FCFS station.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarginalBounds">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarginalBounds</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">lb</span></em>, <em class="sig-param"><span class="pre">ub</span></em>, <em class="sig-param"><span class="pre">cap</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarginalBounds" title="Link to this definition"></a></dt>
+<dd><p>SPACE = FROMMARGINALBOUNDS(QN, IND, LB, UB, CAP, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarginalAndStarted">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarginalAndStarted</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarginalAndStarted" title="Link to this definition"></a></dt>
+<dd><p>Wrapper: the discipline branches below return early from several places, so
+the synchronous-call (REPLY) counter columns are appended here, once, for
+every exit path. Without them the initial state is narrower than the
+enumerated local space, matchrow fails, and solver_ctmc silently skips its
+unreachable-state pruning – leaving the enumerated-but-unreachable
+“counter set while every job is here” states as a second absorbing class.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarginalAndRunning">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarginalAndRunning</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarginalAndRunning" title="Link to this definition"></a></dt>
+<dd><p>SPACE = FROMMARGINALANDRUNNING(QN, IND, N, S, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarginal">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarginal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarginal" title="Link to this definition"></a></dt>
+<dd><p>FROMMARGINAL Generate state space with specific marginal queue lengths</p>
+<p>&#64;brief Creates state space where a specific node has given marginal queue lengths
+&#64;param sn Network structure or Network object
+&#64;param ind Node index for which to set marginal queue lengths
+&#64;param n Vector of jobs per class at the specified node
+&#64;param options Optional structure with configuration parameters
+&#64;return space Generated state space satisfying marginal constraints</p>
+<p>Generates all possible network states where the specified
+node (ind) has exactly n(r) jobs of class r, for all classes. It is
+essential for state space analysis and marginal probability computations.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMargAndStarted">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMargAndStarted</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ntot</span></em>, <em class="sig-param"><span class="pre">stot</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMargAndStarted" title="Link to this definition"></a></dt>
+<dd><p>FROMMARGANDSTARTED Generate the states with a given TOTAL queue length and
+a given TOTAL number of started jobs</p>
+<p>&#64;brief Class-summed counterpart of State.fromMarginalAndStarted
+&#64;param sn Network structure or Network object
+&#64;param ind Node index
+&#64;param ntot Total number of jobs at the node, all classes summed
+&#64;param stot Total number of jobs that have started service
+&#64;param options Optional structure with configuration parameters
+&#64;return space Generated state space</p>
+<p>Where fromMarginalAndStarted takes one per-class vector N and one per-class
+vector S and builds ONE row, fromMargAndStarted takes only the two totals and
+returns the union of that row over every (N,S) pair consistent with them:
+sum(N)=NTOT, sum(S)=STOT, and S &lt;= N elementwise.</p>
+<p>Classes disabled at the station are excluded from the enumeration through
+classcap, for the reason documented in State.fromMarg.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.fromMarg">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">fromMarg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ntot</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.fromMarg" title="Link to this definition"></a></dt>
+<dd><p>FROMMARG Generate the state space with a given TOTAL queue length</p>
+<p>&#64;brief Creates the state space where a node holds NTOT jobs in total
+&#64;param sn Network structure or Network object
+&#64;param ind Node index
+&#64;param ntot Total number of jobs at the node, all classes summed
+&#64;param options Optional structure with configuration parameters
+&#64;return space Generated state space with the requested total</p>
+<p>This is the class-summed counterpart of State.fromMarginal: where
+fromMarginal fixes how many jobs of EACH class the node holds, fromMarg
+fixes only how many jobs it holds ALTOGETHER, and returns the union of
+fromMarginal over every class split of NTOT the node can hold.</p>
+<p>A class that is disabled at the station has classcap 0 and is excluded from
+the split enumeration up front rather than after the fact. Asking
+fromMarginal for a job of such a class yields an EMPTY local space, and an
+empty factor is absorbed by the cartesian product instead of annihilating
+it, so the job would silently disappear; see the same trap documented at
+cpp/include/line/lang/qn/state.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.cdclassfactor">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">cdclassfactor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">beta</span></em>, <em class="sig-param"><span class="pre">nirmat</span></em>, <em class="sig-param"><span class="pre">rows</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.cdclassfactor" title="Link to this definition"></a></dt>
+<dd><p>F = CDCLASSFACTOR(BETA, NIRMAT, ROWS, CLASS)</p>
+<p>Per-row class-dependence factor for event rates. BETA is a class-dependence
+handle mapping a 1xR per-class population vector n to the 1xR vector of
+dimensionless rate scalings beta_r(n) (see fes_beta_handle). NIRMAT is the
+per-state per-class population matrix (nstates x R, one row per enabled
+state). ROWS selects the enabled rows (logical mask or index vector over the
+rows of NIRMAT) and CLASS is the class completing service.</p>
+<p>For each selected row j the handle is evaluated on that row’s population
+vector and the component of the completing class is returned:</p>
+<blockquote>
+<div><p>F(j) = v(min(CLASS, numel(v))),  v = BETA(NIRMAT(ROWS(j),:))</p>
+</div></blockquote>
+<p>so a neutral scaling &#64;(n) 1 (scalar) yields F(j) = 1 for every class.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.cartesian">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">cartesian</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">inspace1</span></em>, <em class="sig-param"><span class="pre">inspace2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.cartesian" title="Link to this definition"></a></dt>
+<dd><p>INSPACE1 = CARTESIAN(INSPACE1, INSPACE2)</p>
+<p>Cartesian product of two matrices. It replicates elements of the first
+input matrix and pairs them with each row of the second input matrix.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.cacheRetrievalClassMap">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">cacheRetrievalClassMap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.cacheRetrievalClassMap" title="Link to this definition"></a></dt>
+<dd><p>[RCLIST, RCITEMS, RCORIGCLASS] = CACHERETRIEVALCLASSMAP(SN, IND)</p>
+<p>Canonical ordering of the retrieval classes of cache node IND, used to index
+block B of the cache local-variable vector (the per-retrieval-class counts of
+merged secondary requests).</p>
+<blockquote>
+<div><p>rcList       retrieval class indices, ascending
+rcItems      item served by each entry of rcList
+rcOrigClass  originating (arrival) class of each entry of rcList</p>
+</div></blockquote>
+<p>Returns empty arrays when the node has no retrieval system.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.arrivalIsLost">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">arrivalIsLost</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.arrivalIsLost" title="Link to this definition"></a></dt>
+<dd><p>TF = ARRIVALISLOST(SN, IST, CLASS)</p>
+<p>True when an arrival of CLASS that finds no room at station IST is LOST, and
+false when it must BLOCK the upstream instead. This is the single predicate
+that decides the refusal semantics; every refusal path must branch on it.</p>
+<p>The rule is the CLASS TYPE, not the drop rule:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>OPEN class   -&gt; LOST. The external arrival stream is memoryless, so a job</dt><dd><p>that finds the station full simply never enters. The caller
+must then leave the state UNCHANGED (a self-loop): the
+arrival event still fires, so the offered rate reaches the
+arrival-rate statistic and the loss shows up as
+ArvR - Tput. A self-loop cancels on the generator diagonal
+and therefore cannot perturb the stationary distribution,
+so QLen/Util/Tput are unaffected.</p>
+</dd>
+<dt>CLOSED class -&gt; BLOCKED. A closed network’s N jobs have nowhere to go;</dt><dd><p>population conservation is a defining invariant, so a
+closed job can never be dropped. The caller must return an
+EMPTY outspace, which disables the upstream departure until
+room frees.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>An explicit blocking drop rule (BAS/BBS/RSRD) also asks for blocking, for any
+class: the user has said the job must wait rather than be lost.</p>
+<p>This is the same open/closed predicate as the CTMC analyzer’s canDropClass
+and the BUG-12 utilization guard. Note the conventions are complementary, not
+contradictory: the arrival rate counts the OFFERED job (this predicate lets
+the event fire), while Util/QLen/Tput count only the CARRIED one.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterGlobalEvent">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterGlobalEvent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">glspace</span></em>, <em class="sig-param"><span class="pre">glevent</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterGlobalEvent" title="Link to this definition"></a></dt>
+<dd><p>[OUTGLSPACE, OUTRATE, OUTPROB, OUTCOMP] =  AFTERGLOBALEVENT(QN, IND, GLSPACE, GLEVENT, ISSIMULATION)</p>
+<p>OUTCOMP(io) is true when outcome io is a firing completion (a D1 firing of
+the active mode, which applies the PRE/POST place updates), and false when
+it is not (e.g. every ENABLE outcome). Callers must not re-derive this from
+the place markings: a transition whose firing outcome returns exactly what
+its enabling condition consumed leaves every marking invariant, yet still
+completes at a nonzero rate.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterFJEvent">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterFJEvent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">fjentry</span></em>, <em class="sig-param"><span class="pre">glspace</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterFJEvent" title="Link to this definition"></a></dt>
+<dd><p>[OUTGLOBALSTATES, OUTRATE, OUTPROB] = AFTERFJEVENT(SN, FJENTRY, GLSPACE, ISSIMULATION)</p>
+<p>Fire a fork synchronization (one entry of sn.fjsync, built by
+ModelAdapter.fjtag) on the global state GLSPACE, a cell array with the
+local state of every stateful node. The firing atomically consumes one
+parent job of class r held at the (stateful) Fork node and emits one
+sibling per branch, in the auxiliary classes of the entry’s tag, at the
+branch head nodes.</p>
+<dl class="simple">
+<dt>Enabling condition (evaluated on the global state):</dt><dd><ol class="arabic simple">
+<li><p>the Fork holds at least one class-r parent job;</p></li>
+<li><p>the entry’s tag is the LOWEST free tag for this (fork, class):
+a tag is free iff its auxiliary classes have zero occupancy
+network-wide. Canonical lowest-free-tag allocation ensures exactly
+one fjsync entry per (fork, class) is enabled in any state.</p></li>
+</ol>
+</dd>
+</dl>
+<p>Outputs: OUTGLOBALSTATES is a cell array of successor global states
+(full glspace cells); OUTRATE the firing rate (immediate) and OUTPROB
+the probability of each outcome (phase-entry mixtures of the sibling
+service processes at the branch heads). When ISSIMULATION is true a
+single outcome is returned, sampled internally.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventTransition">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventTransition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_fired</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventTransition" title="Link to this definition"></a></dt>
+<dd><p>job arrives in class, then reads and moves into hit or miss
+class, then departs</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationSignal">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationSignal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">pie</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationSignal" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, OUTSTART] = AFTEREVENTSTATIONSIGNAL(SN, IND, IST, INSPACE, CLASS, K, KS, S, PIE, SPACE_BUF, SPACE_SRV, SPACE_VAR)</p>
+<p>OUTSTART is the START annotation of each successor row (see State.tagArc):
+removing an IN-SERVICE victim hands its server to the head of the waiting
+line, which is a service start like a departure promotion. Removing a
+WAITING victim starts nobody. A batch removal can therefore start several
+jobs on one arc, and because two removal orders may end in the same
+destination state with different promotions, the merged row carries the
+probability-weighted EXPECTED number of starts – which is what the START
+filtration integrates against the arc weight.</p>
+<p>Passive arrival of a G-network signal class at station IST. A signal never
+joins the station: it acts on the jobs already there and is annihilated.</p>
+<p>CATASTROPHE empties the station of every job, ignoring the removal count
+distribution (a catastrophe removes all jobs by definition).</p>
+<dl class="simple">
+<dt>NEGATIVE removes a batch of jobs:</dt><dd><ul class="simple">
+<li><p>Victims. When the signal declares a target class (setmodel via
+forJobClass, sn.signaltarget &gt;= 1) only that class is eligible;
+otherwise every non-signal class is eligible. The untargeted case is
+the classic Gelenbe negative customer and agrees with SolverMAM and
+SolverLDES, which are both class-agnostic.</p></li>
+<li><p>Count. sn.signalremdist gives the batch-size pmf. An oversized batch
+empties the eligible jobs rather than driving the queue negative, so
+the pmf tail P(B &gt;= n) lumps onto “remove all n” (the min(B,n)
+clipping used by LDES and the tail term used by MAM).</p></li>
+<li><p>Policy. sn.signalrempolicy selects the victim: FCFS removes the oldest
+waiting job, LCFS the newest, RANDOM draws uniformly over waiting and
+in-service jobs. FCFS/LCFS only touch an in-service job when no job is
+waiting (two-tier, as in LDES).</p></li>
+</ul>
+</dd>
+</dl>
+<p>The station state carries no arrival-time order for in-service jobs, so
+when a policy has to reach into the servers the victim is drawn uniformly
+across the occupied phases (exact whenever at most one job of the class is
+in service, which covers every single-server station).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationReply">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationReply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">pie</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationReply" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, OUTSTART] = AFTEREVENTSTATIONREPLY(SN, IND, IST, CLASS, K, KS, S, PIE, SPACE_BUF, SPACE_SRV, SPACE_VAR)</p>
+<p>OUTSTART is the START annotation of each successor row (see State.tagArc):
+the reply takes the server it just released whenever one is free, which is a
+service start like any other; a reply that has to queue starts nobody.</p>
+<p>Arrival of a REPLY signal class at the FCFS station that is holding a server
+for the matching synchronous call. The reply completes the call:</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><p>one held server of the calling class is released (the reply block
+counter is decremented);</p></li>
+<li><p>if jobs are waiting, the head of line takes the released server, since
+those jobs queued before the reply arrived (FCFS buffer is right-aligned,
+head of line = rightmost occupied slot);</p></li>
+<li><p>the reply itself then joins like an ordinary arrival: into a server if
+one is still free, otherwise at the tail of the buffer.</p></li>
+</ol>
+</div></blockquote>
+<p>Unlike a NEGATIVE or CATASTROPHE signal the reply is NOT annihilated: it is a
+job that carries the call result onward, so it is served here (typically
+Immediate) and routed on by the ordinary routing matrix. This mirrors LDES,
+where a REPLY arrival frees the blocked server and then continues routing.</p>
+<p>The event is passive: the rate is set by the active departure at the callee.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationPool">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationPool</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">key</span></em>, <em class="sig-param"><span class="pre">capacity</span></em>, <em class="sig-param"><span class="pre">classcap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationPool" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] = AFTEREVENTSTATIONPOOL(…)</p>
+<p>Event handler for a station with heterogeneous server pools, rewritten by
+solver_ctmc_pools (sn.nodeparam{ind}.ctmcpool). The local state is
+[buffer | servers | local variables] as at any FCFS-family station: the
+buffer holds the WAITING jobs only (class ids right-aligned, the rightmost is
+the oldest; per-class counts under SIRO), and the class-r server block holds
+one sub-block of phases per compatible pool, so the pool of a job in service
+is read from its phase. The semantics are those of LDES:</p>
+<ul class="simple">
+<li><p>ARV: the candidate pools are the compatible pools with a free server. None:
+the job waits. Otherwise the station’s HeteroSchedPolicy picks the pool:
+ORDER the lowest index, ALFS the least flexible pool (fewest compatible
+classes, ties by index), FSF the pool with the highest rate for the class
+(ties by index), RAIS each candidate with equal probability, ALIS and
+FAIRNESS the first candidate of the rotating pool order, which then moves
+to the back when there was more than one candidate.</p></li>
+<li><p>DEP: the freed server of pool t takes the first waiting job, in the
+discipline’s service order, that pool t can serve. No rotation happens
+there: the freed pool is the only one with a free server.</p></li>
+<li><p>PHASE: a transition inside the block of the job’s pool.</p></li>
+</ul>
+<p>Invariant kept by every event and by State.fromMarginalPool: no waiting job
+has a free compatible server.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStationPAS">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStationPAS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStationPAS" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSL&gt;
+[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] = AFTEREVENTSTATIONPAS(…)</p>
+<p>Event handler for pass-and-swap (PAS) / order-independent (OI) stations.</p>
+<p>State layout (see State.fromMarginal): the local state is the full ordered
+list of class indices c=(c1,…,cn), c1 the oldest job, stored left-aligned
+in the first W = sn.cap(ist) columns and right zero-padded; the trailing V
+columns hold routing local variables (carried through unchanged). There is
+no server/buffer split: service is governed by the total rate function mu(c)
+(sn.nodeparam{ind}.svcRateFun) and the swapping graph G
+(sn.nodeparam{ind}.swapGraph), per Dorsman &amp; Gardner (2024), Sect. 2.</p>
+<ul class="simple">
+<li><p>ARV (passive): a class-<cite>class</cite> job joins at the back, c -&gt; (c, class),
+subject to capacity (lost when full).</p></li>
+<li><p>DEP (active): for each position p, the service token of position p fires at
+rate Delta_mu(c1..cp) = mu(c1..cp) - mu(c1..c_{p-1}); the pass-and-swap
+mechanism (State.passAndSwap) then determines the departing class. A DEP of
+<cite>class</cite> collects all positions whose pass-and-swap ejects a class-<cite>class</cite>
+job.</p></li>
+<li><p>PHASE: none (PAS service is exponential).</p></li>
+</ul>
+<p>START/PREEMPT tags. A PAS station has one clock for the whole station and no
+servers to hold, so “in service” means “at a position whose rate increment
+Delta_mu is positive”. A job therefore starts service exactly when a position
+goes from a zero increment to a positive one, which is what sub_startedHere
+compares. The two canaries bracket the rule: with mu(c) = 1 only the head is
+served, so a job starts when it reaches the head (M/M/1); with mu(c) = <a href="#id1"><span class="problematic" id="id2">|c|</span></a>
+every position is served, so every arrival starts at once (M/M/inf). Under a
+swap the tag follows the POSITION rather than the job identity, since
+pass-and-swap redefines which job holds a position. Nothing is ever pushed
+back out of service here, so OUTPREEMPT is identically zero.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventStation">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventStation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">phasessz</span></em>, <em class="sig-param"><span class="pre">phaseshift</span></em>, <em class="sig-param"><span class="pre">pie</span></em>, <em class="sig-param"><span class="pre">isf</span></em>, <em class="sig-param"><span class="pre">ismkvmod</span></em>, <em class="sig-param"><span class="pre">ismkvmodclass</span></em>, <em class="sig-param"><span class="pre">lldscaling</span></em>, <em class="sig-param"><span class="pre">lldlimit</span></em>, <em class="sig-param"><span class="pre">cdscaling</span></em>, <em class="sig-param"><span class="pre">hasOnlyExp</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">phi</span></em>, <em class="sig-param"><span class="pre">proc</span></em>, <em class="sig-param"><span class="pre">capacity</span></em>, <em class="sig-param"><span class="pre">classcap</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">key</span></em>, <em class="sig-param"><span class="pre">noPromote</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventStation" title="Link to this definition"></a></dt>
+<dd><p>NOPROMOTE (optional, default false): when true, a DEP at an FCFS-family
+station does not promote the head-of-buffer job into the vacated server.
+It is set only for the active (departure) half of an immediate-feedback
+self-loop (sn.immfeed), so the job that self-loops holds the server and the
+subsequent passive arrival re-enters service instead of re-queueing behind
+the waiting jobs. See State.afterEvent and solver_ssa.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventRouter">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventRouter</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventRouter" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE] = AFTEREVENTROUTER(SN, IND, EVENT, CLASS, ISSIMULATION, EVENTCACHE, SPACE_BUF, SPACE_SRV, SPACE_VAR, KEY)</p>
+<p>Handle router afterEvent logic</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventJoin">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventJoin" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE] = AFTEREVENTJOIN(SN, IND, INSPACE, EVENT, CLASS, ISSIMULATION, EVENTCACHE, KEY)</p>
+<p>Handle afterEvent logic for Join stations on FJ-augmented structs
+(see ModelAdapter.fjtag). The join state is a plain per-class count
+vector [n_1..n_R] of buffered jobs: auxiliary-class entries count the
+sibling tasks waiting for synchronization.</p>
+<p>ARV (passive): buffer the arriving job/sibling.
+DEP in an original class r (active, immediate): enabled when a plain
+class-r job is buffered, or when some tag t has the full required
+sibling multiset present (all B branches, identity matching by tag).
+The firing consumes the siblings of the LOWEST complete tag and lets
+one class-r job depart; the r-&gt;destination move is the regular sync
+pairing generated by refreshSync from the join routing.</p>
+<p>QUORUM join (JoinStrategy.PARTIAL, fj.quorum{r} = k): the row is
+[debt_1..debt_D, n_1..n_R], one debt counter per tag of a quorum chain.
+The DEP fires on the lowest FRESH tag (debt 0) holding k siblings in total,
+consumes them and sets that tag’s debt to the siblings still on the
+branches; an ARV of a sibling whose tag has debt is absorbed (debt - 1).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventInit">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventInit</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventInit" title="Link to this definition"></a></dt>
+<dd><p>CTX = AFTEREVENTINIT(SN)
+Precomputes the loop-invariant setup of State.afterEvent so that hot
+callers (e.g., the solver_ssa Gillespie loop, which re-evaluates every
+synchronization at every step) avoid re-deriving it on each call.</p>
+<p>IMPORTANT: ctx caches sn.nservers, sn.cap and sn.classcap. It must be
+built AFTER any caller-side rewrite of these fields (solver_ssa rewrites
+them in its preamble: Inf servers at delay nodes and open-class cutoffs)
+and AFTER sn_nonmarkov_toph, and the SAME sn must be passed to afterEvent
+alongside ctx. Building ctx from a stale sn silently drops blocking and
+server-count semantics.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventHashedOrAdd">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventHashedOrAdd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inhash</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventHashedOrAdd" title="Link to this definition"></a></dt>
+<dd><p>[OUTHASH, OUTRATE, OUTPROB, QN] =  AFTEREVENTHASHEDORADD(QN, IND, INHASH, EVENT, CLASS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventHashedFromSpace">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventHashedFromSpace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventHashedFromSpace" title="Link to this definition"></a></dt>
+<dd><p>[OUTHASH, OUTRATE, OUTPROB, OUTSTART, OUTPREEMPT] = AFTEREVENTHASHEDFROMSPACE(SN, IND, INSPACE, EVENT, CLASS)</p>
+<p>State.afterEventHashed with a RAW input state instead of a hash: the
+successors are still hashed, but the predecessor need not be a state of the
+chain.</p>
+<p>This exists for the IMMEDIATE-FEEDBACK self-loop (sn.immfeed). Its departure
+half runs with noPromote and so leaves the server idle with jobs still
+waiting, which has no row in the enumerated space – between events a
+work-conserving station never idles with a queue, so State.spaceGenerator
+never emits it. Hashing that intermediate returns -1 and the whole arc is
+dropped, which is worse than ignoring the flag: the generator loses the
+transitions instead of merely re-queueing the job. The two halves therefore
+compose on the raw vector, and only the state the PAIR ends in is hashed.</p>
+<p>See State.immfeedSyncMask for which synchronizations these are.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.roundMarginalPreservingChains">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">roundMarginalPreservingChains</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.roundMarginalPreservingChains" title="Link to this definition"></a></dt>
+<dd><p>N = ROUNDMARGINALPRESERVINGCHAINS(N, SN)</p>
+<p>Round a fractional marginal queue-length matrix (station x class) to
+integers with the largest remainder method, so that every closed chain
+keeps exactly its own population. Plain element-wise rounding does not: it
+can move a job between two classes of the same chain or lose one
+altogether, which yields a state outside the state space, or inside a
+different chain population and hence a different steady state. Open chains
+are rounded element-wise, their population being unbounded.</p>
+<p>Twin of jline.lang.state.State.roundMarginalPreservingChains (JAR) and of
+line_solver.api.state.marginal.roundMarginalPreservingChains (python).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventFork">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventFork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventFork" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSL&gt;
+[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE] = AFTEREVENTFORK(SN, IND, EVENT, CLASS, ISSIMULATION, EVENTCACHE, SPACE_BUF, SPACE_SRV, SPACE_VAR, KEY)</p>
+<p>Handle afterEvent logic for stateful Fork nodes (FJ-augmented structs
+only, see ModelAdapter.fjtag). The fork state is a per-class count of
+parent jobs momentarily held before the fork firing. Arrivals are
+buffered here; the atomic multi-branch emission is not a DEP event but
+a fork firing synchronization (sn.fjsync) handled by State.afterFJEvent.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventHashed">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventHashed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inhash</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventHashed" title="Link to this definition"></a></dt>
+<dd><p>[OUTHASH, OUTRATE, OUTPROB, OUTSTART, OUTPREEMPT] =  AFTEREVENTHASHED(QN, IND, INHASH, EVENT, CLASS)</p>
+<p>OUTSTART and OUTPREEMPT are the START/PREEMPT annotations of each successor,
+carried alongside the hashed successor because both CTMC and SSA reach the
+state machine through here. See State.afterEvent.</p>
+<p>THE INPUT IS A HASH, SO THE INPUT MUST BE A STATE OF THE CHAIN. The departure
+half of an immediate-feedback self-loop leaves the server idle with jobs still
+waiting, which is NOT a state of the chain – the enumerated space has no row
+for it, because between events a work-conserving station never idles with a
+queue – so that pair must compose on the raw vector instead. See
+State.afterEventHashedFromSpace and State.immfeedSyncMask.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEvent">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEvent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">inspace</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">ctx</span></em>, <em class="sig-param"><span class="pre">noPromote</span></em>, <em class="sig-param"><span class="pre">bypass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEvent" title="Link to this definition"></a></dt>
+<dd><p>[OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] =  AFTEREVENT(QN, IND, INSPACE, EVENT, CLASS, ISSIMULATION, EVENTCACHE, CTX, NOPROMOTE)</p>
+<p>OUTSTART and OUTPREEMPT are (rows of OUTSPACE) x (classes) integer matrices
+holding the START and PREEMPT tags of each successor arc: how many class-r
+jobs begin holding a server on that arc, and how many are pushed back into
+the buffer by it. They are annotations on the arcs above, not events: no
+rate, probability or state depends on them, and a caller that asks for only
+the first four outputs pays nothing for them.</p>
+<p>CTX (optional): loop-invariant context precomputed by State.afterEventInit
+on the SAME sn passed here (after any caller-side rewrite of
+nservers/cap/classcap, see solver_ssa preamble). Hot callers pass it to
+skip the per-call setup below; semantics are identical.</p>
+<p>NOPROMOTE (optional, default false): forwarded to State.afterEventStation.
+When true, a DEP at an FCFS-family station does not promote a waiting job
+into the vacated server. Set only for the departure half of an
+immediate-feedback self-loop (sn.immfeed) so the fed-back job holds the
+server rather than re-queueing. It is part of the cache key below so that
+immediate-feedback and ordinary departures never collide in the cache.</p>
+<p>BYPASS (optional, default false): skip the station extensions SolverCTMC
+prepares on its own struct copy (sn.ctmcstate: setup and delay-off, finite
+retrial attempts, server parallelism; see State.afterEventExt), which wrap
+the ordinary events below and call back here with BYPASS set.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="State.afterEventCache">
+<span class="sig-prename descclassname"><span class="pre">State.</span></span><span class="sig-name descname"><span class="pre">afterEventCache</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">isSimulation</span></em>, <em class="sig-param"><span class="pre">eventCache</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">space_buf</span></em>, <em class="sig-param"><span class="pre">space_srv</span></em>, <em class="sig-param"><span class="pre">space_var</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#State.afterEventCache" title="Link to this definition"></a></dt>
+<dd><p>job arrives in class, then reads and moves into hit or miss
+class, then departs</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.html" class="btn btn-neutral float-left" title="lang" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.constant.html" class="btn btn-neutral float-right" title="lang.constant" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

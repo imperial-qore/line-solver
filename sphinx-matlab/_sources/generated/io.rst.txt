@@ -1,0 +1,7 @@
+io
+==
+
+.. mat:automodule:: io
+   :members:
+   :undoc-members:
+   :show-inheritance:

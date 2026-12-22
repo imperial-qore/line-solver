@@ -1,0 +1,16 @@
+<map id="line::ldes::LdesResult::BusyPeriodTarget" name="line::ldes::LdesResult::BusyPeriodTarget">
+<area shape="rect" id="Node000001" title="One measured busy period target (–busyperiod): a station, a station&#45;class pair, or a declared station..." alt="" coords="156,328,316,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,212,118,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,244,212,326,209,330,100,248"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,212,72,212,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,212,329,237"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="239,251,239,328,233,328,233,251"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="255,109,385,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="304,146,248,214,243,210,300,143"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="353,212,519,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="357,139,392,163,415,187,431,210,427,213,410,191,389,167,354,143"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="301,5,339,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="323,45,323,109,317,109,317,45"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="407,247,269,330,266,326,404,242"/>
+</map>

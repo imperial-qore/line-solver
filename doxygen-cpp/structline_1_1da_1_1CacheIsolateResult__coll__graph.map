@@ -1,0 +1,17 @@
+<map id="line::da::CacheIsolateResult&lt; T &gt;" name="line::da::CacheIsolateResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of da_cache_isolate, mirroring [gamma,lambda_cache,Rcost]." alt="" coords="819,101,1060,126"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="509,36,648,76"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="662,65,795,85,869,98,868,103,794,91,661,70"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,98,44,123"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="52,88,67,80,174,43,219,33,262,27,352,26,466,35,509,40,509,45,465,40,352,32,262,32,220,38,175,48,69,85,54,93"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,98,291,123"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="58,108,161,108,161,113,58,113"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="489,164,668,204"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="57,121,162,156,238,175,315,185,390,188,465,185,489,185,489,190,465,191,390,193,314,191,237,180,161,161,56,126"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="281,92,314,84,416,68,509,58,509,64,417,74,315,89,282,97"/>
+<area shape="poly" id="edge7_Node000005_Node000004" title=" " alt="" coords="258,129,285,145,316,157,359,169,404,176,489,182,489,188,403,181,358,174,314,163,283,150,255,134"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="509,101,648,126"/>
+<area shape="poly" id="edge9_Node000006_Node000004" title=" " alt="" coords="304,109,509,110,509,115,304,114"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="681,161,873,123,874,129,682,167"/>
+<area shape="poly" id="edge8_Node000001_Node000006" title=" " alt="" coords="662,111,819,111,819,116,662,116"/>
+</map>

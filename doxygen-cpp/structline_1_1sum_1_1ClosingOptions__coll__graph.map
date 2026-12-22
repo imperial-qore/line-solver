@@ -1,0 +1,5 @@
+<map id="line::sum::ClosingOptions" name="line::sum::ClosingOptions">
+<area shape="rect" id="Node000001" title="Closing controls; Kclosed is the population given to the open classes." alt="" coords="5,101,193,127"/>
+<area shape="rect" id="Node000002" href="$structline_1_1sum_1_1SumOptions.html" title="Convergence controls, mirroring the trailing (tol, maxiter) arguments." alt="" coords="15,5,184,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,45,102,101,97,101,97,45"/>
+</map>

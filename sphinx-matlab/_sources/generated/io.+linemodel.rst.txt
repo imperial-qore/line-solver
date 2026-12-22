@@ -1,0 +1,7 @@
+io.+linemodel
+=============
+
+.. mat:automodule:: io.+linemodel
+   :members:
+   :undoc-members:
+   :show-inheritance:

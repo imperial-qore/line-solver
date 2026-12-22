@@ -1,0 +1,38 @@
+<map id="include/line/solvers/solver_options.h" name="include/line/solvers/solver_options.h">
+<area shape="rect" id="Node000001" title="The keyword arguments a solver takes, as one struct." alt="" coords="53,5,201,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="41,247,112,273"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="77,48,46,67,22,95,11,120,8,142,13,164,22,191,36,216,54,236,50,240,32,219,17,193,7,165,3,142,6,118,17,92,42,63,74,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,93,90,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="113,47,82,84,78,81,109,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="331,247,390,273"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="202,33,264,48,330,73,362,90,391,111,417,136,438,166,442,188,433,208,416,227,396,242,392,238,412,223,428,206,437,187,433,168,413,140,388,115,359,95,327,78,262,53,201,39"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="32,167,95,192"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="127,46,118,81,105,120,83,157,78,154,100,118,113,79,121,45"/>
+<area shape="rect" id="Node000006" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="165,93,295,119"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="154,43,206,83,202,87,151,48"/>
+<area shape="poly" id="edge6_Node000006_Node000002" title=" " alt="" coords="216,121,160,169,97,238,93,234,156,165,213,117"/>
+<area shape="poly" id="edge8_Node000006_Node000005" title=" " alt="" coords="204,121,104,164,102,159,202,116"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="312,167,423,192"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="253,116,334,158,332,163,251,121"/>
+<area shape="rect" id="Node000008" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="547,167,691,192"/>
+<area shape="poly" id="edge9_Node000006_Node000008" title=" " alt="" coords="293,116,544,162,543,167,292,121"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="170,167,287,192"/>
+<area shape="poly" id="edge16_Node000006_Node000014" title=" " alt="" coords="233,119,232,153,227,153,227,119"/>
+<area shape="poly" id="edge11_Node000008_Node000004" title=" " alt="" coords="570,195,491,215,403,243,398,244,396,239,401,237,489,210,568,189"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="588,247,651,273"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="622,192,622,233,617,233,617,192"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="675,240,830,280"/>
+<area shape="poly" id="edge12_Node000008_Node000010" title=" " alt="" coords="640,190,710,231,707,235,638,194"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="854,240,1009,280"/>
+<area shape="poly" id="edge13_Node000008_Node000011" title=" " alt="" coords="665,189,844,234,843,239,664,195"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="1033,240,1232,280"/>
+<area shape="poly" id="edge14_Node000008_Node000012" title=" " alt="" coords="692,188,1020,237,1019,243,691,194"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="414,240,563,280"/>
+<area shape="poly" id="edge15_Node000008_Node000013" title=" " alt="" coords="602,194,533,235,531,231,599,190"/>
+<area shape="poly" id="edge17_Node000014_Node000002" title=" " alt="" coords="208,195,113,243,110,239,205,190"/>
+<area shape="poly" id="edge19_Node000014_Node000004" title=" " alt="" coords="250,190,331,238,328,243,247,194"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="136,247,223,273"/>
+<area shape="poly" id="edge18_Node000014_Node000015" title=" " alt="" coords="224,194,196,237,192,234,219,191"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="247,247,307,273"/>
+<area shape="poly" id="edge20_Node000014_Node000016" title=" " alt="" coords="238,191,265,234,260,237,234,194"/>
+</map>

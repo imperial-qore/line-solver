@@ -1,0 +1,47 @@
+<map id="include/line/api/me/me_mqn.h" name="include/line/api/me/me_mqn.h">
+<area shape="rect" id="Node000001" title="Maximum&#45;entropy algorithm for mixed open/closed multiclass networks." alt="" coords="385,5,532,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="551,387,622,412"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="386,38,272,57,148,86,93,105,48,127,18,152,11,165,8,178,8,254,12,279,22,296,38,308,58,315,110,324,169,336,242,352,343,368,538,391,537,396,342,373,241,358,167,341,109,329,57,320,35,312,18,300,7,281,3,254,3,178,6,163,14,148,45,123,91,100,146,81,271,52,385,33"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="846,313,909,339"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="532,28,654,37,792,51,910,69,950,79,972,91,982,96,997,96,1013,97,1026,103,1032,119,1027,148,1008,196,972,267,950,292,923,310,920,305,946,288,967,264,1003,194,1022,147,1027,119,1022,107,1012,102,997,102,981,101,969,96,948,84,909,74,791,56,653,42,532,34"/>
+<area shape="rect" id="Node000004" href="$me__cqn_8h.html" title="Maximum&#45;entropy algorithm for closed multiclass queueing networks." alt="" coords="312,93,475,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="445,47,414,84,410,81,441,44"/>
+<area shape="rect" id="Node000006" href="$me__types_8h.html" title="Shared declarations for the maximum&#45;entropy (Kouvatsos) queueing network algorithms." alt="" coords="437,167,611,192"/>
+<area shape="poly" id="edge31_Node000001_Node000006" title=" " alt="" coords="469,45,516,153,511,155,464,47"/>
+<area shape="rect" id="Node000008" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="209,313,353,339"/>
+<area shape="poly" id="edge32_Node000001_Node000008" title=" " alt="" coords="386,40,328,55,267,80,239,97,213,117,190,140,173,168,167,185,164,210,166,238,176,264,199,289,229,306,226,310,196,293,171,267,160,239,158,210,162,184,168,166,186,137,209,113,236,92,265,75,326,50,384,35"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="480,313,597,339"/>
+<area shape="poly" id="edge33_Node000001_Node000014" title=" " alt="" coords="386,41,339,61,319,76,302,95,290,108,276,119,264,129,255,141,254,158,262,182,284,217,322,263,344,278,380,292,467,311,466,316,379,297,342,283,318,267,280,220,258,185,249,159,250,140,260,126,273,115,286,104,298,92,315,72,336,57,384,36"/>
+<area shape="rect" id="Node000017" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="659,240,789,265"/>
+<area shape="poly" id="edge34_Node000001_Node000017" title=" " alt="" coords="493,43,573,94,619,128,662,165,689,196,711,226,707,229,685,199,658,169,616,132,570,98,491,48"/>
+<area shape="rect" id="Node000019" href="$me__oqn_8h.html" title="Maximum&#45;entropy algorithm for open multiclass queueing networks." alt="" coords="796,93,959,119"/>
+<area shape="poly" id="edge24_Node000001_Node000019" title=" " alt="" coords="533,38,803,88,802,93,532,43"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="312,121,227,140,193,153,173,168,158,191,149,213,145,235,147,256,153,277,164,298,199,337,216,344,248,352,340,368,538,391,537,396,339,373,247,358,214,349,196,341,159,301,148,279,142,257,140,235,144,212,153,188,169,165,191,149,226,135,311,116"/>
+<area shape="poly" id="edge6_Node000004_Node000003" title=" " alt="" coords="475,108,559,119,655,141,704,158,751,179,796,206,837,238,859,268,873,299,868,302,854,271,833,242,793,210,749,184,702,163,653,146,558,124,474,113"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="347,240,432,265"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="396,119,393,226,387,226,390,119"/>
+<area shape="poly" id="edge7_Node000004_Node000006" title=" " alt="" coords="416,116,492,158,490,162,413,121"/>
+<area shape="poly" id="edge21_Node000004_Node000008" title=" " alt="" coords="323,121,243,141,211,154,191,168,178,192,174,215,179,238,192,264,212,288,238,305,235,309,208,292,187,267,174,239,169,215,173,191,187,165,208,149,241,136,322,116"/>
+<area shape="poly" id="edge22_Node000004_Node000014" title=" " alt="" coords="384,120,361,148,338,186,330,206,326,226,328,246,337,264,356,278,388,291,467,310,465,316,386,296,353,283,333,267,323,247,321,226,325,205,333,183,357,145,380,117"/>
+<area shape="poly" id="edge23_Node000004_Node000017" title=" " alt="" coords="472,116,547,134,587,148,624,164,670,195,706,228,702,232,666,199,621,169,585,153,546,139,471,121"/>
+<area shape="poly" id="edge10_Node000006_Node000002" title=" " alt="" coords="537,191,576,241,597,275,612,313,614,329,613,346,603,375,598,374,607,345,609,329,607,314,592,277,572,244,533,194"/>
+<area shape="poly" id="edge11_Node000006_Node000003" title=" " alt="" coords="612,183,707,200,756,216,803,238,839,267,865,300,861,303,835,271,800,242,754,221,706,205,611,188"/>
+<area shape="poly" id="edge8_Node000006_Node000005" title=" " alt="" coords="504,194,425,236,422,231,501,190"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="357,387,419,412"/>
+<area shape="poly" id="edge9_Node000006_Node000007" title=" " alt="" coords="521,194,481,267,407,377,402,374,476,264,516,191"/>
+<area shape="poly" id="edge12_Node000006_Node000008" title=" " alt="" coords="518,194,489,230,446,268,395,294,344,312,342,307,393,289,442,263,485,226,514,190"/>
+<area shape="poly" id="edge14_Node000006_Node000014" title=" " alt="" coords="530,192,541,240,543,299,538,300,536,240,525,193"/>
+<area shape="poly" id="edge16_Node000006_Node000017" title=" " alt="" coords="557,190,679,233,677,238,555,195"/>
+<area shape="poly" id="edge13_Node000008_Node000007" title=" " alt="" coords="300,336,361,377,358,381,297,341"/>
+<area shape="poly" id="edge15_Node000014_Node000002" title=" " alt="" coords="549,338,574,374,569,377,544,341"/>
+<area shape="poly" id="edge17_Node000017_Node000002" title=" " alt="" coords="717,267,655,341,613,379,610,376,651,337,713,264"/>
+<area shape="poly" id="edge18_Node000017_Node000003" title=" " alt="" coords="750,263,841,305,839,310,748,268"/>
+<area shape="poly" id="edge19_Node000017_Node000008" title=" " alt="" coords="659,267,366,314,365,309,658,262"/>
+<area shape="poly" id="edge20_Node000017_Node000014" title=" " alt="" coords="695,268,582,311,581,306,693,263"/>
+<area shape="poly" id="edge25_Node000019_Node000002" title=" " alt="" coords="911,117,944,135,960,149,972,165,983,191,990,216,991,240,987,263,978,285,964,305,923,341,900,352,869,362,792,378,636,397,635,391,791,372,868,357,898,347,920,336,960,301,973,282,982,262,986,240,985,217,978,193,967,168,956,153,941,140,909,121"/>
+<area shape="poly" id="edge26_Node000019_Node000003" title=" " alt="" coords="900,117,927,137,949,165,960,193,963,216,960,239,949,267,933,290,912,308,908,304,929,286,944,264,954,238,958,216,954,194,944,168,923,140,897,121"/>
+<area shape="poly" id="edge27_Node000019_Node000006" title=" " alt="" coords="821,121,595,167,594,161,820,116"/>
+<area shape="poly" id="edge28_Node000019_Node000008" title=" " alt="" coords="796,115,593,135,494,150,425,169,396,184,376,199,337,242,314,272,296,302,291,299,309,269,333,238,373,195,394,179,423,164,493,145,592,129,795,110"/>
+<area shape="poly" id="edge29_Node000019_Node000014" title=" " alt="" coords="878,120,871,150,857,190,835,232,803,267,758,295,708,313,658,323,611,328,611,322,657,318,707,307,756,290,800,263,830,229,852,188,866,148,873,118"/>
+<area shape="poly" id="edge30_Node000019_Node000017" title=" " alt="" coords="867,121,748,232,744,229,863,117"/>
+</map>

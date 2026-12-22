@@ -1,0 +1,16 @@
+<map id="line::wf::ExtendedSolverRecommendation&lt; T &gt;" name="line::wf::ExtendedSolverRecommendation&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What the recommendation returns: the choice and why." alt="" coords="116,308,295,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="8,212,195,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="125,245,188,306,184,310,121,249"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="75,154,79,187,93,211,88,213,73,189,69,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="193,116,322,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="210,149,172,168,147,190,118,214,114,210,144,186,169,163,208,144"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="219,212,399,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="275,152,282,164,306,210,301,213,278,167,270,154"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="238,13,277,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="260,52,260,116,255,116,255,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="289,249,227,310,223,306,286,245"/>
+</map>

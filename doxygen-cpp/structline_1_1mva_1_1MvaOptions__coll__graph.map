@@ -1,0 +1,14 @@
+<map id="line::mva::MvaOptions" name="line::mva::MvaOptions">
+<area shape="rect" id="Node000001" title="The options SolverMVA reads." alt="" coords="67,423,237,448"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,219,118,245"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="77,258,82,324,91,362,108,397,119,410,132,420,129,425,115,414,103,400,86,364,77,325,71,259"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,219,72,219,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="142,212,317,252"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="230,267,218,330,207,366,192,400,170,424,166,421,187,397,202,364,213,329,224,266"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="416,109,581,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="458,142,277,214,275,209,456,137"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="167,5,297,31"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="231,45,225,101,226,162,230,212,224,212,220,162,220,101,226,44"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="276,33,469,106,467,111,274,38"/>
+</map>

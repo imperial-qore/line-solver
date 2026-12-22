@@ -1,0 +1,10 @@
+<map id="line::fj::FJTsmCapacityResult&lt; T &gt;" name="line::fj::FJTsmCapacityResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="[Lmax, Llp, Lfcfs, states, prob] of fj_tsm_capacity." alt="" coords="5,348,251,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="109,5,147,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="131,45,131,348,125,348,125,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="155,101,285,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="151,39,211,99,207,103,147,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="145,237,319,277"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="205,289,142,350,138,346,201,285"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="225,140,233,237,228,238,219,141"/>
+</map>

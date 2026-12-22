@@ -1,0 +1,25 @@
+var structline_1_1lqn_1_1focus__detail_1_1Inv =
+[
+    [ "aDem", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a23455f8dbcad22a619928d776e852a50", null ],
+    [ "aName", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a2f18e9a0df2524e031c285b53c612634", null ],
+    [ "async", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a43c6466cef7b3457b62cce7c11d47a0b", null ],
+    [ "aTask", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a8bd4ef74b6d8fcb3a1cb825dece79bed", null ],
+    [ "eName", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ae46d171186d0801ab2dc1633615ee5db", null ],
+    [ "eTask", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ac3c22375a8360191270fd3cc674fa7a0", null ],
+    [ "forcedH", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a1ed64e6544a11a49edf497792fa543b9", null ],
+    [ "forcedT", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#acecac1e0f257b6c56d0ca5e30386f3b8", null ],
+    [ "fwd", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a35a760cf64d35ccb7c6351bb7b4e69fa", null ],
+    [ "hMult", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ac9aaa8edae3279cb2cf2b509ce6902a8", null ],
+    [ "hName", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#afc50052cfa2d5b70c18800459f6ea17a", null ],
+    [ "hSpeed", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a32868735d4c04aed789f61171dec2348", null ],
+    [ "nA", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#aeca2f48148c9f972c34d8ef0b0bdc468", null ],
+    [ "nE", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a7f0a995aa6cd44dd3bab4e22e17f538a", null ],
+    [ "nH", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a943c6509e6d1dd58dcf90f981e064045", null ],
+    [ "nT", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#aea6cab333ae38d9ef1f03f00d109dd32", null ],
+    [ "reach", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ad9b50de0b7a3d64ee97e71849711af6a", null ],
+    [ "sync", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ae1762c72fc29b5dad16b1d81d98ae242", null ],
+    [ "tHost", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#af46eb8a9f7dc83df7f4131ac80e77d57", null ],
+    [ "tIsRef", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a5744aecd8c846ae66670968095e71305", null ],
+    [ "tMult", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#a626d95f7a9ab0ebfe92efdd8a1bc4b06", null ],
+    [ "tName", "structline_1_1lqn_1_1focus__detail_1_1Inv.html#ab6936d6208de049e4b5af3a05becc187", null ]
+];

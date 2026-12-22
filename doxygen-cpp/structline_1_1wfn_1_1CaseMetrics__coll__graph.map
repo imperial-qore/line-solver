@@ -1,0 +1,25 @@
+<map id="line::wfn::CaseMetrics" name="line::wfn::CaseMetrics">
+<area shape="rect" id="Node000001" title="Case&#45;level metrics of get_case_metrics." alt="" coords="1072,107,1239,133"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="215,42,301,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="315,47,347,45,451,45,702,44,811,47,952,56,1001,60,1049,71,1093,87,1131,105,1129,110,1091,92,1047,76,1000,66,952,61,811,52,702,50,451,51,347,51,315,52"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="475,118,661,143"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="315,66,516,115,515,121,314,71"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,35,144,75"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="158,52,214,52,214,57,158,57"/>
+<area shape="rect" id="Node000004" href="$structline_1_1wfn_1_1CaseMetrics_1_1Resources.html" title=" " alt="" coords="785,217,952,257"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="939,210,1047,168,1128,130,1130,135,1049,173,941,215"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="588,152,629,197,656,218,686,234,735,245,785,246,785,252,735,250,684,238,653,222,626,201,585,156"/>
+<area shape="rect" id="Node000009" href="$structline_1_1wfn_1_1CaseMetrics_1_1Tasks.html" title="RespT at its station for the fork&#45;join target, InService tokens for the SPN one." alt="" coords="785,135,952,175"/>
+<area shape="poly" id="edge10_Node000009_Node000005" title=" " alt="" coords="675,137,785,145,785,151,675,142"/>
+<area shape="rect" id="Node000010" href="$structline_1_1wfn_1_1CaseMetrics_1_1Places.html" title="Mean tokens per place, SPN target only." alt="" coords="785,71,952,111"/>
+<area shape="poly" id="edge13_Node000010_Node000005" title=" " alt="" coords="658,113,685,109,785,97,786,102,686,115,659,119"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="193,171,323,197"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="336,168,493,141,494,146,337,173"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="485,235,651,261"/>
+<area shape="poly" id="edge8_Node000008_Node000006" title=" " alt="" coords="334,197,506,233,505,238,333,202"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="584,271,601,299,624,330,653,358,687,380,707,388,724,391,740,389,760,380,795,355,823,321,844,286,857,256,862,259,848,289,827,324,799,359,763,385,742,394,724,396,705,393,684,385,649,363,620,333,596,302,580,274"/>
+<area shape="poly" id="edge11_Node000009_Node000008" title=" " alt="" coords="596,267,631,292,675,313,697,320,719,322,740,318,760,307,770,297,774,286,774,261,772,234,775,219,783,204,800,186,819,173,822,177,803,190,788,207,780,221,778,234,780,261,779,287,774,299,763,311,742,323,720,327,696,325,673,318,629,297,593,272"/>
+<area shape="poly" id="edge14_Node000010_Node000008" title=" " alt="" coords="625,229,703,201,737,186,759,171,768,160,771,147,774,134,783,121,800,109,803,113,787,125,779,136,776,149,773,162,763,175,740,190,705,206,627,234"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="965,143,1048,133,1072,130,1073,135,1048,139,966,148"/>
+<area shape="poly" id="edge12_Node000001_Node000010" title=" " alt="" coords="966,98,1072,109,1071,114,965,103"/>
+</map>

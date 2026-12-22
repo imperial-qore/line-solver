@@ -1,0 +1,694 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.wrappers.JMT &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.wrappers.LDES" href="solvers.wrappers.LDES.html" />
+    <link rel="prev" title="solvers.UQ" href="solvers.UQ.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.wrappers.JMT</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.wrappers.JMT.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.UQ.html" class="btn btn-neutral float-left" title="solvers.UQ" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.wrappers.LDES.html" class="btn btn-neutral float-right" title="solvers.wrappers.LDES" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-wrappers-jmt">
+<h1>solvers.wrappers.JMT<a class="headerlink" href="#solvers-wrappers-jmt" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.wrappers.JMT">
+<dt class="sig sig-object mat" id="jmt150Refusal">
+<span class="sig-name descname"><span class="pre">jmt150Refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">version</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmt150Refusal" title="Link to this definition"></a></dt>
+<dd><p>[REASON, ERRID] = JMT150REFUSAL(SN, METHOD, VERSION)</p>
+<p>What JMT 1.5.0 and later simulate WRONGLY, worded as a refusal. REASON is ‘’
+for a release before 1.5.0 and for every jmva method, which 1.5.0 solves as
+before. 1.5.0’s PreemptiveServer serves the jobs non-preemptively and lacks
+the PI strategies, and its Cache never routes a job to the hit class.
+ERRID is LINE:unsupported:SchedStrategy_&lt;NAME&gt; or LINE:unsupported:Cache.
+Twin of the JAR’s SolverJMT.jmt150Refusal, Python’s handler.jmt150_refusal
+and C++ jmt::jmt150_refusal.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtIsAtLeast150">
+<span class="sig-name descname"><span class="pre">jmtIsAtLeast150</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">version</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtIsAtLeast150" title="Link to this definition"></a></dt>
+<dd><p>BOOL = JMTISATLEAST150(VERSION)</p>
+<p>True for a JMT release at or after 1.5.0, compared numerically on the
+leading major.minor.patch. An empty or unparseable version is a release
+before 1.5.0, so the legacy path is the default.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_jmt_analysis">
+<span class="sig-name descname"><span class="pre">solver_jmt_analysis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_jmt_analysis" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,runtime] = SOLVER_JMT_ANALYSIS(SN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineViewerGetPath">
+<span class="sig-name descname"><span class="pre">lineViewerGetPath</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#lineViewerGetPath" title="Link to this definition"></a></dt>
+<dd><p>VIEWERJAR = LINEVIEWERGETPATH</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jsimwOpen">
+<span class="sig-name descname"><span class="pre">jsimwOpen</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jsimwOpen" title="Link to this definition"></a></dt>
+<dd><p>RET = JSIMWOPEN()
+Open an empty JSIMwiz session</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jsimgOpen">
+<span class="sig-name descname"><span class="pre">jsimgOpen</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jsimgOpen" title="Link to this definition"></a></dt>
+<dd><p>RET = JSIMGOPEN()
+Open an empty JSIMgraph session</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jsimgEdit">
+<span class="sig-name descname"><span class="pre">jsimgEdit</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jsimgEdit" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtStructuralRefusalId">
+<span class="sig-name descname"><span class="pre">jmtStructuralRefusalId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">reason</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtStructuralRefusalId" title="Link to this definition"></a></dt>
+<dd><p>ERRID = JMTSTRUCTURALREFUSALID(SN, REASON)</p>
+<p>The id for a SolverJMT structural refusal sentence: ‘LINE:unsupported:Cache’
+when REASON is one of the cache refusals of jmtCachePromotion (the id the
+JSIM writer throws for them), else ‘LINE:unsupported:Structure’. Mirrors the
+JAR’s SolverJMT.jmtStructuralRefusalId.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtStationCapRefusal">
+<span class="sig-name descname"><span class="pre">jmtStationCapRefusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtStationCapRefusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = JMTSTATIONCAPREFUSAL(SN, IST)</p>
+<p>The binding station capacity JSIM cannot express, as a sentence; ‘’ when the
+buffer at station IST is exportable. Refused on two counts.</p>
+<p>(1) THE RULE IS ONE JMT CANNOT READ. Its queue section recognizes exactly
+four dropStrategies strings – ‘drop’, ‘BAS blocking’, ‘waiting queue’,
+‘retrial’ (a lookupswitch on String.hashCode in
+jmt/engine/NodeSections/Queue.class; the Storage section of a Place is even
+narrower and drops ‘retrial’). An unrecognized value falls through the
+default arm with NO flag set, so BBS, RSRD and retrial-with-limit are not
+approximated, they are IGNORED: the capacity stops being enforced and JMT
+returns the unconstrained answer. Those three are refused by name.</p>
+<p>(2) THE RULE IS WAITQ AND A CLOSED CLASS CAN REACH THE LIMIT, for the same
+reason JMTCLASSCAPASSERT in saveRegions.m refuses the per-class one: JMT
+cannot hold a blocked closed job at its upstream station. Note this is the
+case where NO blocking rule is declared. That the limit CAN be reached is the
+caller’s to establish and is not retested here: both callers reach this
+function only for a capacity strictly below the reachable population, which
+is the one thing that makes a buffer a buffer. A model that does declare BAS
+is exported as JMT “BAS blocking”, which is the same queueing model, under
+either declaration form – see jmtIsBasDestination.</p>
+<p>That entry advised expressing the limit as the STATION capacity instead.
+Measured on 2026-08-19, that advice was wrong, and neither of the two
+strategies that a WAITQ station maps onto reproduces the UNDECLARED case:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>waiting queue  does not enforce &lt;size&gt; at all. On a closed 3-queue tandem,</dt><dd><p>N=6, Exp(1) FCFS, cap 2 at Q2, JMT returned the
+UNCONSTRAINED [2.03 1.99 1.98], X = 0.750, against the exact
+[3.6090 0.9711 1.4199], X = 0.6522.</p>
+</dd>
+<dt>BAS blocking   enforces it, but completes the service BEFORE blocking, so</dt><dd><p>the blocked job moves the instant room frees. That is a
+different queueing model, not a rounding: same fixture,
+[2.871 1.373 1.756], X = 0.7126.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>With no rule declared LINE instead disables the upstream departure while the
+destination is full, which for exponential service is repetitive service (RS)
+and is what SolverCTMC, SolverSSA and SolverLDES all agree on. So THAT model
+is refused rather than exported as either of the two things JMT can say. See
+BUG-81. A declared-BAS model is a different model and is exported, not
+refused: blocking after service is precisely what JMT’s “BAS blocking” does.</p>
+<p>ONE PREDICATE, TWO CALLERS. saveBufferCapacity raises it while writing the
+JSIM document, and jmtMethodRefusal returns it so that findSolver and
+SolverAUTO never offer jmt.jsim on a model the writer will refuse. It used to
+be a local function of the writer, which is why the gate could not see it.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtReplications">
+<span class="sig-name descname"><span class="pre">jmtReplications</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtReplications" title="Link to this definition"></a></dt>
+<dd><p>NREPS = JMTREPLICATIONS(OPTIONS)</p>
+<p>The size of SolverJMT’s transient ensemble: the number of independent JSIM
+runs, seeded seed, seed+1, …, that runAnalyzer (method ‘default’ on a
+finite timespan) and getTranProbAggr average on a common time grid.</p>
+<p>Read as SolverLDES reads the same knob: a flat options.replications when set,
+else options.config.replications, else 10. Solver.parseOptions
+replaces the defaults wholesale when the caller passes its own struct, so
+neither spelling can be assumed present.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtReachablePopulation">
+<span class="sig-name descname"><span class="pre">jmtReachablePopulation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtReachablePopulation" title="Link to this definition"></a></dt>
+<dd><p>N = JMTREACHABLEPOPULATION(SN, IST)</p>
+<p>The most jobs that can be present at station IST, read the way
+REFRESHCAPACITY derives the capacity itself: per CHAIN, because a chain’s
+whole population can reach a station that serves any one of its classes
+(class switching moves jobs between them), and a chain none of whose classes
+is served there cannot put a single job on it.</p>
+<p>Deliberately NOT read off sn.classcap, which refreshCapacity has already
+clamped by the station’s own cap: comparing a capacity against a quantity
+derived from it would make every user-declared buffer look non-binding.
+Inf when an open chain is served here, which is what sum(sn.njobs) gave
+before and which sends the station to JMTSTATIONCAPREFUSAL, where the open
+classes are skipped by name.</p>
+<p>Lifted out of &#64;JMTIO/saveBufferCapacity.m so that JMTMETHODREFUSAL can apply
+the same binding test the writer applies: sn.cap is DERIVED for a station the
+user never capped, so “cap is finite” is not the question – “cap is below
+what can reach the station” is.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtMethodRefusal">
+<span class="sig-name descname"><span class="pre">jmtMethodRefusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">engine</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtMethodRefusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = JMTMETHODREFUSAL(SN, METHOD, OPTIONS, ENGINE)</p>
+<p>The structural half of SolverJMT’s method gate: the rules that decide
+whether a JMT METHOD can run this model and that no feature name can state.
+Returns ‘’ when the pair is admissible.</p>
+<p>ONE PREDICATE, TWO CALLERS. supportsModelMethod asks it, so findSolver and
+SolverAUTO never offer a pair that would die at run time, and the analyzer
+asks it again – writeJMVA for the JMVA arm, runAnalyzer for every arm –
+so a caller naming the method by hand gets the same sentence rather than a
+JMT stack trace. A second copy of either rule is how the gate and the run
+drift into two different answers.</p>
+<p>THE RULES. Single-server stations for
+the eight closed-form JMVA algorithms; a closed multi-chain model for ‘jmva.comom’,
+whose JMVA engine answers with an unseeded random perturbation of the model;
+immediate feedback (sn.immfeed), which neither JMT document can state; for
+the JMVA document, a fork or join and a
+non-exponential law at a station whose discipline is not insensitive, since
+that document carries a mean demand and a visit count per chain and nothing
+else; and a binding finite buffer, which neither engine carries – JSIM
+because no JMT drop strategy reproduces LINE’s blocking, JMVA because its
+document has no capacity element at all.</p>
+<p>ENGINE (‘jsim’ or ‘jmva’) OVERRIDES the engine the METHOD name implies, and
+writeJMVA passes ‘jmva’ because it IS the JMVA writer whoever called it:
+SolverLQNS reaches it with its own method names (‘default’, ‘qns.conway’, …), and
+keying the buffer rule on the name handed a qnsolver run JSIM’s verdict, which threw
+before the .jmva file was written and left qnsolver reporting “Cannot open
+input file”. Omit it and the name decides; a name that is neither engine’s then
+gets no verdict at all, since the solver that owns it carries its own gate.</p>
+<p>WHAT IS NOT HERE. Everything a feature name CAN state lives in
+SolverJMT.getMethodFeatureSet instead: the JMVA envelope is narrower than the
+JSIM one (no cache, no fork-join, no Petri net, no finite capacity region, no
+impatience, and only the BCMP disciplines survive a writer that emits a
+station type, a demand and a visit count), and the closed-only JMVA
+algorithms additionally drop OpenClass and LoadDependence.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtJmvaIsClosedOnly">
+<span class="sig-name descname"><span class="pre">jmtJmvaIsClosedOnly</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtJmvaIsClosedOnly" title="Link to this definition"></a></dt>
+<dd><p>TF = JMTJMVAISCLOSEDONLY(METHOD)</p>
+<p>True for the JMVA algorithms that solve a CLOSED product-form network only:
+RECAL, CoMoM, Chow, Bard-Schweitzer (both ‘jmva.bs’ and ‘jmva.amva’), AQL,
+Linearizer and De Souza-Muntz Linearizer. Measured against JMT 1.2.x: each
+answers an open or a mixed model with</p>
+<blockquote>
+<div><p>jmt.common.exception.UnsupportedModelException: The selected solver cannot
+handle open classes, please choose another.</p>
+</div></blockquote>
+<p>and a load-dependent one with the same exception naming load-dependent
+stations, while the exact MVA engine behind ‘jmva’ and ‘jmva.mva’ serves both.</p>
+<p>The three consequences of that split are declared in one place each:
+getMethodFeatureSet drops OpenClass and LoadDependence for these names,
+jmtMethodRefusal refuses a multi-server station for them (a server count has
+no feature name), and writeJMVA raises the same sentence when asked by name.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtIsBasDestination">
+<span class="sig-name descname"><span class="pre">jmtIsBasDestination</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">r</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtIsBasDestination" title="Link to this definition"></a></dt>
+<dd><p>TF = JMTISBASDESTINATION(SN, IST, R)</p>
+<p>True when station IST is the RECEIVING side of a true-BAS relation for class
+R, i.e. an arrival of R that finds IST full must block an upstream station
+rather than be lost.</p>
+<p>LINE accepts the BAS declaration in two places – on the blocking (upstream)
+station, as cqn_bas_blocking.m does, or on the full destination, as a model
+read back from JMT does – and MNetwork/refreshLocalVars resolves both into
+sn.isbasdestination (BUG-83). Reading sn.droprule at the capped station sees
+only the second form, which is what made SolverJMT refuse the first one.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtVersion">
+<span class="sig-name descname"><span class="pre">jmtVersion</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jarPath</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtVersion" title="Link to this definition"></a></dt>
+<dd><p>VERSION = JMTVERSION(JARPATH)</p>
+<p>The release of a JMT jar: the jmt.version= line of
+jmt/common/globalsettings.conf inside it. LINE’s own patched jar reports
+‘1.3.1-BETA2’; stock JMT 1.5.0 reports ‘1.5.0’. Returns ‘’ when the jar or
+the entry is missing, which jmtIsAtLeast150 reads as a release before 1.5.0,
+so the legacy path is the default. Cached by path, size and modification
+time. Twin of the JAR’s SysUtils.jmtVersion, Python’s handler.jmt_version and
+C++ jmt::jmt_version.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtGetPath">
+<span class="sig-name descname"><span class="pre">jmtGetPath</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jmtGetPath" title="Link to this definition"></a></dt>
+<dd><p>JMTPATH = JMTGETPATH</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtFindPath">
+<span class="sig-name descname"><span class="pre">jmtFindPath</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jmtFindPath" title="Link to this definition"></a></dt>
+<dd><p>JMTPATH = JMTFINDPATH  Locate an existing JMT.jar, downloading nothing.</p>
+<p>The search half of JMTGETPATH, split out so that a caller that only wants
+to KNOW whether JMT is installed – the environment check LINEINSTALL –
+does not trigger the 50MB fetch as a side effect of asking. A check must
+not change the environment it reports on.</p>
+<p>Returns the folder holding JMT.jar, or ‘’ when there is none.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtInhibitorOnlyArcs">
+<span class="sig-name descname"><span class="pre">jmtInhibitorOnlyArcs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtInhibitorOnlyArcs" title="Link to this definition"></a></dt>
+<dd><p>ARCS = JMTINHIBITORONLYARCS(SN) place-&gt;transition pairs that carry a finite inhibitor
+threshold but no connection, as [place, transition] rows (node indices).</p>
+<p>An inhibitor arc is itself a place -&gt; transition connection in JMT. A place that only
+inhibits a transition (no token flows along the arc) had no &lt;connection&gt; and no inhibiting
+vector, so JMT threw a NullPointerException in TransitionMatrix.getTotal. saveLinks writes
+these connections and saveInhibitingConditions lists the places among the inputs.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtDeadlineRefusal">
+<span class="sig-name descname"><span class="pre">jmtDeadlineRefusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtDeadlineRefusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = JMTDEADLINEREFUSAL(SN)</p>
+<p>The due date an EDD or EDF station needs and LINE may not carry, as a
+sentence; ‘’ when every such station can be exported.</p>
+<p>WHY THE RULE EXISTS. JMT 1.2.x serves EDD and EDF for real – the classes
+jmt.engine.NetStrategies.QueuePutStrategies.EDDStrategy and .EDFStrategy are
+in JMT.jar, the SIMmodeldefinition.xsd carries &lt;classSoftDeadlines&gt; under
+&lt;node&gt;, and jmt.engine.simEngine.SimLoader feeds it to
+Queue.setSoftDeadlines. Queue.process then sets each arriving job’s
+currentStationSoftDeadline to softDeadlines(classId) + now, and EDDStrategy
+orders the buffer by it. But the field is initialised to -1.0 in Job, and
+EDDStrategy.put THROWS on that value rather than degrading to FCFS:</p>
+<blockquote>
+<div><p>java.lang.IllegalArgumentException: Attempting to schedule job with no
+soft deadline   (EDDStrategy.java:19)</p>
+</div></blockquote>
+<p>measured on 2026-09-05 by running jmt.commandline.Jmt on a two-class M/M/1
+whose Queue put strategy was EDDStrategy and whose node carried no
+&lt;classSoftDeadlines&gt;. So a class without a due date is not an approximation
+here, it is an aborted run, and the model is refused by name instead.</p>
+<p>The &lt;userClass softDeadline=”…”&gt; attribute saveClasses.m already writes
+does NOT satisfy this: SimLoader passes it to JobClass.setSoftDeadline,
+which feeds the SYSTEM tardiness and earliness measures only. The buffer
+ordering reads the per-node array and nothing else.</p>
+<p>WHAT COUNTS AS SERVED. A class whose rate at the station is NaN is not
+served there and can never enter its buffer, so it needs no due date; that
+is the same test jmtStationCapRefusal applies. saveClassSoftDeadlines fills
+those slots with 0.0, which is never read.</p>
+<p>ONE PREDICATE, TWO CALLERS. saveClassSoftDeadlines raises it while writing
+the JSIM document, and jmtMethodRefusal returns it so findSolver and
+SolverAUTO never offer a JSIM method on a model the writer will refuse.</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="jmtCleanTempDir">
+<span class="sig-name descname"><span class="pre">jmtCleanTempDir</span></span><a class="headerlink" href="#jmtCleanTempDir" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtDropStrategyText">
+<span class="sig-name descname"><span class="pre">jmtDropStrategyText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">r</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtDropStrategyText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = JMTDROPSTRATEGYTEXT(SN, IST, R)</p>
+<p>The JMT dropStrategy/dropRule string for station IST, class R.</p>
+<p>Beyond DropStrategy.toText this does two things.</p>
+<p>It resolves the two ways LINE can declare BAS blocking onto the one way JMT
+can read it. JMT’s queue section says what happens to an arrival that finds
+THIS buffer full, so it only understands the rule on the destination; a WAITQ
+slot that jmtIsBasDestination marks is therefore written out as ‘BAS blocking’.</p>
+<p>And it keeps the written file VALID. JMT recognizes exactly four strings –
+‘drop’, ‘BAS blocking’, ‘waiting queue’, ‘retrial’ – so BBS, RSRD and
+retrial-with-limit are spelled ‘waiting queue’, JMT’s own no-limit default.
+That substitution is only ever reached where the rule cannot be consulted
+(infinite size, or a closed capacity equal to the population): a buffer that
+can actually fill under one of those three is refused outright by
+jmtStationCapAssert in saveBufferCapacity.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="jmtCachePromotion">
+<span class="sig-name descname"><span class="pre">jmtCachePromotion</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jmtCachePromotion" title="Link to this definition"></a></dt>
+<dd><p>[P, REASON] = JMTCACHEPROMOTION(SN, IND)</p>
+<p>List-to-list promotion pmf on a hit for the Cache at node IND, as the JMT
+Cache section’s matrix wants it, and the reason JMT cannot express that
+cache’s list dynamics (’’ when it can; P is then valid).</p>
+<p>ONE PREDICATE, TWO CALLERS: &#64;JMTIO/saveCacheStrategy writes P and refuses on
+REASON, and jmtMethodRefusal asks for REASON alone, so SolverJMT.supports,
+supportsModelMethod and the run give one answer. Before this was shared,
+supports() returned true for a FIFO cache of capacity 2 that the writer then
+refused.</p>
+<p>LINE’s access graph accost{r,k} is (h+1)x(h+1), row 1 the miss insertion and
+row l+1 the move of a hit in list l. JMT has ONE matrix for all classes and
+items, always inserts a miss into list 1 and cannot demote an item out of the
+cache, so a graph is exported only when it agrees across the reading classes
+and items and respects both. An absent graph is the linear chain l -&gt; l+1, the
+last list keeping its item, for every policy (RR and FIFO swap the promoted
+item with a victim of the list above, JMT’s removeItemMode 0). A zero row
+keeps the item where it is.</p>
+<p>FIFO AND SFIFO: JMT re-appends an item hit in the list it stays in, which is
+LRU order, not FIFO (FIFO on one list of capacity 2 reads LRU’s hit ratio
+exactly). That move is a no-op only in a unit-capacity list, so a FIFO cache
+whose items can stay in a list of capacity above 1 is refused.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.UQ.html" class="btn btn-neutral float-left" title="solvers.UQ" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.wrappers.LDES.html" class="btn btn-neutral float-right" title="solvers.wrappers.LDES" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -1,0 +1,5 @@
+<map id="line::qn::SetupDelayOffParam&lt; T &gt;" name="line::qn::SetupDelayOffParam&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Setup and delay&#45;off of a station that powers down when it falls idle." alt="" coords="5,5,256,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1qn_1_1SetupDelayOffParam.html" title=" " alt="" coords="24,101,237,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="133,45,133,101,128,101,128,45"/>
+</map>

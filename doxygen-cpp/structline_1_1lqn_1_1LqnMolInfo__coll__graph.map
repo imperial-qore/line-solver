@@ -1,0 +1,9 @@
+<map id="line::lqn::LqnMolInfo&lt; T &gt;" name="line::lqn::LqnMolInfo&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Everything lqn_mol reports beyond the four measure vectors." alt="" coords="5,313,197,339"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="8,197,195,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,237,104,313,99,313,99,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="37,101,166,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="104,141,104,197,99,197,99,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="82,5,121,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="104,45,104,101,99,101,99,45"/>
+</map>

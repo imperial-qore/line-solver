@@ -1,0 +1,40 @@
+<map id="include/line/api/aoi/aoi_lcfspr_md1.h" name="include/line/api/aoi/aoi_lcfspr_md1.h">
+<area shape="rect" id="Node000001" title="Mean, variance and peak Age of Information of an M/D/1 preemptive LCFS queue." alt="" coords="401,5,547,45"/>
+<area shape="rect" id="Node000002" href="$aoi__types_8h.html" title="Shared return types and arithmetic helpers for the templated Age of Information port." alt="" coords="326,93,499,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="461,47,432,84,428,81,457,44"/>
+<area shape="rect" id="Node000010" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="690,167,834,192"/>
+<area shape="poly" id="edge21_Node000001_Node000010" title=" " alt="" coords="511,43,729,158,727,162,509,48"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="424,247,487,273"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="418,118,451,234,446,235,413,119"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="476,167,555,192"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="431,116,489,156,486,161,428,121"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="579,167,665,192"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="447,116,576,160,574,165,445,121"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="341,247,399,273"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="412,119,379,235,374,234,407,118"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="28,167,120,192"/>
+<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="359,121,134,168,133,163,358,116"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,247,65,273"/>
+<area shape="poly" id="edge7_Node000002_Node000008" title=" " alt="" coords="326,110,239,114,147,124,67,141,37,153,17,168,10,183,10,200,23,234,18,236,5,201,5,182,13,165,34,149,65,136,146,118,239,109,326,105"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="287,167,349,192"/>
+<area shape="poly" id="edge8_Node000002_Node000009" title=" " alt="" coords="399,121,346,160,343,156,396,117"/>
+<area shape="poly" id="edge9_Node000002_Node000010" title=" " alt="" coords="469,116,693,161,692,167,468,121"/>
+<area shape="rect" id="Node000015" href="$error_8h.html" title="The exception types the port throws." alt="" coords="145,167,262,192"/>
+<area shape="poly" id="edge16_Node000002_Node000015" title=" " alt="" coords="380,121,251,165,250,160,378,116"/>
+<area shape="poly" id="edge10_Node000010_Node000003" title=" " alt="" coords="697,195,603,214,500,243,494,245,492,240,499,237,602,209,696,189"/>
+<area shape="poly" id="edge11_Node000010_Node000006" title=" " alt="" coords="690,193,538,217,412,243,406,245,404,240,411,237,537,212,690,188"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="685,240,839,280"/>
+<area shape="poly" id="edge12_Node000010_Node000011" title=" " alt="" coords="765,192,765,226,759,226,759,192"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="863,240,1018,280"/>
+<area shape="poly" id="edge13_Node000010_Node000012" title=" " alt="" coords="789,190,886,232,884,237,787,194"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="1043,240,1241,280"/>
+<area shape="poly" id="edge14_Node000010_Node000013" title=" " alt="" coords="818,189,1038,235,1037,240,817,195"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="511,240,661,280"/>
+<area shape="poly" id="edge15_Node000010_Node000014" title=" " alt="" coords="737,194,642,237,640,232,735,190"/>
+<area shape="poly" id="edge19_Node000015_Node000006" title=" " alt="" coords="229,190,334,239,332,244,226,194"/>
+<area shape="poly" id="edge20_Node000015_Node000008" title=" " alt="" coords="180,194,73,244,71,239,178,190"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="100,247,171,273"/>
+<area shape="poly" id="edge17_Node000015_Node000016" title=" " alt="" coords="195,194,156,239,152,235,191,190"/>
+<area shape="rect" id="Node000017" title=" " alt="" coords="195,247,281,273"/>
+<area shape="poly" id="edge18_Node000015_Node000017" title=" " alt="" coords="211,191,230,234,225,236,206,193"/>
+</map>

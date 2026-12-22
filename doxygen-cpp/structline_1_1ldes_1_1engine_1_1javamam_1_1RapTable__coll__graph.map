@@ -1,0 +1,21 @@
+<map id="line::ldes::engine::javamam::RapTable" name="line::ldes::engine::javamam::RapTable">
+<area shape="rect" id="Node000001" title="Rap_sample.RapSampler without its conditional vector: the cached grid of expm(H0 t_i) and its row sum..." alt="" coords="1003,135,1161,175"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="435,262,605,287"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="609,286,675,293,750,294,828,288,905,272,951,252,994,226,1059,173,1062,177,997,230,953,257,906,277,829,294,750,300,674,298,608,292"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="741,180,895,220"/>
+<area shape="poly" id="edge7_Node000007_Node000002" title=" " alt="" coords="584,256,740,217,742,222,585,261"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="161,262,296,287"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="310,272,435,272,435,277,310,277"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="437,99,603,125"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="617,117,1003,146,1002,151,617,122"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="731,5,905,45"/>
+<area shape="poly" id="edge10_Node000008_Node000004" title=" " alt="" coords="616,108,662,100,705,84,717,74,729,62,763,43,766,48,732,66,721,78,708,89,663,105,617,113"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="164,99,293,125"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="307,109,437,109,437,115,307,115"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="290,126,427,156,595,179,741,192,741,198,595,184,426,161,289,131"/>
+<area shape="poly" id="edge11_Node000008_Node000005" title=" " alt="" coords="278,93,319,81,430,61,541,46,730,28,731,33,542,51,431,67,321,87,279,98"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,99,44,125"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="58,109,164,109,164,115,58,115"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="908,183,978,171,1002,167,1003,172,979,176,909,188"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="879,49,907,62,1045,132,1042,137,904,66,876,53"/>
+</map>

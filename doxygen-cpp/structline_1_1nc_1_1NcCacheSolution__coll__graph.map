@@ -1,0 +1,11 @@
+<map id="line::nc::NcCacheSolution&lt; T &gt;" name="line::nc::NcCacheSolution&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What the cache analyzer returns beyond the usual metric table." alt="" coords="73,328,299,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="87,217,285,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="189,271,189,328,183,328,183,271"/>
+<area shape="rect" id="Node000003" href="$structline_1_1cache_1_1CacheBlockedPair.html" title="One (item, list, blocking list) triple, all 0&#45;based." alt="" coords="5,101,220,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="129,137,177,216,172,219,125,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="244,101,373,127"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="290,139,233,195,208,219,205,215,229,191,286,135"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="289,5,328,31"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="311,45,311,101,306,101,306,45"/>
+</map>

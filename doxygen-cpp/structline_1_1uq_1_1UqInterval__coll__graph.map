@@ -1,0 +1,9 @@
+<map id="line::uq::UqInterval&lt; T &gt;" name="line::uq::UqInterval&lt; T &gt;">
+<area shape="rect" id="Node000001" title="UQ.getInterval: the RANGE of every metric over the support of the Priors." alt="" coords="5,251,189,276"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="34,95,73,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="50,134,47,178,50,203,57,225,66,238,79,249,75,253,62,242,52,228,44,204,42,178,45,133"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="99,95,186,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="140,134,116,228,106,251,101,249,111,226,135,133"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="73,5,212,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="145,59,145,94,140,94,140,59"/>
+</map>

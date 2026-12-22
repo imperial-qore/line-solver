@@ -1,0 +1,19 @@
+<map id="line::ba::SncEnvelopes" name="line::ba::SncEnvelopes">
+<area shape="rect" id="Node000001" title="The per&#45;pair envelopes the analyzer built, keyed by (station, class)." alt="" coords="963,113,1131,138"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="693,58,881,113"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="895,99,964,110,963,115,895,105"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="316,28,460,68"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="473,36,568,33,619,35,670,41,722,55,720,61,669,47,619,41,568,38,474,41"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="714,137,861,191"/>
+<area shape="poly" id="edge8_Node000010_Node000003" title=" " alt="" coords="474,67,484,69,537,74,580,73,622,76,645,83,671,95,684,109,695,123,715,136,712,140,692,127,680,112,668,99,643,88,621,81,580,78,537,80,484,75,473,73"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,35,151,61"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="165,45,316,45,316,51,165,51"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="321,169,455,194"/>
+<area shape="poly" id="edge4_Node000002_Node000007" title=" " alt="" coords="469,180,583,176,634,169,668,158,676,151,680,143,683,133,692,123,710,110,713,115,695,127,688,136,684,145,680,154,671,162,635,174,584,181,470,185"/>
+<area shape="poly" id="edge9_Node000010_Node000007" title=" " alt="" coords="419,200,450,217,485,231,536,242,577,247,618,243,669,231,712,213,750,189,752,194,714,218,670,236,619,248,577,252,535,248,483,236,448,222,416,204"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="59,175,97,201"/>
+<area shape="poly" id="edge5_Node000007_Node000008" title=" " alt="" coords="111,186,292,184,320,183,321,188,292,189,111,191"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="59,122,97,147"/>
+<area shape="poly" id="edge6_Node000007_Node000009" title=" " alt="" coords="112,136,292,161,321,166,320,171,292,167,111,141"/>
+<area shape="poly" id="edge7_Node000001_Node000010" title=" " alt="" coords="874,162,938,156,1012,135,1013,141,939,161,875,168"/>
+</map>

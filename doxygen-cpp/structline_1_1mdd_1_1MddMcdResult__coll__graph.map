@@ -1,0 +1,19 @@
+<map id="line::mdd::MddMcdResult&lt; T &gt;" name="line::mdd::MddMcdResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Result of the Miner&#45;Ciardo&#45;Donatelli level aggregation." alt="" coords="843,145,1068,170"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="499,40,674,80"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="689,79,819,111,918,142,917,147,818,116,687,84"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,62,44,87"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="56,60,67,57,178,36,266,26,354,26,467,35,499,39,498,44,466,40,354,31,266,31,179,41,69,63,58,65"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,121,291,146"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="58,81,182,118,181,123,57,86"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="258,111,314,87,409,67,499,59,499,64,410,72,315,92,260,116"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="491,111,683,151"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="304,130,467,129,490,129,490,134,467,135,304,136"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="493,175,680,201"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="275,148,315,159,406,173,493,181,493,186,406,178,314,164,274,153"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="504,226,669,251"/>
+<area shape="poly" id="edge10_Node000007_Node000004" title=" " alt="" coords="248,154,278,183,316,207,362,223,411,233,504,240,504,245,411,238,361,228,314,212,275,187,245,158"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="696,136,842,147,842,152,696,141"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="694,182,818,173,870,167,870,173,819,179,694,187"/>
+<area shape="poly" id="edge9_Node000001_Node000007" title=" " alt="" coords="683,231,750,223,818,209,877,190,927,168,929,173,879,195,819,215,751,228,683,236"/>
+</map>

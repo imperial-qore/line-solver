@@ -1,0 +1,1000 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.AG" href="solvers.AG.html" />
+    <link rel="prev" title="api.wfn" href="api.wfn.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.wfn.html" class="btn btn-neutral float-left" title="api.wfn" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.AG.html" class="btn btn-neutral float-right" title="solvers.AG" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers">
+<h1>solvers<a class="headerlink" href="#solvers" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers">
+<dt class="sig sig-object mat" id="lineMethodRegistry">
+<span class="sig-name descname"><span class="pre">lineMethodRegistry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solver</span></em>, <em class="sig-param"><span class="pre">what</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lineMethodRegistry" title="Link to this definition"></a></dt>
+<dd><p>LINEMETHODREGISTRY  The method names of each solver, in listing order.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>NAMES = lineMethodRegistry(‘MVA’) every method SolverMVA can be asked for</dt><dd><p>in MATLAB, in the order listValidMethods lists them;</p>
+</dd>
+<dt>H = lineMethodRegistry(‘MVA’, ‘handler’, ‘amva.qd’) the analyzer arm</dt><dd><p>that serves the method (its own name when the registry names none);</p>
+</dd>
+</dl>
+<p>N = lineMethodRegistry(‘MVA’, ‘handled’) the methods that name an analyzer arm;
+S = lineMethodRegistry() the solver names the registry covers.</p>
+</div></blockquote>
+<p>GENERATED by doc/generate-method-registry.py from doc/line-methods.json. Do not edit.
+See doc/generate-method-registry.py.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineConfigValidate">
+<span class="sig-name descname"><span class="pre">lineConfigValidate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">defaultOptions</span></em>, <em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lineConfigValidate" title="Link to this definition"></a></dt>
+<dd><p>LINECONFIGVALIDATE(OPTIONS, DEFAULTOPTIONS, SOLVERNAME)</p>
+<p>&#64;brief Refuses an options.config key that the target codebase would silently ignore
+&#64;param options Solver options struct; its config field is checked against options.lang
+&#64;param defaultOptions Default options of the solver (supplies the defaults of rule 4), a handle returning them, or []
+&#64;param solverName Solver name (‘SolverMVA’, ‘MVA’, ‘Fluid’, …) or ‘’ when unknown</p>
+<p>The key NAMES of options.config are checked against doc/line-config.schema.json
+(read through the generated lineConfigSchema) for the codebase that options.lang
+selects. The same contract holds in MATLAB, the JAR, Python and C++:</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><p>a key the schema does not know, by name or alias, is LINE:input:ConfigUnknown,
+with a did-you-mean suggestion;</p></li>
+<li><p>a key the target places anywhere (‘config’, ‘option:&lt;f&gt;’, a line-cli flag)
+is accepted: MATLAB always spells it under options.config and the bridge
+to that codebase moves it where the codebase reads it;</p></li>
+<li><p>a key the target does not implement (placement ‘’) is accepted only at
+its default value (the solver’s own or the schema’s generic one), and is
+otherwise LINE:unsupported:ConfigKey naming the codebases that implement it.</p></li>
+</ol>
+</div></blockquote>
+<p>Keys flagged internal in the schema (interlock, transform_depth, lsoda_retry,
+…) are written by LINE itself on a struct copy and recomputed by whichever
+codebase solves, so rule 3 does not apply to them; their names still must be
+known. See _kb/05-solvers-overview.md.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineConfigSchema">
+<span class="sig-name descname"><span class="pre">lineConfigSchema</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#lineConfigSchema" title="Link to this definition"></a></dt>
+<dd><p>T = LINECONFIGSCHEMA()
+GENERATED by doc/generate-config-schema.py from doc/line-config.schema.json. Do not edit.</p>
+<p>Every key a LINE solver accepts under options.config, as a containers.Map
+from key name to a struct with fields matlab, java, python, cpp (where that
+codebase reads the key: ‘config’, ‘option:&lt;field&gt;’, a line-cli flag, or
+‘’ when it does not implement it), default, solverDefaults, aliases,
+internal, solvers and type (the JSON-schema type a value must have, ‘’ when
+unchecked) and values (the admissible strings, {} when any string is taken).
+Aliases map to the struct of the key they spell.
+See lineConfigValidate.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineConfigPlaced">
+<span class="sig-name descname"><span class="pre">lineConfigPlaced</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">placement</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lineConfigPlaced" title="Link to this definition"></a></dt>
+<dd><p>[TF, PLACES] = LINECONFIGPLACED(PLACEMENT)</p>
+<p>&#64;brief Splits a lineConfigSchema placement into its elements
+&#64;param placement Placement string of one codebase: ‘config’, ‘option:&lt;f&gt;’, a line-cli flag, ‘’ or a comma-separated list
+&#64;return tf True when the codebase reads the key at all
+&#64;return places Cellstr of the non-empty placement elements</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="line_slotted_request">
+<span class="sig-name descname"><span class="pre">line_slotted_request</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#line_slotted_request" title="Link to this definition"></a></dt>
+<dd><p>[MODE, SLOTLENGTH] = LINE_SLOTTED_REQUEST(OPTIONS)</p>
+<p>Resolve the caller’s time-scale request from OPTIONS.CONFIG. This is the one
+reading of the discrete-time switch shared by SolverNC, SolverMAM and
+SolverLDES, so the same options mean the same thing to all three.</p>
+<blockquote>
+<div><p>MODE is ‘discrete’ when config.slotted is true or config.timescale is
+‘discrete’, ‘continuous’ when config.timescale is ‘continuous’, and ‘auto’
+otherwise. Asking for slotted=true together with timescale=’continuous’ is
+an error. What ‘auto’ means is the solver’s business: MAM infers the time
+scale from the laws (SN_IS_DISCRETE_TIME), NC and LDES read it as
+continuous.</p>
+<p>SLOTLENGTH is config.slotlength (default 1), the lattice unit d in model
+time units. Every interarrival and service sample must be a positive
+multiple of d; a law keeps its meaning whatever d is.</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SolverUQ">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SolverUQ</span></span><a class="headerlink" href="#SolverUQ" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="solvers.UQ.html#UQ" title="UQ"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">UQ</span></code></a></p>
+<p>SolverUQ - Alias for UQ (uncertainty quantification solver wrapper)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SolverUQ.SolverUQ">
+<span class="sig-name descname"><span class="pre">SolverUQ</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">solverFactory</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverUQ.SolverUQ" title="Link to this definition"></a></dt>
+<dd><p>SOLVERUQ(MODEL, SOLVERFACTORY, VARARGIN)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="SolverOptions">
+<span class="sig-name descname"><span class="pre">SolverOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverOptions" title="Link to this definition"></a></dt>
+<dd><p>SOLVEROPTIONS Create solver configuration options structure</p>
+<p>&#64;brief Creates a configuration structure with solver-specific default options
+&#64;param solverName Optional solver name for specific configurations (default: ‘Solver’)
+&#64;return options Struct containing solver configuration parameters</p>
+<p>SolverOptions generates a standardized options structure for configuring
+LINE solvers. It provides default values for common parameters like
+convergence tolerances, iteration limits, ODE solvers, and solver-specific
+settings. The function customizes defaults based on the solver type.</p>
+<p>Common options include:
+- Convergence parameters (tol, iter_tol, iter_max)
+- Analysis parameters (samples, seed, cutoff)
+- Language selection (MATLAB vs Java)
+- ODE solver configuration for fluid methods
+- Verbosity and caching controls
+- Solver-specific configuration overrides</p>
+<p>Solver-specific customizations are available for:
+- CTMC: State space generation and transient analysis
+- Fluid: ODE solver selection and timespan
+- JMT: Simulation parameters and confidence intervals
+- MVA: Method selection and approximation settings
+- SSA: Sampling and parallel execution options</p>
+<p>Example:
+&#64;code
+opts = SolverOptions(‘MVA’);       % MVA-specific defaults
+opts.method = ‘exact’;             % Override method
+opts.iter_tol = 1e-6;             % Tighter tolerance
+solver = SolverMVA(model, opts);   % Use custom options
+&#64;endcode</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SolverFluid">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SolverFluid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFluid" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverFLD</span></code></p>
+<p>SolverFLD - Alias for SolverFLD (Fluid/Mean-Field Approximation solver)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SolverFluid.SolverFluid">
+<span class="sig-name descname"><span class="pre">SolverFluid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFluid.SolverFluid" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lineConfigDefault">
+<span class="sig-name descname"><span class="pre">lineConfigDefault</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">key</span></em>, <em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">defaultConfig</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lineConfigDefault" title="Link to this definition"></a></dt>
+<dd><p>[D, KNOWN, DEFAULTCONFIG] = LINECONFIGDEFAULT(KEY, SOLVERNAME, DEFAULTCONFIG)</p>
+<p>&#64;brief Default value of an options.config key, as lineConfigValidate and the bridges compare it
+&#64;param key Config key name or alias
+&#64;param solverName Solver name (‘SolverMVA’, ‘MVA’, ‘Fluid’, …) or ‘’ when unknown
+&#64;param defaultConfig The solver’s default options.config struct, or [] to use SolverOptions(solverName)
+&#64;return d The solver’s own default when it sets the key, else the schema’s per-solver default, else the schema default
+&#64;return known False when the schema does not know KEY (D is then [])
+&#64;return defaultConfig The default config struct used, to pass back in on the next call and skip rebuilding it</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SolverEnv">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SolverEnv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverEnv" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverENV</span></code></p>
+<p>SolverEnv - Deprecated alias for SolverENV (Ensemble environment solver)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SolverEnv.SolverEnv">
+<span class="sig-name descname"><span class="pre">SolverEnv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverEnv.SolverEnv" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SolverFeatureSet">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SolverFeatureSet</span></span><a class="headerlink" href="#SolverFeatureSet" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>An auxiliary class to specify the features supported by a solver.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SolverFeatureSet.SolverFeatureSet">
+<span class="sig-name descname"><span class="pre">SolverFeatureSet</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.SolverFeatureSet" title="Link to this definition"></a></dt>
+<dd><p>SELF = SOLVERFEATURESET()</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="SolverFeatureSet.fields">
+<span class="sig-name descname"><span class="pre">fields</span></span><a class="headerlink" href="#SolverFeatureSet.fields" title="Link to this definition"></a></dt>
+<dd><p>Canonical feature-name registry; must stay identical to
+jar FeatureSet.java and python base.py SolverFeatureSet.FIELDS.
+It also lists the distributions that no solver supports as a service
+or arrival process (DiscreteSampler, DiscreteUniform, Empirical, GMM,
+MMDP, MMDP2, MMPP, MultivariateNormal, NegBinomial, Prior, Zipf):
+their names can still be emitted by getUsedLangFeatures, and an
+unregistered name is invisible to SUPPORTS, which iterates this list,
+so the model would pass the support gate as if the distribution were
+absent. No solver declares them, hence a clean rejection instead.</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SolverFeatureSet.list">
+<span class="sig-name descname"><span class="pre">list</span></span><a class="headerlink" href="#SolverFeatureSet.list" title="Link to this definition"></a></dt>
+<dd><p>list of features</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SolverFeatureSet.generalizationOf">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">generalizationOf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">feature</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.generalizationOf" title="Link to this definition"></a></dt>
+<dd><p>GENERAL = GENERALIZATIONOF(FEATURE)</p>
+<p>The registry name a specialization falls back to when it is not
+declared, or ‘’ when the feature stands on its own.</p>
+<p>A few entries name a SPECIAL CASE of another entry rather than a
+capability of their own: ‘Cox2’ is a Coxian restricted to two
+phases and ‘Trace’ is a Replayer under another class name. Marking
+a model with only the general name left the specific entry
+unreachable, which is dead registry surface; marking it with the
+specific name alone would instead REJECT the model at every solver
+declaring only the general one, i.e. at every solver that accepts
+it today. So getUsedLangFeatures marks the most specific name and
+SUPPORTS falls back here. The fallback runs one way only: a solver
+supporting just the special case declares ‘Cox2’ alone and keeps
+refusing a five-phase Coxian.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SolverFeatureSet.refusalId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">refusalId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">featSupportedList</span></em>, <em class="sig-param"><span class="pre">featUsedList</span></em>, <em class="sig-param"><span class="pre">reason</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.refusalId" title="Link to this definition"></a></dt>
+<dd><p>ERRID = REFUSALID(FEATSUPPORTEDLIST, FEATUSEDLIST, REASON)</p>
+<p>The error-vocabulary id of a feature-gate refusal:
+‘LINE:unsupported:&lt;first unsupported feature in FIELDS order&gt;’, the
+same kind the JAR, Python and C++ gates report (_kb/17-error-vocabulary.md).
+REASON, when given, is a refusal sentence built by SUPPORTS; its
+first named feature is used directly. With no feature to name (a
+structural refusal, or no feature set) the kind is ‘Structure’.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="SolverFeatureSet.setFalse">
+<span class="sig-name descname"><span class="pre">setFalse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">feature</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.setFalse" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETFALSE(FEATURE)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="SolverFeatureSet.setTrue">
+<span class="sig-name descname"><span class="pre">setTrue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">feature</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.setTrue" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETTRUE(FEATURE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SolverFeatureSet.supports">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">featSupportedList</span></em>, <em class="sig-param"><span class="pre">featUsedList</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverFeatureSet.supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON, UNSUPPORTED] = SUPPORTS(FEATSUPPORTEDLIST, FEATUSEDLIST)</p>
+<p>BOOL is true when every feature used by the model is supported.
+REASON is a human-readable list of the offending feature names
+(empty when BOOL is true), for use in method-aware error messages.
+UNSUPPORTED is the same list as a cell array of feature names, for
+dispatch decisions that depend on which features are missing.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Solver">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Solver</span></span><a class="headerlink" href="#Solver" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>Abstract base class for all LINE model solution algorithms</p>
+<p>Provides common interface and infrastructure for queueing network analysis.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.VERBOSE_DEBUG">
+<span class="sig-name descname"><span class="pre">VERBOSE_DEBUG</span></span><a class="headerlink" href="#Solver.VERBOSE_DEBUG" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.VERBOSE_SILENT">
+<span class="sig-name descname"><span class="pre">VERBOSE_SILENT</span></span><a class="headerlink" href="#Solver.VERBOSE_SILENT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.VERBOSE_STD">
+<span class="sig-name descname"><span class="pre">VERBOSE_STD</span></span><a class="headerlink" href="#Solver.VERBOSE_STD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.model">
+<span class="sig-name descname"><span class="pre">model</span></span><a class="headerlink" href="#Solver.model" title="Link to this definition"></a></dt>
+<dd><p>Model to be solved</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#Solver.name" title="Link to this definition"></a></dt>
+<dd><p>Solver name</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.obj">
+<span class="sig-name descname"><span class="pre">obj</span></span><a class="headerlink" href="#Solver.obj" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.options">
+<span class="sig-name descname"><span class="pre">options</span></span><a class="headerlink" href="#Solver.options" title="Link to this definition"></a></dt>
+<dd><p>Data structure with solver options</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Solver.result">
+<span class="sig-name descname"><span class="pre">result</span></span><a class="headerlink" href="#Solver.result" title="Link to this definition"></a></dt>
+<dd><p>last result</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.defaultOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">defaultOptions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.defaultOptions" title="Link to this definition"></a></dt>
+<dd><p>OPTIONS = DEFAULTOPTIONS()
+Return default options</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.getModel">
+<span class="sig-name descname"><span class="pre">getModel</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.getModel" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.getName">
+<span class="sig-name descname"><span class="pre">getName</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.getName" title="Link to this definition"></a></dt>
+<dd><p>OUT = GETNAME()
+Get solver name</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.getOptions">
+<span class="sig-name descname"><span class="pre">getOptions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.getOptions" title="Link to this definition"></a></dt>
+<dd><p>OPTIONS = GETOPTIONS()
+Return options data structure</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.getResults">
+<span class="sig-name descname"><span class="pre">getResults</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.getResults" title="Link to this definition"></a></dt>
+<dd><p>RESULTS = GETRESULTS()
+Return results data structure</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.hasResults">
+<span class="sig-name descname"><span class="pre">hasResults</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.hasResults" title="Link to this definition"></a></dt>
+<dd><p>BOOL = HASRESULTS()
+Check if the model has been solved</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.isJavaAvailable">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isJavaAvailable</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.isJavaAvailable" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISJAVAAVAILABLE()
+Check if a Java runtime is reachable, either on the PATH or
+through JAVA_HOME/LINE_JAVA or the JRE bundled with MATLAB.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.isStochastic">
+<span class="sig-name descname"><span class="pre">isStochastic</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.isStochastic" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISSTOCHASTIC()
+True if the solver, with its currently configured method,
+returns stochastic estimates (i.e., results depend on the
+random seed, as in simulation or Monte Carlo integration).
+A solver run with method ‘default’ may resolve the actual
+method only at runtime; once results are available, the
+classification therefore uses the method recorded in
+result.Avg.method (e.g. ‘default/imci’ when the NC default
+path resolved to Monte Carlo integration).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.isStochasticMethod">
+<span class="sig-name descname"><span class="pre">isStochasticMethod</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.isStochasticMethod" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSD&gt;
+BOOL = ISSTOCHASTICMETHOD(METHOD)
+Classify a (possibly runtime-resolved) method name of this
+solver as stochastic. Deterministic by default; subclasses
+with simulation-based or sampling-based methods override this.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.isValidOption">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isValidOption</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">optName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.isValidOption" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISVALIDOPTION(OPTNAME)
+Check if the given option exists for the solver</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.listValidOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">listValidOptions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.listValidOptions" title="Link to this definition"></a></dt>
+<dd><p>OPTLIST = LISTVALIDOPTIONS()
+List valid fields for options data structure</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.mergeOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">mergeOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">userOptions</span></em>, <em class="sig-param"><span class="pre">defaultOptions</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.mergeOptions" title="Link to this definition"></a></dt>
+<dd><p>OPTIONS = MERGEOPTIONS(USEROPTIONS, DEFAULTOPTIONS)
+Overlay a caller-supplied options struct on the solver defaults so
+that a struct built by hand inherits every field it omits.
+Caller-supplied fields always win; struct-valued fields present in
+both (config, odesolvers) are merged by the same rule one level
+down, so a partial config does not discard the rest of it.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.parseConfInt">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">parseConfInt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">confint</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.parseConfInt" title="Link to this definition"></a></dt>
+<dd><p>[ENABLED, LEVEL] = PARSECONFINT(CONFINT)
+Parse confidence interval option value
+Returns enabled (true/false) and confidence level (0.0-1.0)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.parseOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">parseOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em>, <em class="sig-param"><span class="pre">defaultOptions</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.parseOptions" title="Link to this definition"></a></dt>
+<dd><p>OPTIONS = PARSEOPTIONS(VARARGIN, DEFAULTOPTIONS)
+Parse option parameters into options data structure</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.reset">
+<span class="sig-name descname"><span class="pre">reset</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Solver.reset" title="Link to this definition"></a></dt>
+<dd><p>RESET()
+Dispose previously stored results</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Solver.resetRandomGeneratorSeed">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">resetRandomGeneratorSeed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">seed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.resetRandomGeneratorSeed" title="Link to this definition"></a></dt>
+<dd><p>RESETRANDOMGENERATORSEED(SEED)
+Assign a new seed to the random number generator</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.setChecks">
+<span class="sig-name descname"><span class="pre">setChecks</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bool</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.setChecks" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Solver.setOptions">
+<span class="sig-name descname"><span class="pre">setOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Solver.setOptions" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETOPTIONS(OPTIONS)
+Set a new options data structure, refusing a config key the
+target lang would silently ignore (lineConfigValidate).
+A handle, so the defaults (and SolverOptions’ randi seed draw) are built only if needed.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LQNS">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LQNS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LQNS" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverLQNS</span></code></p>
+<p>LQNS - Alias for SolverLQNS (Layered Queueing Network Solver)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LQNS.LQNS">
+<span class="sig-name descname"><span class="pre">LQNS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LQNS.LQNS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LINE">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LINE</span></span><a class="headerlink" href="#LINE" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#SolverAuto" title="SolverAuto"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverAuto</span></code></a></p>
+<p>Main entry point for the LINE solver. Provides a unified interface to access various solvers (CTMC, MVA, SSA, JMT, Fluid, NC, MAM). Can also be used to load models from files.
+Alias for SolverAuto</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LINE.LINE">
+<span class="sig-name descname"><span class="pre">LINE</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LINE.LINE" title="Link to this definition"></a></dt>
+<dd><p>Constructor for the LINE solver wrapper.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>model</strong> – The network model (Network or LayeredNetwork).</p></li>
+<li><p><strong>varargin</strong> – Optional arguments passed to SolverAuto.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>self</em> – Instance of the LINE solver.</p>
+</dd>
+</dl>
+<p>SELF = LINE(MODEL, VARARGIN)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LINE.load">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">load</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LINE.load" title="Link to this definition"></a></dt>
+<dd><p>Factory method to load models or instantiate solvers. Usage 1: Load a model from file. model = LINE.load(filename) model = LINE.load(filename, verbose) Supported formats: .jsim, .jsimg, .jsimw (JMT), .jmva (JMVA), .xml/lqn/lqnx (LQN XML or SRVN text), .in (SRVN), .mat (MATLAB).</p>
+<p>Usage 2: Instantiate a solver with a specific method. solver = LINE.load(method, model, options…)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>varargin</strong> – Arguments for loading a model or creating a solver.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>result</em> – Loaded model object or Solver instance.</p>
+</dd>
+</dl>
+<p>RESULT = LOAD(…)
+Flexible loading method that handles both solver and model loading</p>
+<dl class="simple">
+<dt>Usage 1: Load a model from file</dt><dd><p>model = LINE.load(filename)
+model = LINE.load(filename, verbose)</p>
+</dd>
+<dt>Usage 2: Load a solver with chosen method (legacy)</dt><dd><p>solver = LINE.load(method, model, options…)</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LDES">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LDES</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LDES" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverLDES</span></code></p>
+<p>LDES - Alias for SolverLDES</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LDES.LDES">
+<span class="sig-name descname"><span class="pre">LDES</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LDES.LDES" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="JMT">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">JMT</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#JMT" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverJMT</span></code></p>
+<p>JMT - Alias for SolverJMT (Java Modelling Tools solver)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="JMT.JMT">
+<span class="sig-name descname"><span class="pre">JMT</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#JMT.JMT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Fluid">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Fluid</span></span><a class="headerlink" href="#Fluid" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#SolverFluid" title="SolverFluid"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverFluid</span></code></a></p>
+<p>Fluid - Alias for SolverFluid (Fluid/Mean-Field Approximation solver)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Fluid.Fluid">
+<span class="sig-name descname"><span class="pre">Fluid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Fluid.Fluid" title="Link to this definition"></a></dt>
+<dd><p>FLUID(MODEL, VARARGIN)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SolverAuto">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SolverAuto</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverAuto" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverAUTO</span></code></p>
+<p>SolverAuto - Backward compatibility alias for SolverAUTO</p>
+<p>Provides backward compatibility with the old lowercase name.
+New code should use SolverAUTO instead.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SolverAuto.SolverAuto">
+<span class="sig-name descname"><span class="pre">SolverAuto</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MODEL</span></em>, <em class="sig-param"><span class="pre">VARARGIN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SolverAuto.SolverAuto" title="Link to this definition"></a></dt>
+<dd><p>Backward compatibility constructor</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.wfn.html" class="btn btn-neutral float-left" title="api.wfn" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.AG.html" class="btn btn-neutral float-right" title="solvers.AG" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -1,0 +1,7 @@
+solvers.TR
+==========
+
+.. mat:automodule:: solvers.TR
+   :members:
+   :undoc-members:
+   :show-inheritance:

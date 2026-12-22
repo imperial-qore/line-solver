@@ -1,0 +1,10 @@
+<map id="line::solvers::CacheMetrics&lt; T &gt;" name="line::solvers::CacheMetrics&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Every Cache node of the model, in node order; empty on a model with none." alt="" coords="5,343,240,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="23,217,222,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="125,286,125,343,120,343,120,286"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="103,5,142,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="122,45,117,101,118,164,122,217,117,217,113,164,112,101,117,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="195,101,325,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="152,36,245,99,242,103,149,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="240,138,152,219,149,215,236,134"/>
+</map>

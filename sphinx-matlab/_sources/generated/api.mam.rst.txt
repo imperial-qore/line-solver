@@ -1,0 +1,7 @@
+api.mam
+=======
+
+.. mat:automodule:: api.mam
+   :members:
+   :undoc-members:
+   :show-inheritance:

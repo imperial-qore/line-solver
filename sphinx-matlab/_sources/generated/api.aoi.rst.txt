@@ -1,0 +1,7 @@
+api.aoi
+=======
+
+.. mat:automodule:: api.aoi
+   :members:
+   :undoc-members:
+   :show-inheritance:

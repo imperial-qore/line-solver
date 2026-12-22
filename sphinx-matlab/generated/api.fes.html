@@ -1,0 +1,810 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.fes &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.fj" href="api.fj.html" />
+    <link rel="prev" title="api.dqsys" href="api.dqsys.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.fes</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.fes.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.dqsys.html" class="btn btn-neutral float-left" title="api.dqsys" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.fj.html" class="btn btn-neutral float-right" title="api.fj" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-fes">
+<h1>api.fes<a class="headerlink" href="#api-fes" title="Link to this heading"></a></h1>
+<dl class="mat script" id="module-api.fes">
+<dt class="sig sig-object mat" id="mexify_fes">
+<span class="sig-name descname"><span class="pre">mexify_fes</span></span><a class="headerlink" href="#mexify_fes" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id7"><span class="problematic" id="id8">fes_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of FES (Flow
+Equivalent Server) functions for improved performance.</p>
+<dl class="simple">
+<dt>Skipped functions (Coder-incompatible):</dt><dd><dl class="simple">
+<dt>fes_build_isolated       - Uses sn struct + NodeType / GlobalConstants</dt><dd><p>OOP enums; relies on dynamic typing.</p>
+</dd>
+<dt>fes_compute_throughputs  - Uses a dynamic cell-array BFS queue,</dt><dd><p>try/catch around pfqn_mva and a
+cell-of-vector output.</p>
+</dd>
+<dt>fes_validate             - Uses sn struct + NodeType OOP enum and</dt><dd><p>dynamic isfield()/sprintf() error reporting.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_validate">
+<span class="sig-name descname"><span class="pre">fes_validate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">subsetIndices</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_validate" title="Link to this definition"></a></dt>
+<dd><p>Validates inputs for Flow-Equivalent Server (FES) aggregation</p>
+<p>Checks that the network structure and station subset are valid for FES aggregation: - Model is a closed product-form queueing network - Station subset is non-empty and not the entire network - Subset contains only Queue or Delay stations - All station indices are valid</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn</strong> – Network structure (from model.getStruct())</p></li>
+<li><p><strong>subsetIndices</strong> – Array of station indices to aggregate (1-based)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>isValid</em> – True if inputs are valid for FES aggregation
+errorMsg: Error message if validation fails, empty otherwise</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">isValid</span><span class="p">,</span><span class="w"> </span><span class="n">errorMsg</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_validate</span><span class="p">(</span><span class="n">sn</span><span class="p">,</span><span class="w"> </span><span class="n">subsetIndices</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_solve">
+<span class="sig-name descname"><span class="pre">fes_map_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">FES</span></em>, <em class="sig-param"><span class="pre">thinkMAP</span></em>, <em class="sig-param"><span class="pre">N</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_solve" title="Link to this definition"></a></dt>
+<dd><p>Solves the reduced model made of a delay and a load-dependent MAP flow-equivalent server</p>
+<p>Closes the aggregation of Section 5.2.1 of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011. Once a subnetwork has been replaced by the load-dependent MAP of fes_map_aggregate, the model left is a delay holding the think times and one station, which is a finite level-dependent quasi birth-death process: level k is the number of jobs held by the flow-equivalent server and N-k jobs are thinking. The chain is the same block bidiagonal pair used to measure the inter-departure times, now read as a generator rather than as a MAP, so the delay is a station whose process is scaled by the number of jobs it holds and the marked transitions are the arrivals into the flow-equivalent server.</p>
+<p>The think time may itself be a MAP, which is how Section 5.3.1 models a bounded flash crowd: burstiness in the stream of requests is carried by (Z0,Z1) and the rates scale with the population at the delay.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>FES</strong> – Flow-equivalent server, one MAP per level, from fes_map_aggregate</p></li>
+<li><p><strong>thinkMAP</strong> – Think time process {Z0,Z1}; use map_exponential(Z) for</p></li>
+<li><p><strong>N</strong> – Number of jobs in the closed model</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>XN</em> – System throughput
+RN: Mean response time of the aggregated subnetwork, N/XN-E[Z]
+QN: Mean number of jobs held by the flow-equivalent server
+pk: Distribution of the jobs held by the flow-equivalent server,</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_aggregate" title="fes_map_aggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_aggregate()</span></code></a>, <a class="reference internal" href="#fes_map_deaggregate" title="fes_map_deaggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_deaggregate()</span></code></a>, <a class="reference internal" href="#fes_map_interdeparture" title="fes_map_interdeparture"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_interdeparture()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">XN</span><span class="p">,</span><span class="n">RN</span><span class="p">,</span><span class="n">QN</span><span class="p">,</span><span class="n">pk</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_solve</span><span class="p">(</span><span class="n">FES</span><span class="p">,</span><span class="w"> </span><span class="n">thinkMAP</span><span class="p">,</span><span class="w"> </span><span class="n">N</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_moments">
+<span class="sig-name descname"><span class="pre">fes_map_moments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">T0</span></em>, <em class="sig-param"><span class="pre">T1</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_moments" title="Link to this definition"></a></dt>
+<dd><p>Computes the first three moments, the lag-1 joint moment and the index of dispersion of a MAP without forming (-T0)^-1</p>
+<p>Evaluates equations (4), (5) and (7) of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011, on the block bidiagonal MAP returned by fes_map_interdeparture. The inverse (-T0)^-1 is dense even when T0 is sparse, so it is never formed: the moments are obtained by the vector recursion v_{k+1} = v_k (-T0)^-1, each step being a sparse linear solve. Method ‘euler’ replaces the solve by the quadrature</p>
+<p>v (-T0)^-1 = v * int_0^inf exp(T0 t) dt</p>
+<p>of Section 5.2.2, integrated by the trapezoid rule with the Euler approximation exp(T0 dt) ~ I + T0 dt and step dt below the inverse of the largest diagonal element in absolute value, as in the uniformization method. Method ‘ssolve’ is the default because it is exact and faster; ‘euler’ reproduces the reference implementation of the paper.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>T0</strong> – Hidden transitions of the MAP</p></li>
+<li><p><strong>T1</strong> – Marked transitions of the MAP</p></li>
+<li><p><strong>options</strong> – (Optional) struct with fields method (‘ssolve’ or</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>e1</em> – Mean inter-departure time
+e2: Second moment of the inter-departure times
+e3: Third moment of the inter-departure times
+e11: Joint moment E[X_k X_{k+1}] of consecutive samples
+idc: Asymptotic index of dispersion</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_interdeparture" title="fes_map_interdeparture"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_interdeparture()</span></code></a>, <a class="reference internal" href="api.mam.html#map2_fit_idc" title="map2_fit_idc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">map2_fit_idc()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">map_idc</span></code></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">e1</span><span class="p">,</span><span class="n">e2</span><span class="p">,</span><span class="n">e3</span><span class="p">,</span><span class="n">e11</span><span class="p">,</span><span class="n">idc</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_moments</span><span class="p">(</span><span class="n">T0</span><span class="p">,</span><span class="n">T1</span><span class="p">)</span>
+<span class="p">[</span><span class="n">e1</span><span class="p">,</span><span class="n">e2</span><span class="p">,</span><span class="n">e3</span><span class="p">,</span><span class="n">e11</span><span class="p">,</span><span class="n">idc</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_moments</span><span class="p">(</span><span class="n">T0</span><span class="p">,</span><span class="n">T1</span><span class="p">,</span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_levels">
+<span class="sig-name descname"><span class="pre">fes_map_levels</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">FES</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">mi</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_levels" title="Link to this definition"></a></dt>
+<dd><p>Expands a MAP into the per-level processes of a load-dependent server</p>
+<p>A flow-equivalent server is described by one MAP (F0^k,F1^k) per population level k=1..n. This function accepts either that cell array, which it validates and returns unchanged, or a single MAP {F0,F1} which it replicates over the levels. When the number of servers mi is given, the replicated MAP is scaled by min(k,mi), which reproduces a queue with mi servers and, for mi=Inf, a delay station serving at rate k*mu. The scaling is exact for exponential service and is the load-dependent rate approximation otherwise.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>FES</strong> – Either {F0,F1} or a cell array with FES{k}={F0,F1}</p></li>
+<li><p><strong>n</strong> – Number of levels required</p></li>
+<li><p><strong>mi</strong> – (Optional) number of servers, Inf for a delay, default 1</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>FESlev</em> – Cell array with FESlev{k}={F0,F1} for k=1..n</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_interdeparture" title="fes_map_interdeparture"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_interdeparture()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">FESlev</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_levels</span><span class="p">(</span><span class="n">FES</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+<span class="n">FESlev</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_levels</span><span class="p">(</span><span class="n">FES</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">mi</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_interp_edge">
+<span class="sig-name descname"><span class="pre">fes_map_interp_edge</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">h1</span></em>, <em class="sig-param"><span class="pre">h2</span></em>, <em class="sig-param"><span class="pre">del1</span></em>, <em class="sig-param"><span class="pre">del2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_interp_edge" title="Link to this definition"></a></dt>
+<dd><p>Noncentered three-point endpoint slope with monotonicity clamps</p>
+<p>Implements the endpoint rule of de Boor used by shape-preserving cubic Hermite interpolation: the three-point estimate is set to zero when it disagrees in sign with the adjacent secant, and is clipped to three times that secant when the two secants disagree in sign and the estimate is too steep.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>h1</strong> – Width of the interval adjacent to the endpoint</p></li>
+<li><p><strong>h2</strong> – Width of the next interval</p></li>
+<li><p><strong>del1</strong> – Secant slope adjacent to the endpoint</p></li>
+<li><p><strong>del2</strong> – Secant slope of the next interval</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>d</em> – Endpoint derivative</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_interp" title="fes_map_interp"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_interp()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">d</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_interp_edge</span><span class="p">(</span><span class="n">h1</span><span class="p">,</span><span class="w"> </span><span class="n">h2</span><span class="p">,</span><span class="w"> </span><span class="n">del1</span><span class="p">,</span><span class="w"> </span><span class="nb">del2</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_interp">
+<span class="sig-name descname"><span class="pre">fes_map_interp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">y</span></em>, <em class="sig-param"><span class="pre">xq</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_interp" title="Link to this definition"></a></dt>
+<dd><p>Monotone piecewise cubic Hermite interpolation</p>
+<p>Interpolates the descriptors of a MAP flow-equivalent server between the populations at which they were evaluated. Fritsch and Carlson slopes are used, with the noncentered three-point endpoint rule of de Boor, so the interpolant never overshoots and a monotone sequence of throughputs stays monotone. The algorithm is written out rather than delegated to the built-in pchip so that the MATLAB, Java, Python and C++ ports return identical values.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>x</strong> – Sample abscissae, strictly increasing</p></li>
+<li><p><strong>y</strong> – Sample values, one row per abscissa</p></li>
+<li><p><strong>xq</strong> – Query abscissae</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>yq</em> – Interpolated values, one row per query point</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_aggregate" title="fes_map_aggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_aggregate()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">yq</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_interp</span><span class="p">(</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">y</span><span class="p">,</span><span class="w"> </span><span class="n">xq</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_interdeparture">
+<span class="sig-name descname"><span class="pre">fes_map_interdeparture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">FES</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">mi</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_interdeparture" title="Link to this definition"></a></dt>
+<dd><p>Builds the MAP (T0,T1) of the inter-departure times of a closed subnetwork made of one MAP station and one MAP flow-equivalent server</p>
+<p>Implements the block bidiagonal construction of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011, Section 5.2.2. The subnetwork holds n jobs that circulate between a station with MAP service (D0,D1) and a flow-equivalent server whose MAP (F0^k,F1^k) depends on the number k of jobs it holds. Level k of (T0,T1) is the population of the flow-equivalent server, so the station holds n-k jobs and both processes may be load dependent. Marked transitions are the completions of the station, which are the departures fed to the rest of the model.</p>
+<p>T0 = [ D0 (x) I        0              0            0 I (x) F1^1   D0 (+) F0^1       0            0 …           …           …          … 0        I (x) F1^{n-1} D0 (+) F0^{n-1}   0 0            0        I (x) F1^n     I (x) F0^n ]</p>
+<p>T1 = superdiagonal blocks D1 (x) I, last block row zero</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPs</strong> – Service process of the station, either {D0,D1} or a cell</p></li>
+<li><p><strong>FES</strong> – Flow-equivalent server, either {F0,F1} or a cell array</p></li>
+<li><p><strong>n</strong> – Number of jobs circulating in the subnetwork</p></li>
+<li><p><strong>mi</strong> – (Optional) [mi_station mi_fes] servers used to scale a load</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>T0</em> – Hidden transitions of the inter-departure MAP, sparse
+T1: Marked transitions of the inter-departure MAP, sparse</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_moments" title="fes_map_moments"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_moments()</span></code></a>, <a class="reference internal" href="#fes_map_aggregate" title="fes_map_aggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_aggregate()</span></code></a>, <a class="reference internal" href="#fes_map_levels" title="fes_map_levels"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_levels()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">T0</span><span class="p">,</span><span class="n">T1</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_interdeparture</span><span class="p">(</span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">FES</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+<span class="p">[</span><span class="n">T0</span><span class="p">,</span><span class="n">T1</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_interdeparture</span><span class="p">(</span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">FES</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">mi</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_grid">
+<span class="sig-name descname"><span class="pre">fes_map_grid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">nhead</span></em>, <em class="sig-param"><span class="pre">ntail</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_grid" title="Link to this definition"></a></dt>
+<dd><p>Returns the population levels at which the inter-departure MAP is evaluated</p>
+<p>Fitting one MAP per population is wasteful because the processes of neighbouring populations are similar. Section 5.2.2 of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011, evaluates the first ten populations and ten further equispaced points, which is what this function returns. Populations up to the grid size are returned in full, so no approximation is introduced on small models.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>n</strong> – Largest population</p></li>
+<li><p><strong>nhead</strong> – (Optional) leading populations kept in full, default 10</p></li>
+<li><p><strong>ntail</strong> – (Optional) equispaced points above them, default 10</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>grid</em> – Sorted vector of populations to evaluate</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_aggregate" title="fes_map_aggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_aggregate()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">grid</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_grid</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<span class="nb">grid</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_grid</span><span class="p">(</span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">nhead</span><span class="p">,</span><span class="w"> </span><span class="n">ntail</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_euler">
+<span class="sig-name descname"><span class="pre">fes_map_euler</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em>, <em class="sig-param"><span class="pre">T0</span></em>, <em class="sig-param"><span class="pre">dt</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">iter_max</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_euler" title="Link to this definition"></a></dt>
+<dd><p>Integrates v*int_0^inf exp(T0 t) dt by the trapezoid rule</p>
+<p>Evaluates the product v*(-T0)^-1 without any factorization, as done in Section 5.2.2 of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011. The propagated vector uses the Euler approximation exp(T0 dt) ~ I + T0 dt, so only sparse vector-matrix products are performed and the sparsity of T0 is preserved throughout. The integration stops when the propagated vector has lost the fraction tol of its initial mass.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>v</strong> – Row vector to be multiplied by (-T0)^-1</p></li>
+<li><p><strong>T0</strong> – Hidden transitions of the MAP, a stable matrix</p></li>
+<li><p><strong>dt</strong> – Integration step, below 1/max(abs(diag(T0)))</p></li>
+<li><p><strong>tol</strong> – Relative mass left when the integration stops</p></li>
+<li><p><strong>iter_max</strong> – Maximum number of integration steps</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>y</em> – Row vector approximating v*(-T0)^-1</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_moments" title="fes_map_moments"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_moments()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">y</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_euler</span><span class="p">(</span><span class="n">v</span><span class="p">,</span><span class="w"> </span><span class="n">T0</span><span class="p">,</span><span class="w"> </span><span class="n">dt</span><span class="p">,</span><span class="w"> </span><span class="n">tol</span><span class="p">,</span><span class="w"> </span><span class="n">iter_max</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_deaggregate">
+<span class="sig-name descname"><span class="pre">fes_map_deaggregate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pk</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">mi</span></em>, <em class="sig-param"><span class="pre">isDelay</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_deaggregate" title="Link to this definition"></a></dt>
+<dd><p>Recovers the per-station metrics of an aggregated subnetwork by conditioning on the population held by the flow-equivalent server</p>
+<p>fes_map_solve returns the distribution pk of the jobs held by the aggregate. The metrics of the stations behind it follow by conditioning, E[Y_i] = sum_k pk(k) Y_i(k), with Y_i(k) the metric of station i when the isolated subnetwork holds k jobs. This is the decomposition step of the hierarchical analysis of Chandy, Herzog and Woo, IBM J. Res. Dev. 19(1), 1975, and it is exact for a product-form subnetwork. It is an approximation whenever the burstiness that the MAP flow-equivalent server carries also matters inside the subnetwork, because the conditional solve is the product-form one; the aggregate metrics returned by fes_map_solve do not rely on it.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>pk</strong> – Distribution of the jobs held by the aggregate, pk(k+1) = P(k)</p></li>
+<li><p><strong>L</strong> – (M_sub x 1) service demands of the isolated subnetwork</p></li>
+<li><p><strong>mi</strong> – (1 x M_sub) servers per station, Inf for a delay</p></li>
+<li><p><strong>isDelay</strong> – (1 x M_sub) true where the station is a pure delay</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – (M_sub x 1) mean queue length per station
+UN: (M_sub x 1) utilization per station
+XN: (M_sub x 1) throughput per station
+RN: (M_sub x 1) mean residence time per station</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_solve" title="fes_map_solve"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_solve()</span></code></a>, <a class="reference internal" href="#fes_map_aggregate" title="fes_map_aggregate"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_aggregate()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="n">UN</span><span class="p">,</span><span class="n">XN</span><span class="p">,</span><span class="n">RN</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_deaggregate</span><span class="p">(</span><span class="n">pk</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">mi</span><span class="p">,</span><span class="w"> </span><span class="n">isDelay</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_map_aggregate">
+<span class="sig-name descname"><span class="pre">fes_map_aggregate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">maps</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_map_aggregate" title="Link to this definition"></a></dt>
+<dd><p>Aggregates a subnetwork into a load-dependent MAP flow-equivalent server that reproduces mean, variability and burstiness of its output</p>
+<p>Implements the recursion of Section 5.2.1 of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011. The first station seeds the flow equivalent server; every further station is folded against the running server by building the inter-departure MAP of the resulting pair at each population level and fitting a MAP(2) to its first three moments and index of dispersion. The result is one MAP per level, which is the service process of a single load-dependent station that replaces the whole subnetwork. Unlike the classic flow-equivalent server, which keeps only the mean throughput of the subnetwork, this one also carries the burstiness of its departure stream, so a bottleneck switch across the aggregated resources remains visible to the rest of the model.</p>
+<p>Levels are evaluated on a grid and the four descriptors are interpolated between grid points, as MAPs fitted at neighbouring populations are similar. The MAP is refitted at every level from the interpolated descriptors, never interpolated entrywise.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>maps</strong> – Cell array of the station service processes {D0,D1},</p></li>
+<li><p><strong>servers</strong> – Number of servers of each station, Inf for a delay</p></li>
+<li><p><strong>n</strong> – Largest population the flow-equivalent server must serve</p></li>
+<li><p><strong>options</strong> – (Optional) struct with fields method (‘ssolve’ or</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>FES</em> – Cell array with FES{k}={F0,F1} for k=1..n
+info: Struct with fields throughput (1/e1 per level), moments</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#fes_map_interdeparture" title="fes_map_interdeparture"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_interdeparture()</span></code></a>, <a class="reference internal" href="#fes_map_moments" title="fes_map_moments"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_moments()</span></code></a>, <a class="reference internal" href="api.mam.html#map2_fit_idc" title="map2_fit_idc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">map2_fit_idc()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">FES</span><span class="p">,</span><span class="n">info</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_aggregate</span><span class="p">(</span><span class="n">maps</span><span class="p">,</span><span class="w"> </span><span class="n">servers</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+<span class="p">[</span><span class="n">FES</span><span class="p">,</span><span class="n">info</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_map_aggregate</span><span class="p">(</span><span class="n">maps</span><span class="p">,</span><span class="w"> </span><span class="n">servers</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_compute_throughputs">
+<span class="sig-name descname"><span class="pre">fes_compute_throughputs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">mi</span></em>, <em class="sig-param"><span class="pre">isDelay</span></em>, <em class="sig-param"><span class="pre">cutoffs</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_compute_throughputs" title="Link to this definition"></a></dt>
+<dd><p>Computes throughputs for all population states</p>
+<p>Enumerates all population states (n1, n2, …, nK) up to the specified cutoffs and solves the isolated subnetwork with MVA to get per-class throughputs. These throughputs are stored in a linearized scaling table for use as Limited Joint Dependence (LJD) service rates in the Flow-Equivalent Server.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>L</strong> – Service demands matrix (M_sub x K) from fes_build_isolated</p></li>
+<li><p><strong>mi</strong> – Number of servers per station (1 x M_sub), Inf for Delay</p></li>
+<li><p><strong>isDelay</strong> – Boolean array (1 x M_sub), true if station is a Delay</p></li>
+<li><p><strong>cutoffs</strong> – Per-class population cutoffs [N1, N2, …, NK]</p></li>
+<li><p><strong>options</strong> – Options struct with field .verbose (default: false)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>scalingTable</em> – Cell array {class} of linearized throughput vectors</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">scalingTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_compute_throughputs</span><span class="p">(</span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">mi</span><span class="p">,</span><span class="w"> </span><span class="n">isDelay</span><span class="p">,</span><span class="w"> </span><span class="n">cutoffs</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_build_isolated">
+<span class="sig-name descname"><span class="pre">fes_build_isolated</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">subsetIndices</span></em>, <em class="sig-param"><span class="pre">stochCompS</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_build_isolated" title="Link to this definition"></a></dt>
+<dd><p>Builds isolated subnetwork data from a station subset</p>
+<p>Extracts the data needed to analyze an isolated subnetwork containing only the specified stations. This data is used with pfqn_mva to compute throughputs for the Flow-Equivalent Server (FES) service rates.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn</strong> – Network structure (from model.getStruct())</p></li>
+<li><p><strong>subsetIndices</strong> – Array of station indices to include (1-based)</p></li>
+<li><p><strong>stochCompS</strong> – Stochastic complement routing matrix for subset (K*M_sub x K*M_sub)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>L</em> – Service demands matrix (M_sub x K), L(i,k) = visits(i,k) / rate(i,k)
+mi: Number of servers per station (1 x M_sub), Inf for Delay nodes
+visits: Visit ratios matrix (M_sub x K) from stochastic complement
+isDelay: Boolean array (1 x M_sub), true if station is a Delay node
+Pk: Cell array {class} of the row-stochastic (M_sub x M_sub) routing</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">mi</span><span class="p">,</span><span class="w"> </span><span class="n">visits</span><span class="p">,</span><span class="w"> </span><span class="n">isDelay</span><span class="p">,</span><span class="w"> </span><span class="n">Pk</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">fes_build_isolated</span><span class="p">(</span><span class="n">sn</span><span class="p">,</span><span class="w"> </span><span class="n">subsetIndices</span><span class="p">,</span><span class="w"> </span><span class="n">stochCompS</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_beta_handle">
+<span class="sig-name descname"><span class="pre">fes_beta_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">scalingTable</span></em>, <em class="sig-param"><span class="pre">cutoffs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_beta_handle" title="Link to this definition"></a></dt>
+<dd><p>BETA = FES_BETA_HANDLE(SCALINGTABLE, CUTOFFS)</p>
+<p>Wrap a flow-equivalent-server (FES) throughput table as a per-class
+class-dependence function beta_{i,r}(n).</p>
+<p>SCALINGTABLE is a cell {1 x K} in which SCALINGTABLE{r} is the linearized
+vector of class-r throughputs X_r(n) of the aggregated subnetwork, indexed by
+LJD_LINEARIZE(min(n,CUTOFFS), CUTOFFS). CUTOFFS is the per-class population
+vector the table was tabulated on.</p>
+<p>The returned handle takes the per-class population vector n at the station and
+returns the length-K vector of DIMENSIONLESS class-dependence scalings</p>
+<blockquote>
+<div><p>beta_r(n) = X_r(n) * <a href="#id1"><span class="problematic" id="id2">|n|</span></a> / n_r,</p>
+</div></blockquote>
+<p>relative to the nominal rate-1 service of the FES station. The <a href="#id3"><span class="problematic" id="id4">|n|</span></a>/n_r factor
+cancels the processor-sharing share that the convolution applies (Sauer 1983,
+“Computational Algorithms for State-Dependent Queueing Networks”, eq. (40),
+with mu_{r,i}(n) = (n_r/<a href="#id5"><span class="problematic" id="id6">|n|</span></a>) beta_r(n)), leaving the aggregate completing class
+r at exactly the subnetwork throughput X_r(n). The population is clamped to
+CUTOFFS, so the scaling saturates beyond the tabulated range as the underlying
+table intends. Entries with n_r = 0 are never consulted by the recurrence.</p>
+<p>This is the single class-dependence mechanism used across the solvers: the
+exact convolution (PFQN_CONV) reads mu_{r,i}(n) from it, and AMVA-QD reads the
+same handle through PFQN_CDFUN. A table is materialized only at a language
+boundary (see JLINE.handle_to_serializablefun), never in the model.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">FES_COMPUTE_THROUGHPUTS</span></code>, <code class="docutils literal notranslate"><span class="pre">PFQN_CDFUN</span></code>, <code class="docutils literal notranslate"><span class="pre">PFQN_CONV</span></code>, <code class="docutils literal notranslate"><span class="pre">LJD_LINEARIZE</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="fes_compute_metrics">
+<span class="sig-name descname"><span class="pre">fes_compute_metrics</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">mi</span></em>, <em class="sig-param"><span class="pre">isDelay</span></em>, <em class="sig-param"><span class="pre">cutoffs</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#fes_compute_metrics" title="Link to this definition"></a></dt>
+<dd><p>[QTABLE, UTABLE] = FES_COMPUTE_METRICS(L, MI, ISDELAY, CUTOFFS, OPTIONS)</p>
+<p>Per-station metrics of the ISOLATED subnetwork at every population state,
+the companion of FES_COMPUTE_THROUGHPUTS.</p>
+<p>FES_COMPUTE_THROUGHPUTS returns the aggregate throughput X(n) that becomes
+the flow-equivalent server’s rate. That is all the REDUCED model needs, but
+it is not enough to report the collapsed stations’ own metrics: those are
+recovered by conditioning on the FES population,</p>
+<blockquote>
+<div><p>E[Q_i] = sum_n P(N_fes = n) * Q_i(n),</p>
+</div></blockquote>
+<p>which is the Chandy-Herzog-Woo hierarchical decomposition and is EXACT when
+the subnetwork is product-form. This function supplies the Q_i(n) and
+U_i(n) that the sum is taken over.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>L        - (M_sub x K) service demands of the isolated subnetwork
+mi       - (1 x M_sub) servers per station, Inf at a Delay
+isDelay  - (1 x M_sub) logical, true at a Delay
+cutoffs  - (1 x K) per-class population cutoffs
+options  - struct with optional field .verbose</p>
+</dd>
+</dl>
+<p>Output (each a cell array indexed by LJD_LINEARIZE, as
+FES_COMPUTE_THROUGHPUTS indexes its scaling table):</p>
+<blockquote>
+<div><p>Qtable{idx} - (M_sub x K) queue lengths at that population
+Utable{idx} - (M_sub x K) utilizations</p>
+</div></blockquote>
+<p>Throughput needs no table: flow through a station is fixed by the ROUTING,
+so the caller derives it from the original model’s visit ratios and the
+chain throughput the reduced solve already reports.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.dqsys.html" class="btn btn-neutral float-left" title="api.dqsys" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.fj.html" class="btn btn-neutral float-right" title="api.fj" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

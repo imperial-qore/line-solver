@@ -1,0 +1,866 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.wf &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.wfn" href="api.wfn.html" />
+    <link rel="prev" title="api.sum" href="api.sum.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.wf</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.wf.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.sum.html" class="btn btn-neutral float-left" title="api.sum" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.wfn.html" class="btn btn-neutral float-right" title="api.wfn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-wf">
+<h1>api.wf<a class="headerlink" href="#api-wf" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.wf">
+<dt class="sig sig-object mat" id="wf_get_optimal_solver">
+<span class="sig-name descname"><span class="pre">wf_get_optimal_solver</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_optimal_solver" title="Link to this definition"></a></dt>
+<dd><p>NAME = WF_GET_OPTIMAL_SOLVER(SOURCE, OPTIONS)</p>
+<p>Name of the solver the workflow-aware selection recommends, without the rest
+of the analysis report.</p>
+<p>Twins: python get_optimal_solver, JAR WorkflowManager.getOptimalSolver.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_quick_analysis">
+<span class="sig-name descname"><span class="pre">wf_quick_analysis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_quick_analysis" title="Link to this definition"></a></dt>
+<dd><p>S = WF_QUICK_ANALYSIS(SOURCE)</p>
+<p>Quick workflow inspection: the SUMMARY export of WORKFLOW_MANAGER.</p>
+<p>Twins: python quick_analysis, JAR WorkflowManager.quickAnalysis.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="workflow_manager">
+<span class="sig-name descname"><span class="pre">workflow_manager</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">arg</span></em><span class="sig-paren">)</span><a class="headerlink" href="#workflow_manager" title="Link to this definition"></a></dt>
+<dd><p>OUT = WORKFLOW_MANAGER(SOURCE, ACTION, ARG)</p>
+<p>Facade for workflow management in LINE: pattern analysis, workflow-aware
+solver selection, optimization advice, complexity reports, solver
+benchmarking, export and validation. SOURCE is anything WF_ANALYZER accepts
+(a Network, an m x 3 link matrix or a representation struct); the solver
+benchmark and the Network checks of the validation need a Network.</p>
+<p>ACTION selects the operation (the methods of the Python and JAR
+WorkflowManager):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>‘analyze’          (default) struct with patternAnalysis (the WF_ANALYZER</dt><dd><p>result), solverRecommendation (WF_AUTO_INTEGRATION),
+optimizationInsights and performanceMetrics</p>
+</dd>
+</dl>
+<p>‘patterns’         the detectedPatterns struct of the analysis
+‘recommendations’  cell array of optimization recommendations
+‘complexity’       the complexity report struct (originalMetrics,</p>
+<blockquote>
+<div><p>optimizedMetrics, patternComplexity,
+overallComplexityScore, complexityLevel)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>‘benchmark’        struct keyed by solver name, ARG a cellstr of solver</dt><dd><p>names (default MVA, NC, SSA, FLUID); each entry has
+success and solveTime in ms or an error message</p>
+</dd>
+</dl>
+<p>‘export’           char, ARG one of ‘JSON’, ‘CSV’, ‘SUMMARY’ (default)
+‘validate’         struct with isValid, issues, nodeCount, hasRouting</p>
+</div></blockquote>
+<p>See also <code class="docutils literal notranslate"><span class="pre">WF_QUICK_ANALYSIS</span></code>, <code class="docutils literal notranslate"><span class="pre">WF_GET_OPTIMAL_SOLVER</span></code>, <code class="docutils literal notranslate"><span class="pre">WF_ANALYZER</span></code>.</p>
+<p>Twins: python line_solver.api.wf.WorkflowManager, JAR
+jline.api.wf.WorkflowManager, C++ line/api/wf/workflow_manager.h. Based on
+WorkflowManager.kt of the MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_workflow_enhancement">
+<span class="sig-name descname"><span class="pre">wf_validate_workflow_enhancement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_workflow_enhancement" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_WORKFLOW_ENHANCEMENT(SOURCE, OPTIONS)</p>
+<p>True when the workflow-aware recommendation is sensible: confidence above 0.1,
+a non-empty reasoning and a valid analysis (WF_VALIDATE_ANALYSIS).</p>
+<p>Twins: python WfAutoIntegration.validate_workflow_enhancement, JAR
+Wf_auto_integration.validateWorkflowEnhancement.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_optimization_insights">
+<span class="sig-name descname"><span class="pre">wf_get_optimization_insights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_optimization_insights" title="Link to this definition"></a></dt>
+<dd><p>INSIGHTS = WF_GET_OPTIMIZATION_INSIGHTS(SOURCE)</p>
+<p>Workflow optimization insights for solver tuning: the recommendations of
+WF_GET_OPTIMIZATION_RECOMMENDATIONS, one note per detected pattern kind and
+the performance predictions the reduction ratio supports. SOURCE is anything
+WF_ANALYZER accepts, or its result.</p>
+<p>Twins: python WfAutoIntegration.get_optimization_insights, JAR
+Wf_auto_integration.getOptimizationInsights.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_auto_integration">
+<span class="sig-name descname"><span class="pre">wf_auto_integration</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_auto_integration" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSD&gt;
+REC = WF_AUTO_INTEGRATION(SOURCE, OPTIONS)</p>
+<p>Workflow-aware solver selection: a base recommendation from the model (single
+or multiple chains, job counts, SN_HAS_PRODUCT_FORM) is adjusted with the patterns WF_ANALYZER
+finds. SOURCE is anything WF_ANALYZER accepts; only a Network supplies the
+model characteristics of the base recommendation, otherwise the base is ‘MVA’.
+OPTIONS is accepted for signature compatibility and unused, as in the twins.</p>
+<p>REC is a struct with fields recommendedSolver, confidence, reasoning (cell
+array of char), workflowFeatures (struct) and alternativeSolvers (cell array,
+at most three).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">WF_GET_OPTIMIZATION_INSIGHTS</span></code>, <code class="docutils literal notranslate"><span class="pre">WF_VALIDATE_WORKFLOW_ENHANCEMENT</span></code>.</p>
+<p>Twins: python line_solver.api.wf.WfAutoIntegration, JAR
+jline.api.wf.Wf_auto_integration, C++ line/api/wf/wf_auto_integration.h.
+Based on Wf_auto_integration.kt of the MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_analysis">
+<span class="sig-name descname"><span class="pre">wf_validate_analysis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">analysis</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_analysis" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_ANALYSIS(ANALYSIS)</p>
+<p>Validate an ANALYSIS struct from WF_ANALYZER: the optimized workflow must
+reference only nodes with a service law, and every detected sequence,
+parallel, loop and branch pattern must hold on the original link matrix.</p>
+<p>Twins: python line_solver.api.wf.WfAnalyzer.validate_analysis, JAR
+jline.api.wf.Wf_analyzer.validateAnalysis, C++ line/api/wf/wf_analyzer.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_optimization_recommendations">
+<span class="sig-name descname"><span class="pre">wf_get_optimization_recommendations</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">analysis</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_optimization_recommendations" title="Link to this definition"></a></dt>
+<dd><p>RECS = WF_GET_OPTIMIZATION_RECOMMENDATIONS(ANALYSIS)</p>
+<p>Optimization recommendations (a cell array of text lines) for an ANALYSIS
+struct from WF_ANALYZER: one line per kind of detected pattern, one for
+branches with entropy above 1 (load balancing), and one when the pattern
+update reduced the number of links by more than 10%.</p>
+<p>Twins: python line_solver.api.wf.WfAnalyzer.get_optimization_recommendations,
+JAR jline.api.wf.Wf_analyzer.getOptimizationRecommendations, C++
+line/api/wf/wf_analyzer.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_analyzer">
+<span class="sig-name descname"><span class="pre">wf_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_analyzer" title="Link to this definition"></a></dt>
+<dd><p>ANALYSIS = WF_ANALYZER(SOURCE)</p>
+<p>Workflow analysis: detect every pattern (sequences, parallels, loops,
+branches), collapse them with WF_UPDATE_PATTERNS and report the two
+complexities. SOURCE is one of</p>
+<blockquote>
+<div><dl class="simple">
+<dt>a Network        the workflow is read from getLinkedRoutingMatrix (one link</dt><dd><p>per node pair, the class pairs summed and each source row
+renormalized, kept above 1e-10, as the C++ twin does),
+Queue and Delay nodes are service nodes, Fork and Join
+their own kinds, Router and ClassSwitch routers, and each
+service node gets the declared law of its first enabled
+class (alpha = map_pie, T = D0), as the C++ twin reads
+sn.proc; a node with every class disabled keeps the unit
+exponential (alpha=1, T=-1)</p>
+</dd>
+<dt>an m x 3 matrix a link matrix [start, end, probability]; no node is</dt><dd><p>classified (as in the Python twin)</p>
+</dd>
+<dt>a struct         a hand-built representation with fields linkMatrix,</dt><dd><p>serviceNodes, forkNodes, joinNodes, routerNodes and
+serviceParameters (a containers.Map from node id to a
+struct alpha, T)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Node ids are 1-based here (0-based in the JAR, Python and C++ twins).
+ANALYSIS is a struct with fields</p>
+<blockquote>
+<div><p>originalWorkflow   the representation struct above
+detectedPatterns   struct with sequences, parallels (cell arrays of node</p>
+<blockquote>
+<div><p>vectors), loops (node vector) and branches (cell array of
+WF_DETECT_BRANCHES structs)</p>
+</div></blockquote>
+<p>optimizedWorkflow  the WF_UPDATE_PATTERNS result
+statistics         struct with sequenceStats, parallelStats, loopStats,</p>
+<blockquote>
+<div><p>branchStats, updateStats, originalComplexity and
+optimizedComplexity</p>
+</div></blockquote>
+</div></blockquote>
+<p>See also <code class="docutils literal notranslate"><span class="pre">WF_GET_OPTIMIZATION_RECOMMENDATIONS</span></code>, <code class="docutils literal notranslate"><span class="pre">WF_VALIDATE_ANALYSIS</span></code>.</p>
+<p>Twins: python line_solver.api.wf.WfAnalyzer, JAR
+jline.api.wf.Wf_analyzer, C++ line/api/wf/wf_analyzer.h. Based on
+Wf_analyzer.kt of the MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_update_stats">
+<span class="sig-name descname"><span class="pre">wf_get_update_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">originalMatrix</span></em>, <em class="sig-param"><span class="pre">updatedWorkflow</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_update_stats" title="Link to this definition"></a></dt>
+<dd><p>STATS = WF_GET_UPDATE_STATS(ORIGINALMATRIX, UPDATEDWORKFLOW)</p>
+<p>Statistics of a pattern update: originalLinks, updatedLinks, linksReduced,
+serviceNodes (laws left) and reductionRatio (links removed over original).</p>
+<p>Twins: python line_solver.api.wf.get_update_stats, JAR
+jline.api.wf.Wf_pattern_updater.getUpdateStats, C++
+line/api/wf/wf_pattern_updater.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_updated_workflow">
+<span class="sig-name descname"><span class="pre">wf_validate_updated_workflow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">workflow</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_updated_workflow" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_UPDATED_WORKFLOW(WORKFLOW)</p>
+<p>True when every node referenced by the link matrix of WORKFLOW (a struct from
+WF_UPDATE_PATTERNS) has a service law in its serviceParameters map.</p>
+<p>Twins: python line_solver.api.wf.validate_updated_workflow, JAR
+jline.api.wf.Wf_pattern_updater.validateUpdatedWorkflow, C++
+line/api/wf/wf_pattern_updater.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_update_patterns">
+<span class="sig-name descname"><span class="pre">wf_update_patterns</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">serviceNodes</span></em>, <em class="sig-param"><span class="pre">forkNodes</span></em>, <em class="sig-param"><span class="pre">joinNodes</span></em>, <em class="sig-param"><span class="pre">routerNodes</span></em>, <em class="sig-param"><span class="pre">serviceParams</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_update_patterns" title="Link to this definition"></a></dt>
+<dd><p>UPDATED = WF_UPDATE_PATTERNS(LINKMATRIX, SERVICENODES, FORKNODES, JOINNODES, ROUTERNODES, SERVICEPARAMS)</p>
+<p>Collapse the detected workflow patterns and convolve their service laws.
+Sequences, parallels, loops and branches are detected and collapsed in that
+order, each stage re-detecting on the link matrix the previous stage produced.</p>
+<p>LINKMATRIX is the m x 3 link matrix [start, end, probability] (1-based node
+ids here, 0-based in the JAR, Python and C++ twins). SERVICEPARAMS is a
+containers.Map (KeyType double, ValueType any) from service node id to a
+struct with fields alpha (row vector) and T (square matrix), the phase-type
+representation of its service law; the map passed in is not modified.
+UPDATED is a struct with fields</p>
+<blockquote>
+<div><p>linkMatrix          the collapsed link matrix
+serviceParameters   containers.Map of the surviving service laws</p>
+</div></blockquote>
+<p>The four convolutions act on representations (alpha, T) that need not be
+proper phase types: alpha may sum below one, and the deficit 1 - alpha*e is
+an instantaneous completion.</p>
+<blockquote>
+<div><p>Sequence  alpha = [a1, (1-a1*e1)*a2],   T = [T1, (-T1*e1)*a2; 0, T2].
+Parallel  (maximum of the durations)</p>
+<blockquote>
+<div><p>alpha = [kron(a1,a2), (1-a2*e2)*a1, (1-a1*e1)*a2],
+T = [kron(T1,I)+kron(I,T2), kron(I,-T2*e2), kron(-T1*e1,I);</p>
+<blockquote>
+<div><p>0, T1, 0; 0, 0, T2].</p>
+</div></blockquote>
+</div></blockquote>
+<dl class="simple">
+<dt>Loop      geometric repetition with probability p, T &lt;- T + p*(-T*e)*alpha</dt><dd><p>(identity for p outside (0,1)).</p>
+</dd>
+<dt>Branch    alpha = [p1*a1, p2*a2, …] over a block-diagonal T, the</dt><dd><p>probabilities renormalized (uniform when they sum to zero).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>As in the Python, JAR and C++ twins, the fork/join search of the parallel
+stage returns nothing, so the parallel stage never collapses a pattern. The
+parallel convolution is implemented (with the Kronecker blocks laid out
+as in the C++ twin) and reached as soon as that search finds a pair.</p>
+<p>Twins: python line_solver.api.wf.update_patterns, JAR
+jline.api.wf.Wf_pattern_updater.updatePatterns, C++
+line/api/wf/wf_pattern_updater.h. Based on AUTO_Pattern_Update.m of the MDN
+toolbox and the APH convolution algebra of the KPC toolbox (aph_simplify.m).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_find_least_probable_branch">
+<span class="sig-name descname"><span class="pre">wf_find_least_probable_branch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_find_least_probable_branch" title="Link to this definition"></a></dt>
+<dd><p>[NODE, PROB] = WF_FIND_LEAST_PROBABLE_BRANCH(PATTERN)</p>
+<p>Branch node of PATTERN with the smallest probability (the first on ties), and
+that probability; both [] when the pattern has no branch.</p>
+<p>Twins: python line_solver.api.wf.find_least_probable_branch, JAR
+jline.api.wf.Wf_branch_detector.findLeastProbableBranch, C++
+line/api/wf/wf_branch_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_find_most_probable_branch">
+<span class="sig-name descname"><span class="pre">wf_find_most_probable_branch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_find_most_probable_branch" title="Link to this definition"></a></dt>
+<dd><p>[NODE, PROB] = WF_FIND_MOST_PROBABLE_BRANCH(PATTERN)</p>
+<p>Branch node of PATTERN with the largest probability (the first on ties), and
+that probability; both [] when the pattern has no branch.</p>
+<p>Twins: python line_solver.api.wf.find_most_probable_branch, JAR
+jline.api.wf.Wf_branch_detector.findMostProbableBranch, C++
+line/api/wf/wf_branch_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_branch_stats">
+<span class="sig-name descname"><span class="pre">wf_get_branch_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">patterns</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_branch_stats" title="Link to this definition"></a></dt>
+<dd><p>STATS = WF_GET_BRANCH_STATS(PATTERNS)</p>
+<p>Statistics of the detected branch patterns (a cell array of structs from
+WF_DETECT_BRANCHES): numPatterns, totalBranchNodes, avgBranches, maxBranches,
+minBranches, avgEntropy and avgBalance.</p>
+<p>Twins: python line_solver.api.wf.get_branch_stats, JAR
+jline.api.wf.Wf_branch_detector.getBranchStats, C++
+line/api/wf/wf_branch_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_calculate_branch_diversity">
+<span class="sig-name descname"><span class="pre">wf_calculate_branch_diversity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_calculate_branch_diversity" title="Link to this definition"></a></dt>
+<dd><p>METRICS = WF_CALCULATE_BRANCH_DIVERSITY(PATTERN)</p>
+<p>Diversity of the branch probabilities of PATTERN (a struct from
+WF_DETECT_BRANCHES): entropy (Shannon, natural log), normalizedEntropy
+(entropy/log(n), 0 for a single branch), gini (inequality coefficient,
+divided by (n-1)*sum(p) when n &gt; 1) and balance (inverse of the largest
+probability).</p>
+<p>Twins: python line_solver.api.wf.calculate_branch_diversity, JAR
+jline.api.wf.Wf_branch_detector.calculateBranchDiversity, C++
+line/api/wf/wf_branch_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_branch_pattern">
+<span class="sig-name descname"><span class="pre">wf_validate_branch_pattern</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_branch_pattern" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_BRANCH_PATTERN(PATTERN, LINKMATRIX)</p>
+<p>True when the probabilities of PATTERN (a struct from WF_DETECT_BRANCHES) sum
+to 1 within 0.01, it has a fork node, and every branch node is a successor of
+that fork node in LINKMATRIX.</p>
+<p>Twins: python line_solver.api.wf.validate_branch_pattern, JAR
+jline.api.wf.Wf_branch_detector.validateBranchPattern, C++
+line/api/wf/wf_branch_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_detect_branches">
+<span class="sig-name descname"><span class="pre">wf_detect_branches</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">serviceNodes</span></em>, <em class="sig-param"><span class="pre">joinNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_detect_branches" title="Link to this definition"></a></dt>
+<dd><p>BRANCHES = WF_DETECT_BRANCHES(LINKMATRIX, SERVICENODES, JOINNODES)</p>
+<p>Detect probabilistic branch patterns. A node with more than one service
+successor is a branch point; its service successors are the branches, kept
+when there are at least two and their probabilities sum to 1 within 0.01.
+BRANCHES is a cell array of structs with fields</p>
+<blockquote>
+<div><p>branchNodes     row vector of the branch (service) nodes
+probabilities   row vector of their probabilities
+forkNode        the branch point
+joinNode        the common node reachable from every branch (a join node in</p>
+<blockquote>
+<div><p>preference, else the smallest such node), [] when none</p>
+</div></blockquote>
+</div></blockquote>
+<p>Node ids are 1-based here (0-based in the JAR, Python and C++ twins). When
+several common join candidates exist the smallest id is taken, which is the
+order the reference sets iterate in for small ids.</p>
+<p>Twins: python line_solver.api.wf.detect_branches, JAR
+jline.api.wf.Wf_branch_detector.detectBranches, C++
+line/api/wf/wf_branch_detector.h. Based on AUTO_Branch_Detector.m of the MDN
+toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_loop_stats">
+<span class="sig-name descname"><span class="pre">wf_get_loop_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">loopNodes</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">routerNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_loop_stats" title="Link to this definition"></a></dt>
+<dd><p>STATS = WF_GET_LOOP_STATS(LOOPNODES, LINKMATRIX, ROUTERNODES)</p>
+<p>Statistics of the detected loops: numLoops, avgLoopProbability,
+maxLoopProbability, minLoopProbability, avgExpectedIterations and
+maxExpectedIterations (the last two over the finite expectations only).</p>
+<p>Twins: python line_solver.api.wf.get_loop_stats, JAR
+jline.api.wf.Wf_loop_detector.getLoopStats, C++ line/api/wf/wf_loop_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_expected_loop_iterations">
+<span class="sig-name descname"><span class="pre">wf_get_expected_loop_iterations</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">loopProbability</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_expected_loop_iterations" title="Link to this definition"></a></dt>
+<dd><p>N = WF_GET_EXPECTED_LOOP_ITERATIONS(LOOPPROBABILITY)</p>
+<p>Expected number of loop iterations 1/(1-p) of a geometric loop with repeat
+probability p; Inf when p &gt;= 1.</p>
+<p>Twins: python line_solver.api.wf.get_expected_loop_iterations, JAR
+jline.api.wf.Wf_loop_detector.getExpectedLoopIterations, C++
+line/api/wf/wf_loop_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_loop_pattern">
+<span class="sig-name descname"><span class="pre">wf_validate_loop_pattern</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">loopNode</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">routerNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_loop_pattern" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_LOOP_PATTERN(LOOPNODE, LINKMATRIX, ROUTERNODES)</p>
+<p>True when LOOPNODE feeds a router that feeds it back.</p>
+<p>Twins: python line_solver.api.wf.validate_loop_pattern, JAR
+jline.api.wf.Wf_loop_detector.validateLoopPattern, C++
+line/api/wf/wf_loop_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_loop_probability">
+<span class="sig-name descname"><span class="pre">wf_get_loop_probability</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">serviceNode</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">routerNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_loop_probability" title="Link to this definition"></a></dt>
+<dd><p>P = WF_GET_LOOP_PROBABILITY(SERVICENODE, LINKMATRIX, ROUTERNODES)</p>
+<p>Loop probability of a service node: the probability on the link that takes a
+router fed by SERVICENODE back to SERVICENODE, or 0 when there is none.</p>
+<p>Twins: python line_solver.api.wf.get_loop_probability, JAR
+jline.api.wf.Wf_loop_detector.getLoopProbability, C++
+line/api/wf/wf_loop_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_detect_loops">
+<span class="sig-name descname"><span class="pre">wf_detect_loops</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">serviceNodes</span></em>, <em class="sig-param"><span class="pre">routerNodes</span></em>, <em class="sig-param"><span class="pre">joinNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_detect_loops" title="Link to this definition"></a></dt>
+<dd><p>LOOPS = WF_DETECT_LOOPS(LINKMATRIX, SERVICENODES, ROUTERNODES, JOINNODES)</p>
+<p>Detect loop patterns in a workflow. A service node is a simple loop when it
+feeds a router that feeds it back (service -&gt; router -&gt; service). When JOINNODES
+is given and non-empty, the service nodes of every strongly connected
+component of more than one node that also holds a router or a join are loops
+too. LOOPS is an ascending row vector of loop service nodes without
+duplicates. Node ids are 1-based here (0-based in the JAR, Python and C++
+twins).</p>
+<p>Twins: python line_solver.api.wf.detect_loops, JAR
+jline.api.wf.Wf_loop_detector.detectLoops, C++ line/api/wf/wf_loop_detector.h.
+Based on AUTO_Loop_Detector.m of the MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_parallel_stats">
+<span class="sig-name descname"><span class="pre">wf_get_parallel_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">patterns</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_parallel_stats" title="Link to this definition"></a></dt>
+<dd><p>STATS = WF_GET_PARALLEL_STATS(PATTERNS)</p>
+<p>Statistics of the detected parallel patterns (a cell array of node vectors):
+fields numPatterns, totalParallelNodes, avgParallelism and maxParallelism.</p>
+<p>Twins: python line_solver.api.wf.get_parallel_stats, JAR
+jline.api.wf.Wf_parallel_detector.getParallelStats, C++
+line/api/wf/wf_parallel_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_parallel_pattern">
+<span class="sig-name descname"><span class="pre">wf_validate_parallel_pattern</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">forkNodes</span></em>, <em class="sig-param"><span class="pre">joinNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_parallel_pattern" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_PARALLEL_PATTERN(PATTERN, LINKMATRIX, FORKNODES, JOINNODES)</p>
+<p>True when PATTERN has at least two nodes, all of which are fed by exactly one
+common fork and drain into exactly one common join.</p>
+<p>Twins: python line_solver.api.wf.validate_parallel_pattern, JAR
+jline.api.wf.Wf_parallel_detector.validateParallelPattern, C++
+line/api/wf/wf_parallel_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_detect_parallel">
+<span class="sig-name descname"><span class="pre">wf_detect_parallel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">serviceNodes</span></em>, <em class="sig-param"><span class="pre">forkNodes</span></em>, <em class="sig-param"><span class="pre">joinNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_detect_parallel" title="Link to this definition"></a></dt>
+<dd><p>[PATTERNS, PAIRS] = WF_DETECT_PARALLEL(LINKMATRIX, SERVICENODES, FORKNODES, JOINNODES)</p>
+<p>Detect parallel (fork-join) patterns in a workflow. For every fork/join pair
+joined by more than one path (paths through other forks or joins are not
+followed), the service nodes lying on a path from the fork to the join are one
+pattern. PATTERNS is a cell array of ascending row vectors of service nodes;
+only patterns with at least two service nodes are kept. PAIRS (K x 2) holds
+the [fork, join] that produced each of the K patterns, row for row. Node ids are 1-based
+here (0-based in the JAR, Python and C++ twins).</p>
+<p>Twins: python line_solver.api.wf.detect_parallel, JAR
+jline.api.wf.Wf_parallel_detector.detectParallel, C++
+line/api/wf/wf_parallel_detector.h. Based on AUTO_Parallel_Detector.m of the
+MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_get_sequence_stats">
+<span class="sig-name descname"><span class="pre">wf_get_sequence_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sequences</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_get_sequence_stats" title="Link to this definition"></a></dt>
+<dd><p>STATS = WF_GET_SEQUENCE_STATS(SEQUENCES)</p>
+<p>Statistics of the detected sequences (a cell array of node vectors): fields
+numSequences, totalNodes, avgLength, maxLength and minLength.</p>
+<p>Twins: python line_solver.api.wf.get_sequence_stats, JAR
+jline.api.wf.Wf_sequence_detector.getSequenceStats, C++
+line/api/wf/wf_sequence_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_validate_sequence">
+<span class="sig-name descname"><span class="pre">wf_validate_sequence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sequence</span></em>, <em class="sig-param"><span class="pre">linkMatrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_validate_sequence" title="Link to this definition"></a></dt>
+<dd><p>OK = WF_VALIDATE_SEQUENCE(SEQUENCE, LINKMATRIX)</p>
+<p>True when SEQUENCE has at least two nodes and every consecutive pair of
+nodes is a link of LINKMATRIX.</p>
+<p>Twins: python line_solver.api.wf.validate_sequence, JAR
+jline.api.wf.Wf_sequence_detector.validateSequence, C++
+line/api/wf/wf_sequence_detector.h.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="wf_detect_sequences">
+<span class="sig-name descname"><span class="pre">wf_detect_sequences</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">linkMatrix</span></em>, <em class="sig-param"><span class="pre">serviceNodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#wf_detect_sequences" title="Link to this definition"></a></dt>
+<dd><p>CHAINS = WF_DETECT_SEQUENCES(LINKMATRIX, SERVICENODES)</p>
+<p>Detect sequence patterns in a workflow. LINKMATRIX is an m x 3 matrix with
+one row [start, end, probability] per link (node ids are MATLAB 1-based node
+indices here, and 0-based in the JAR, Python and C++ twins); SERVICENODES
+lists the service node ids. CHAINS is a cell array, one row vector of
+connected service nodes per detected chain.</p>
+<p>A chain is built from the links that join two service nodes, extending the
+first remaining link forwards and backwards; as many chains as half the
+number of service nodes appearing in exactly one such link are extracted.</p>
+<p>Twins: python line_solver.api.wf.detect_sequences, JAR
+jline.api.wf.Wf_sequence_detector.detectSequences, C++
+line/api/wf/wf_sequence_detector.h. Based on AUTO_Sequence_Detector.m of the
+MDN toolbox.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.sum.html" class="btn btn-neutral float-left" title="api.sum" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.wfn.html" class="btn btn-neutral float-right" title="api.wfn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

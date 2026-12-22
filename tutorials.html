@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Getting Started Tutorials" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, getting started" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorials - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="css/line-solver.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<h2>Getting Started Tutorials</h2>
+
+	<p>These 18 step-by-step tutorials introduce the concepts and capabilities of LINE through progressively more advanced examples.</p>
+
+	<div class="tutorial-category">
+		<h4>Part 1: Queueing Network Fundamentals (Tutorials 1&ndash;5)</h4>
+		<ol start="1">
+			<li><a href="tutorial-01.html">M/M/1 Queue</a> - Basic single-server open queue and average performance table</li>
+			<li><a href="tutorial-02.html">Multiclass M/G/1 Queue</a> - General service distributions and comparing multiple solvers</li>
+			<li><a href="tutorial-03.html">Machine Interference Problem</a> - Closed queueing networks with delay and queue stations</li>
+			<li><a href="tutorial-04.html">Round-Robin Load Balancing</a> - State-independent and round-robin routing strategies</li>
+			<li><a href="tutorial-05.html">Reentrant Line Modeling</a> - Multipass workflows using class switching and the <code>completes</code> flag</li>
+		</ol>
+	</div>
+
+	<div class="tutorial-category">
+		<h4>Part 2: Caching, Response-Time Distributions &amp; Optimization (Tutorials 6&ndash;10)</h4>
+		<ol start="6">
+			<li><a href="tutorial-06.html">Queueing Network with Caching</a> - Cache modeling with LRU replacement and Zipf popularity</li>
+			<li><a href="tutorial-07.html">Delayed-hit Caches with a Retrieval System</a> - Miss retrieval, delayed hits, and expected latency</li>
+			<li><a href="tutorial-08.html">Response Time Distribution</a> - Response-time CDF analysis and percentile estimation</li>
+			<li><a href="tutorial-09.html">Optimizing Performance Metrics</a> - Load-balancing weight optimization using LINE solvers</li>
+			<li><a href="tutorial-10.html">Departure Process Analysis</a> - Simulating and analyzing interdeparture times</li>
+		</ol>
+	</div>
+
+	<div class="tutorial-category">
+		<h4>Part 3: Layered Networks, Environments, Uncertainty, Petri Nets &amp; Bounds (Tutorials 11&ndash;18)</h4>
+		<ol start="11">
+			<li><a href="tutorial-11.html">Basic Layered Queueing Network</a> - Multitier client/server modeling with tasks, entries, and activities</li>
+			<li><a href="tutorial-12.html">Random Environments</a> - Queueing networks whose parameters evolve with a Markovian environment</li>
+			<li><a href="tutorial-13.html">Posterior Analysis</a> - Propagating parameter uncertainty through a queueing model (<a href="solver-uq.html">UQ</a>)</li>
+			<li><a href="tutorial-14.html">Open Cluster</a> - Comparing job dispatching policies across a parallel compute cluster</li>
+			<li><a href="tutorial-15.html">A Loss Network</a> - Finite-capacity regions with linear constraints on class occupancies</li>
+			<li><a href="tutorial-16.html">A Queueing Petri Net</a> - Combining places and transitions with embedded scheduling stations</li>
+			<li><a href="tutorial-17.html">A Colored Generalized Stochastic Petri Net</a> - Immediate and timed transitions, firing weights, and inhibitor arcs</li>
+			<li><a href="tutorial-18.html">Bound Analysis</a> - Bracketing the exact solution with asymptotic, balanced and hierarchical bounds (<a href="solver-ba.html">BA</a>)</li>
+		</ol>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html">&larr; Back to Home</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

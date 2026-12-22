@@ -1,0 +1,11 @@
+<map id="line::ldes::engine::Accum" name="line::ldes::engine::Accum">
+<area shape="rect" id="Node000001" title="The running per&#45;(station, class) integrals and tallies." alt="" coords="202,511,335,551"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="113,199,288,239"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="199,253,196,300,198,360,207,424,227,485,245,509,241,512,222,488,201,425,192,360,191,300,194,252"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="254,101,419,127"/>
+<area shape="poly" id="edge5_Node000001_Node000003" title=" " alt="" coords="344,140,354,204,359,292,357,342,350,392,339,441,320,488,300,512,296,509,316,485,334,440,345,391,351,341,353,292,348,204,339,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="283,134,250,153,229,175,213,200,208,197,225,172,247,149,281,129"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,135,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="63,45,55,84,56,106,63,125,80,149,101,168,150,196,147,201,98,172,76,152,58,128,51,107,50,84,58,43"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="116,33,305,99,303,104,115,38"/>
+</map>

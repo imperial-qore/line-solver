@@ -1,0 +1,13 @@
+<map id="line::fluid::SymFactor" name="line::fluid::SymFactor">
+<area shape="rect" id="Node000001" title="The state&#45;dependent factor attached to one event&#39;s driving variable." alt="" coords="75,308,234,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,212,118,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="96,246,147,306,143,310,91,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,212,72,212,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,212,329,237"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="219,250,167,310,163,306,215,246"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="171,109,301,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="239,148,239,212,233,212,233,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="217,5,255,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="239,45,239,109,233,109,233,45"/>
+</map>

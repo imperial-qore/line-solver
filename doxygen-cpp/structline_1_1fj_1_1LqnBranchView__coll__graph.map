@@ -1,0 +1,9 @@
+<map id="line::fj::LqnBranchView&lt; T &gt;" name="line::fj::LqnBranchView&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The four LayeredNetworkStruct fields fj_branch_members reads." alt="" coords="5,293,215,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="41,197,179,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="113,237,113,293,107,293,107,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="45,101,175,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="113,141,113,197,107,197,107,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="91,5,129,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="113,45,113,101,107,101,107,45"/>
+</map>

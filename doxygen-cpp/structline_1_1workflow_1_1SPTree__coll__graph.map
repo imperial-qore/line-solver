@@ -1,0 +1,13 @@
+<map id="line::workflow::SPTree&lt; T &gt;" name="line::workflow::SPTree&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The flat series&#45;parallel tree." alt="" coords="105,328,307,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,196,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="132,265,196,326,192,330,128,269"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="69,5,108,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="88,45,82,101,83,147,93,193,98,216,93,218,87,194,78,148,77,101,82,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,101,291,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="118,36,211,99,208,103,115,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="153,133,126,142,109,152,101,167,98,184,99,217,94,217,93,184,96,165,105,149,123,137,151,128"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="221,225,407,250"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="267,132,287,149,299,168,307,188,315,224,310,225,302,190,294,170,283,152,264,136"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="294,261,220,330,216,326,290,258"/>
+</map>

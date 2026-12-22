@@ -1,0 +1,845 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.npfqn &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.pfqn" href="api.pfqn.html" />
+    <link rel="prev" title="api.moment" href="api.moment.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.npfqn</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.npfqn.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.moment.html" class="btn btn-neutral float-left" title="api.moment" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.pfqn.html" class="btn btn-neutral float-right" title="api.pfqn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-npfqn">
+<h1>api.npfqn<a class="headerlink" href="#api-npfqn" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.npfqn">
+<dt class="sig sig-object mat" id="npfqn_traffic_split_rr">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_split_rr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_split_rr" title="Link to this definition"></a></dt>
+<dd><p>KRR = NPFQN_TRAFFIC_SPLIT_RR(SN)</p>
+<p>Deterministic (round-robin) split degree of the departure stream of each
+station-class. KRR(i,r)=k&gt;1 means that the class-r departures of station i
+are dispatched one-in-k by a round-robin node, so that a downstream flow
+carrying a fraction p of them is the k-fold convolution thinned with
+probability q=k*p and has SCV 1+p*(d2-k), against the Markovian 1+p*(d2-1).
+KRR(i,r)=1 marks an ordinary probabilistic split.</p>
+<p>Only two topologies admit the deterministic rule: the station dispatches
+round-robin itself, or it feeds with probability one a router that does and
+whose pointer no other flow advances. Anything else falls back to k=1.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_traffic_split_cs">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_split_cs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MMAP</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">config</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_split_cs" title="Link to this definition"></a></dt>
+<dd><dl class="simple">
+<dt>Given a MMAP, produces a new array after split and class switching</dt><dd><p>P(r,(j-1)*R+s): prob that a class-r departure flows to destination j in
+class s out of R possible classes</p>
+</dd>
+</dl>
+<p>empty = cellfun(&#64;isempty, MMAP);
+MMAP(empty)=[];
+P(:,empty)=[];
+P(empty,:)=[];</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_traffic_rqt">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_rqt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">Gamma0</span></em>, <em class="sig-param"><span class="pre">alpha0</span></em>, <em class="sig-param"><span class="pre">F</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_rqt" title="Link to this definition"></a></dt>
+<dd><p>[LAMBDA,GAMMA,ALPHA] = NPFQN_TRAFFIC_RQT(LAMBDA0,GAMMA0,ALPHA0,F)</p>
+<p>Effective arrival process perceived at each node of a single-class open
+queueing network under the Robust Queueing Theory (RQT) calculus. Solves the
+network characterization of Theorem 10 (Theorem 7 when all tail coefficients
+agree), which composes three operators: passage through a queue with
+adversarial servers leaves the uncertainty set unchanged (robust Burke,
+Theorem 4), superposition merges sets by Theorem 5, and thinning by a fraction
+f scales the rate by f and the variability by f^(-1/alpha) (Theorem 6). The
+resulting equations are</p>
+<blockquote>
+<div><p>lambda_j = lambda0_j + sum_i lambda_i f_ij,
+Gamma_j  = (1/lambda_j) [ 1{a0_j=ab_j} (lambda0_j Gamma0_j)^(p_j)</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>sum_i 1{ab_i=ab_j} (lambda_i Gamma_i)^(p_i) f_ij ]^(1/p_j),</p></li>
+</ul>
+</div></blockquote>
+</div></blockquote>
+<p>with p_j = ab_j/(ab_j-1) and ab_j = min over the streams feeding j of their
+tail coefficients: the heaviest tail upstream dominates. Both are solved
+exactly rather than iteratively. The rate equations are the usual traffic
+equations, and in the variables z_j = (lambda_j Gamma_j)^(p_j) the variability
+equations are linear as well, so each is one linear system; ab is obtained by
+propagating the minimum to a fixed point.</p>
+<dl>
+<dt>Inputs:</dt><dd><p>LAMBDA0 - (J x 1) external arrival rate at each node, 0 where there is none
+GAMMA0  - (J x 1) variability parameter of each external arrival process,</p>
+<blockquote>
+<div><p>which for a renewal stream is the interarrival standard deviation</p>
+</div></blockquote>
+<p>ALPHA0  - (J x 1) tail coefficient in (1,2] of each external arrival process
+F       - (J x J) routing probability matrix, F(i,j) = fraction of the jobs</p>
+<blockquote>
+<div><p>leaving node i that go to node j (row sums &lt;= 1)</p>
+</div></blockquote>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>LAMBDA  - (J x 1) effective arrival rate at each node
+GAMMA   - (J x 1) effective variability parameter at each node
+ALPHA   - (J x 1) effective tail coefficient at each node</p>
+</dd>
+</dl>
+<p>Reference: C. Bandi, D. Bertsimas, N. Youssef (2015). Robust Queueing Theory.
+Operations Research 63(3), 676-700, Theorems 4-7 and 10.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_traffic_merge_cs">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_merge_cs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MMAP</span></em>, <em class="sig-param"><span class="pre">prob</span></em>, <em class="sig-param"><span class="pre">config</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_merge_cs" title="Link to this definition"></a></dt>
+<dd><p>Given a cell array of n MMAPs with arrivals of R classes, produces a new
+MMAP after flow merging  and class switching
+prob((i-1)*R+r,s): prob that a class-r arrival from MMAP i switches to class-s</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_traffic_merge">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_merge</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MMAP</span></em>, <em class="sig-param"><span class="pre">config</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_merge" title="Link to this definition"></a></dt>
+<dd><p>Given a cell array of n MMAPs with arrivals of R classes, produces a new
+MMAP after flow merging</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_traffic_idc">
+<span class="sig-name descname"><span class="pre">npfqn_traffic_idc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">c2a0</span></em>, <em class="sig-param"><span class="pre">a0IdcFun</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">cs2</span></em>, <em class="sig-param"><span class="pre">sIdcFun</span></em>, <em class="sig-param"><span class="pre">corrections</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_traffic_idc" title="Link to this definition"></a></dt>
+<dd><p>ctx = NPFQN_TRAFFIC_IDC(lambda0,P,c2a0,a0IdcFun,mu,cs2,sIdcFun)</p>
+<p>Traffic variability equations for the Robust Queueing Network Analyzer
+(RQNA) of W. Whitt and W. You (2018), “A Robust Queueing Network Analyzer
+Based on Indices of Dispersion”. Assembles and solves:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>the limiting variability equations (eq. 42/44) for the asymptotic
+total-arrival variability parameters c2_{a,i} = I_{a,i}(Inf);</p></li>
+<li><p>a solver (handle ctx.IaFun) for the time-dependent index of dispersion
+for counts (IDC) equations (eq. 40/43), returning I_{a,i}(t) for all
+internal arrival flows, using the default correction terms alpha_{i,j}
+(eq. 34) and beta_i (eqs. 38-39) and tuning function h(rho)=rho^2.</p></li>
+</ul>
+</div></blockquote>
+<p>This models a single-class open queueing network of K single-server FCFS
+queues with Markovian routing P (P(i,j)=p_{i,j}).</p>
+<dl class="simple">
+<dt>Inputs (all K-vectors are column vectors, K = number of queues):</dt><dd><p>lambda0   : external arrival rate into each queue
+P         : KxK routing matrix among queues
+c2a0      : asymptotic IDC (SCV) of each external arrival process
+a0IdcFun  : handle, a0IdcFun(t) -&gt; Kx1 external arrival IDC I_{a,0,i}(t)
+mu        : service rate at each queue
+cs2       : service SCV c2_{s,i}
+sIdcFun   : handle, sIdcFun(t) -&gt; Kx1 service IDC I_{s,i}(t)</p>
+</dd>
+<dt>Output ctx: struct with fields</dt><dd><p>lambda,rho,Xi,c2a,c2d,c2aij,c2x and function handle IaFun(t) returning the
+Kx1 vector of total arrival IDCs I_{a,i}(t).</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_sqd">
+<span class="sig-name descname"><span class="pre">npfqn_sqd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">calibrationMode</span></em>, <em class="sig-param"><span class="pre">serverBlockingTime</span></em>, <em class="sig-param"><span class="pre">neighborMode</span></em>, <em class="sig-param"><span class="pre">v1Policy</span></em>, <em class="sig-param"><span class="pre">initialV1</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_sqd" title="Link to this definition"></a></dt>
+<dd><p>[X,Q,U,R] = NPFQN_BAS(SN, N, CALIBRATIONMODE, SERVERBLOCKINGTIME, NEIGHBORMODE, V1POLICY, INITIALV1)</p>
+<p>Smith Queue Decomposition (SQD): approximate MVA for closed Blocking-After-Service (BAS) networks.</p>
+<p>Solves a finite-buffer closed queueing network under Blocking-After-Service
+(manufacturing/transfer) blocking directly from its NetworkStruct. The method is an
+AMVA-style population recursion in which each finite-capacity station is described by
+a load-dependent effective service rate calibrated from an M/M/1/K blocking
+probability; downstream blocking is propagated through the effective routing between
+service stations. Delay (INF/EXT) stations are treated as infinite-capacity pure-delay
+nodes. Single-chain (chain-aggregated) demands only.</p>
+<p>Returns per-station throughput X, queue length Q, utilization U, residence time R.</p>
+<p>Originally contributed as SolverDBT by Avinash Bommareddy (Imperial College London
+FYP, 2026); refactored here into an sn-based API function.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_rqna_weight">
+<span class="sig-name descname"><span class="pre">npfqn_rqna_weight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_rqna_weight" title="Link to this definition"></a></dt>
+<dd><p>w = NPFQN_RQNA_WEIGHT(t) - Canonical RBM correlation weight function w*(t)
+used by the Robust Queueing Network Analyzer (RQNA).</p>
+<p>w*(t) = 1 - (1 - c*(t))/(2 t), where c*(t) is the correlation function of the
+stationary version of canonical reflected Brownian motion (drift -1, diffusion
+coefficient 1),</p>
+<blockquote>
+<div><p>c*(t) = 2(1 - 2t - t^2) Phi^c(sqrt(t)) + 2 sqrt(t) phi(sqrt(t)) (1 + t),</p>
+</div></blockquote>
+<p>with Phi^c the standard-normal complementary cdf and phi its density. The
+weight is monotonically increasing with w*(0)=0 and w*(Inf)=1.
+Reference: W. Whitt and W. You (2018), “A Robust Queueing Network Analyzer
+Based on Indices of Dispersion”, eqs. (24)-(25).</p>
+<p>Input:  t - array of nonnegative time arguments
+Output: w - array of weights w*(t), same shape as t</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_nonexp_approx">
+<span class="sig-name descname"><span class="pre">npfqn_nonexp_approx</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ST</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">SCV</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">U</span></em>, <em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">nservers</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_nonexp_approx" title="Link to this definition"></a></dt>
+<dd><p>handler for non-exponential service and arrival processes</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_gtmtst_fluid">
+<span class="sig-name descname"><span class="pre">npfqn_gtmtst_fluid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambdaFuns</span></em>, <em class="sig-param"><span class="pre">sFuns</span></em>, <em class="sig-param"><span class="pre">muFuns</span></em>, <em class="sig-param"><span class="pre">patienceCcdfs</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_gtmtst_fluid" title="Link to this definition"></a></dt>
+<dd><p>NPFQN_GTMTST_FLUID Time-varying open network of many-server fluid queues.</p>
+<p>RESULT = NPFQN_GTMTST_FLUID(LAMBDAFUNS, SFUNS, MUFUNS, PATIENCECCDFS, P, T)
+solves an open network of M queues on [0,T]. Each queue is the Gt/Mt/st+GI
+fluid queue of QSYS_GTMTST_FLUID; the departure flow of queue i is routed to
+queue j with proportion P(i,j), and whatever is left leaves the network.
+LAMBDAFUNS, SFUNS, MUFUNS and PATIENCECCDFS are cell arrays with one entry per
+queue; P is an MxM substochastic matrix or a handle P(t) returning one.</p>
+<p>THE NETWORK IS A FIXED POINT. The total arrival rate of queue j is</p>
+<blockquote>
+<div><p>lambda_j(t) = lambda_j^0(t) + sum_i sigma_i(t) P_ij(t),   sigma_i = mu_i B_i,</p>
+</div></blockquote>
+<p>(eqs. 23-24) and sigma_i itself depends on lambda_i, because B_i does. The
+iteration starts from the external rates alone and adds one more traversal of
+the network per round, so the nth iterate is the fluid that has made n
+transitions through the network; the map is a monotone contraction, so the
+rates increase to the fixed point rather than oscillating.</p>
+<p>Only the SERVICE COMPLETION flow is routed. Abandoning fluid leaves the
+network, which is what makes the traffic equations linear in sigma.</p>
+<dl class="simple">
+<dt>Options:</dt><dd><p>‘dt’, DT        - grid step, default T/2000
+‘B0’, VEC       - initial fluid in service at each queue
+‘w0’, VEC       - initial boundary waiting time at each queue
+‘tol’, TOL      - sup-norm tolerance on the arrival-rate iteration, 1e-6
+‘maxIter’, K    - cap on the iterations, default 100</p>
+</dd>
+</dl>
+<p>Returns a struct with fields times, queues (a cell array of the per-queue
+structs of QSYS_GTMTST_FLUID), arrivalRates (the converged total rates, one
+row per queue), iterations and residual.</p>
+<p class="rubric">Example</p>
+<p>fc = &#64;(x) exp(-0.5*x);
+res = npfqn_gtmtst_fluid({&#64;(t) 110+0*t, &#64;(t) 0*t}, {100,80}, {1,1}, {fc,fc}, …</p>
+<blockquote>
+<div><p>[0 1; 0 0], 60);</p>
+</div></blockquote>
+<p>Reference: Y. Liu, W. Whitt (2014). Algorithms for time-varying networks of
+many-server fluid queues. INFORMS J. on Computing 26(1), 59-73.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">QSYS_GTMTST_FLUID</span></code>, <code class="docutils literal notranslate"><span class="pre">QSYS_GGISGI_FLUID</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_feedback_elim">
+<span class="sig-name descname"><span class="pre">npfqn_feedback_elim</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">rho</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_feedback_elim" title="Link to this definition"></a></dt>
+<dd><p>NPFQN_FEEDBACK_ELIM Near-immediate feedback elimination for RQNA.</p>
+<p>RESULT = NPFQN_FEEDBACK_ELIM(P, RHO) computes, for each station of an open
+queueing network with routing matrix P and traffic intensities RHO, the
+probability that a departing customer returns to that station WITHOUT passing
+through a busier one, and the modified service description that eliminates
+that feedback.</p>
+<p>WHY FEEDBACK BREAKS DECOMPOSITION. A parametric decomposition treats the
+arrival stream at each station as if it were renewal. Feedback destroys that
+badly: a customer that leaves a busy station and comes straight back arrives
+exactly when the station is busy, so the flow is strongly correlated with the
+queue it feeds. The fix is not to model the correlation but to REMOVE the
+feedback, by folding the repeated visits into the service time.</p>
+<p>THE TRANSFORMATION. With feedback probability p, a customer is served a
+geometric number of times, so the effective service is S_p = sum_{i&lt;=N} S_i
+with N geometric of mean 1/(1-p). Hence</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>effective mean service E[S]/(1-p),</p></li>
+<li><p>effective service SCV p + (1-p)cs^2 (eq. 37 and the line after it),</p></li>
+<li><p>fresh arrival rate lambda(1-p),</p></li>
+<li><p>per-visit waiting time = (1-p) times the wait in the modified system.</p></li>
+</ul>
+</div></blockquote>
+<p>The modified system has the SAME heavy-traffic limits for queue length,
+workload, waiting time and external departures, so the elimination is
+asymptotically exact rather than merely plausible.</p>
+<p>NEAR-IMMEDIATE, NOT JUST IMMEDIATE. Feedback rarely returns a customer in one
+hop. What matters is whether it returns WITHOUT PASSING A BUSIER STATION: a
+detour through a station of lower traffic intensity is fast on the time scale
+of the busy station, so it behaves like immediate feedback.</p>
+<dl>
+<dt>Options:</dt><dd><p>‘cs2’, VEC          - service SCV per station; adds modifiedScv to the output
+‘lambda’, VEC       - arrival rate per station; adds modifiedRates
+‘immediateOnly’, TF - keep only the self-loops P(i,i), i.e. immediate</p>
+<blockquote>
+<div><p>feedback in the strict sense of Section 4.1</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>Returns a struct with fields feedbackProb (p-hat per station), visitInflation
+(1/(1-p), the mean visits per customer), modifiedScv, modifiedRates,
+modifiedRouting and reductionExact.</p>
+<p class="rubric">Example</p>
+<p>% the three-station example of Dai et al. (1994), Section 6.1 of the paper
+P = [0 1 0; 0.5 0 0.5; 0 0.5 0];
+res = npfqn_feedback_elim(P, [0.675 0.9 0.45]);
+res.feedbackProb     % 0, 0.75, 0</p>
+<p>Reference: W. Whitt, W. You (2022). A robust queueing network analyzer based
+on indices of dispersion. Naval Research Logistics 69(1), 36-56, Section 4.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">NPFQN_TRAFFIC_IDC</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVER_RQNA</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_bnd_bpt">
+<span class="sig-name descname"><span class="pre">npfqn_bnd_bpt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">stationOf</span></em>, <em class="sig-param"><span class="pre">c</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_bnd_bpt" title="Link to this definition"></a></dt>
+<dd><p>[ZLB, X, INFO] = NPFQN_BND_BPT(LAMBDA0, MU, P, STATIONOF, C)</p>
+<p>First-order linear-programming relaxation of the achievable region of a
+multiclass open Markovian queueing network. Returns a LOWER bound ZLB on
+sum_r C(r)*x_r, where x_r is the mean sojourn time of class r, valid for
+EVERY non-idling scheduling policy.</p>
+<p>A “class” here is a buffer with its own exponential service rate and its own
+Markovian routing, so a station that serves several customer types owns one
+class per type, and a customer type that visits a station twice owns two
+classes. The network is open: class r receives external Poisson arrivals at
+rate LAMBDA0(r) and, on completing service, becomes class r’ with probability
+P(r,r’) or leaves with the deficit probability 1 - sum_r’ P(r,r’).</p>
+<p>METHOD. Uniformize the chain and let R(t) = sum_r f(r) n_r(t) for an
+arbitrary vector f. Writing the steady-state balance of E[R^2] gives an
+identity that is quadratic in f; since it holds for every f, the coefficient
+matrices of the two sides agree entrywise. The diagonal entries give one
+equation per class and the off-diagonal entries one per unordered pair, in
+the variables</p>
+<blockquote>
+<div><p>x_r    = E[T_r],  the mean sojourn time of class r,
+I(r,l) = E[1{server sigma(r) busy with class r} * n_l],
+N(i,l) = E[1{server i idle} * n_l].</p>
+</div></blockquote>
+<p>A third block states that the events “station i serves class r”, r in C_i,
+and “station i idle” are mutually exclusive and exhaustive, so their I and N
+terms sum to E[n_l] = lambda_l x_l. Minimizing C’x over this polyhedron is a
+relaxation of the true achievable region, hence a lower bound. This is the
+nonparametric derivation of the reference (obtained independently by Kumar
+and Kumar 1994); it dominates the parametric potential-function bound and
+needs O(K^2) variables and constraints rather than O(2^K) constraints.</p>
+<p>EXACT ON M/M/1. With one class the LP reads mu*I11 - lambda^2*x = lambda and
+I11 + N11 = lambda*x with N11 &gt;= 0, whence x &gt;= 1/(mu-lambda) with equality.</p>
+<p>NOT INCLUDED, DELIBERATELY. The inequality I(r,r) &gt;= rho_r (a server busy
+with class r holds at least one class-r customer) is valid and would tighten
+the relaxation, but it is not part of the reference’s characterization, and
+reproducing the reference’s published bounds is the acceptance test here.</p>
+<dl>
+<dt>Inputs:</dt><dd><p>LAMBDA0   K x 1, external Poisson arrival rate into each class (0 if none)
+MU        K x 1, exponential service rate of each class
+P         K x K, P(r,r’) = probability class r becomes class r’ after</p>
+<blockquote>
+<div><p>service; row sums must not exceed 1</p>
+</div></blockquote>
+<p>STATIONOF K x 1, index in 1..M of the station serving each class
+C         K x 1, objective weights (default: all ones)</p>
+</dd>
+<dt>Outputs:</dt><dd><p>ZLB       lower bound on sum_r C(r)*x_r
+X         K x 1, the x block of the LP optimizer. Only the objective value</p>
+<blockquote>
+<div><p>is a bound; an individual X(r) is a vertex coordinate, not a
+bound on class r, unless C is the r-th unit vector</p>
+</div></blockquote>
+<dl class="simple">
+<dt>INFO      struct with fields lambda (effective rates), rho (per-class</dt><dd><p>utilizations), rhoStation, exitflag, nvars, nrows</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference: D. Bertsimas, I. Paschalidis, J. Tsitsiklis (1994). Optimization
+of multiclass queueing networks: polyhedral and nonlinear characterizations
+of achievable performance. Annals of Applied Probability 4(1), 43-75. See
+also D. Bertsimas (1995), Queueing Systems 21, 337-389, Theorem 9, which
+restates the same characterization.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_bnd_bgt">
+<span class="sig-name descname"><span class="pre">npfqn_bnd_bgt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">J</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_bnd_bgt" title="Link to this definition"></a></dt>
+<dd><p>[QUB, INFO] = NPFQN_BND_BGT(LAMBDA, MU, SIGMA, J)</p>
+<p>Piecewise-linear Lyapunov UPPER bound on the steady-state queue lengths of a
+multitype (deterministic-routing) multiclass Markovian queueing network,
+valid for EVERY work-conserving Markovian policy.</p>
+<p>MODEL. J single-server stations; I customer types; type i arrives as a
+Poisson stream of rate LAMBDA(i) and passes through stages
+k = 1..numel(MU{i}), stage k being served at station SIGMA{i}(k) at
+exponential rate MU{i}(k). Class (i,k) is the buffer of type i at stage k;
+N = sum_i numel(MU{i}) is the number of classes.</p>
+<p>METHOD. Solve the Down-Meyn global-stability linear program GLP[dm], eq.
+(25)-(28) of the reference, in the piecewise-linear Lyapunov function
+Phi(x) = max_j L^j’x:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>L^j(i,1) lambda_i + mu(i,k) (L^j(i,k+1) - L^j(i,k)) + V_j &lt;= -gamma</dt><dd><p>for (i,k) in station j</p>
+</dd>
+</dl>
+<p>mu(i,k) (L^j(i,k+1) - L^j(i,k)) &lt;= V_j           for (i,k) not in j
+(1/(J-1)) sum_{j’ ~= j} L^j’(i,k) &gt;= L^j(i,k)    for (i,k) not in j
+L, V, gamma &gt;= 0</p>
+</div></blockquote>
+<p>with the convention L^j(i,Ji+1) = 0. A feasible solution with gamma &gt; 0
+certifies that EVERY work-conserving policy is stable, and a smoothed
+Phi is then a Lyapunov function with drift gamma/4 and an explicit exception
+parameter, which turns into the bound of the reference’s Theorem 4:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>E[L^j’Q] &lt;= 16 N J^2 (J-1) (Lmax+gamma)^3 / gamma^2</dt><dd><ul class="simple">
+<li><p>8 (Lmax + gamma/2)^2 / gamma        =: U,</p></li>
+</ul>
+</dd>
+</dl>
+</div></blockquote>
+<p>Lmax = max L^j(i,k), for every j. Since L &gt;= 0 and Q &gt;= 0, this gives
+E[Q(i,k)] &lt;= U / max_j L^j(i,k) per class, and the geometric tail</p>
+<blockquote>
+<div><p>P( L^j’Q &gt;= B + 2(Lmax+gamma/2) m ) &lt;= ((Lmax+gamma/2)/(Lmax+3gamma/4))^m.</p>
+</div></blockquote>
+<p>THE RATES ARE RESCALED so that sum_i lambda_i + sum_{i,k} mu(i,k) = 1, the
+uniformization the reference imposes before Theorem 4. Queue lengths are
+counts and are unaffected by the time scale, so QUB is in the original units.</p>
+<p>NORMALIZATION, WHICH THE REFERENCE LEAVES OPEN. GLP[dm] is homogeneous, and
+so is the bound: scaling (L,V,gamma) by t &gt; 0 scales U by t and every
+denominator L^j(i,k) by t. This routine therefore fixes L^j(i,k) &lt;= 1 and
+MAXIMIZES gamma, then breaks ties among gamma-optimal solutions by
+maximizing sum L – a degenerate optimum can otherwise leave some
+L^j(i,k) = 0 and report an infinite bound for a class for no reason.</p>
+<p>THE BOUND IS LOOSE, and knowingly so: the exception parameter carries
+(Lmax+gamma)^3/gamma^2 and dominates as soon as J &gt; 1. On M/M/1 (J=1, where
+that term vanishes) it is about 23x the exact mean queue length; on a
+two-station tandem it is three orders of magnitude above it. What is sharp is
+the STABILITY CERTIFICATE gamma &gt; 0 and the geometric tail RATE; the constant
+in front of the tail is not.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>LAMBDA  I x 1, Poisson arrival rate of each type
+MU      1 x I cell, MU{i} is the vector of stage service rates of type i
+SIGMA   1 x I cell, SIGMA{i}(k) in 1..J is the station of stage k
+J       number of stations (default: max over SIGMA)</p>
+</dd>
+<dt>Outputs:</dt><dd><dl class="simple">
+<dt>QUB     1 x I cell, QUB{i}(k) upper bound on E[Q(i,k)]; Inf where the LP</dt><dd><p>optimum leaves max_j L^j(i,k) = 0</p>
+</dd>
+<dt>INFO    struct with fields gamma, Lmax, L (J x N), V (J x 1), B (exception</dt><dd><p>parameter), U (the Theorem 4 bound on E[L^j’Q]), tailRatio (the
+geometric decay ratio), tailStep (2(Lmax+gamma/2)), rho (per-class
+load), rhoStation (J x 1), scale (the uniformization divisor),
+classType, classStage, classStation (N x 1 index maps)</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference: D. Bertsimas, D. Gamarnik, J. N. Tsitsiklis (2001). Performance of
+multiclass Markovian queueing networks via piecewise linear Lyapunov
+functions. Annals of Applied Probability 11(4), 1384-1428, Section 5.1
+(GLP[dm] of Down and Meyn 1997, and Theorem 4).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_npfqn">
+<span class="sig-name descname"><span class="pre">mexify_npfqn</span></span><a class="headerlink" href="#mexify_npfqn" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">npfqn_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of <a href="#id3"><span class="problematic" id="id4">npfqn_</span></a>
+(Non-Product-Form Queueing Network) functions for improved performance.</p>
+<dl class="simple">
+<dt>Skipped functions (Coder-incompatible):</dt><dd><dl class="simple">
+<dt>npfqn_nonexp_approx       - Uses sn struct + SchedStrategy /</dt><dd><p>GlobalConstants OOP enums and dispatches on
+string method, none of which is supported
+by Coder.</p>
+</dd>
+<dt>npfqn_traffic_merge       - Cell-array-of-MMAPs argument and dynamic</dt><dd><p>struct dispatching on config.merge /
+config.compress strings.</p>
+</dd>
+<dt>npfqn_traffic_merge_cs    - Cell-array-of-MMAPs argument with</dt><dd><p>dynamic-typed config struct.</p>
+</dd>
+<dt>npfqn_traffic_split_cs    - Builds variable-shape cell-of-cell output</dt><dd><p>(varargout) which Coder cannot infer.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="npfqn_dps_morrison">
+<span class="sig-name descname"><span class="pre">npfqn_dps_morrison</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">Z</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">w</span></em><span class="sig-paren">)</span><a class="headerlink" href="#npfqn_dps_morrison" title="Link to this definition"></a></dt>
+<dd><p>[Q,R,X,AUX] = NPFQN_DPS_MORRISON(N, Z, S, W)</p>
+<p>Two-term heavy-usage asymptotic approximation for a closed queueing network
+with one infinite-server (think) station and one discriminatory
+processor-sharing (DPS) station, after</p>
+<blockquote>
+<div><p>J.A. Morrison, “Asymptotic analysis of a large closed queueing network
+with discriminatory processor sharing”, Queueing Systems 9 (1991) 191-214.</p>
+</div></blockquote>
+<p>The network is NOT product-form, so there is no normalizing constant here:
+the method expands the GENERATING FUNCTION of the balance equations. The
+substitution P(n) = &lt;w,n&gt; f(n) clears the DPS denominator and turns the
+balance recursion into a linear PDE with affine coefficients (Morrison eq.
+2.5); rescaling z = 1 - xi/sqrt(N) and expanding in powers of N^(-1/2) leaves
+a degenerate leading operator whose kernel is the functions of the similarity
+variable eta, and the solvability condition along its characteristic gives an
+ODE for the amplitude (eq. 2.20). RESULT 1 (eq. 4.11) and RESULT 2 (eq. 4.17)
+are the two-term approximations returned here.</p>
+<dl>
+<dt>Input:</dt><dd><p>N - per-class populations (1,K), positive
+Z - per-class mean think time at the delay station (1,K), positive
+S - per-class mean service time at the DPS station (1,K), positive
+w - per-class DPS weights (1,K), positive</p>
+</dd>
+<dt>Output:</dt><dd><p>Q   - mean number of class-k jobs at the DPS station (1,K)
+R   - mean class-k sojourn time per visit to the DPS station (1,K)
+X   - per-class throughput (1,K), by Little’s law on the think station
+aux - struct of intermediate quantities: the usage rho, the heavy-usage</p>
+<blockquote>
+<div><p>parameter a, Morrison’s constants, the vector sigma of eq. (4.12),
+the W_m of eq. (3.23), and Qlead/Rlead, the leading-order (one-term)
+values, whose gap to Q/R measures the size of the correction.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>Scaling. Morrison writes K_j = N b_j and lambda_j = N r_j g_j with N large
+and usage rho = sum_j b_j/g_j = 1 - a/sqrt(N). N is bookkeeping only: b, g
+and a all move with it and the approximation is invariant (verified
+numerically over four decades of N), so this function fixes N = 1, i.e.
+b = N_pop, g = Z./S, r = 1./Z and a = 1 - rho. The accuracy is governed by
+the PHYSICAL regime – large populations with rho near 1 – and not by any
+choice made here. rho &gt; 1 (a &lt; 0) is admissible: it is the saturated regime
+of Morrison’s appendix A, where the leading term agrees with the Mitra-Weiss
+fluid approximation.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.moment.html" class="btn btn-neutral float-left" title="api.moment" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.pfqn.html" class="btn btn-neutral float-right" title="api.pfqn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

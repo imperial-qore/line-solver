@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - NC Solver Documentation" />
+	<meta name="keywords" content="LINE solver, NC, Normalizing Constant" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>NC Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>NC (Normalizing Constant)</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The NC solver computes normalizing constants and uses them to obtain average metrics, state probabilities and marginal distributions. It includes exact, asymptotic, quadrature and sampling methods, plus specialized cache, loss-network, Petri-net and state-dependent-routing analyzers.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>NC methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Let <code>pfqn_nc</code> pick the evaluator adaptively from the model shape, and take the cache, retrieval, loss-network, Petri-net, DPS and state-dependent-routing routes where they apply.</td><td>-</td></tr>
+	<tr><th scope="row"><code>exact</code></th><td>Exact normalizing constant: convolution or RECAL at fixed rates, <code>pfqn_gld</code>/<code>comomld</code>/<code>clw</code> on a rate lattice, the OI convolution, the M/M/1/K closed form, the loss-network residue transform, the paired LCFS convolution.</td><td>-</td></tr>
+	<tr><th scope="row"><code>ca</code></th><td>Multiclass convolution algorithm: the Buzen single-chain recursion generalized to several closed chains.</td><td><a class="ref-link" href="bibliography.html#ref-Buz73">[19]</a>, <a class="ref-link" href="bibliography.html#ref-ReiK75">[98]</a></td></tr>
+	<tr><th scope="row"><code>comom</code></th><td>Class-oriented method of moments for the repairman model (a delay and at most one queueing station).</td><td><a class="ref-link" href="bibliography.html#ref-Cas09">[20]</a></td></tr>
+	<tr><th scope="row"><code>comomld</code></th><td>Load-dependent CoMoM, same shape restriction.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td></tr>
+	<tr><th scope="row"><code>mom</code></th><td>Method of Moments: exact normalizing constant, throughputs and queue lengths of a closed network of load-independent queues and a delay, in rational arithmetic. Slow, so selected only by name.</td><td>Casale, Perform. Eval. 68(6), 2011</td></tr>
+	<tr><th scope="row"><code>rgf</code></th><td>Recursion by generating functions, single class by construction; multiclass input falls back to the exact convolution.</td><td>-</td></tr>
+	<tr><th scope="row"><code>ger</code></th><td>Exact closed form by iterated residues of the rational generating function, one class per elimination.</td><td><a class="ref-link" href="bibliography.html#ref-Ger95">[55]</a></td></tr>
+	<tr><th scope="row"><code>divdiff</code></th><td>Divided-difference closed form of the multiclass constant: the Gordon partial fraction at distinct induced demands, the general expansion at repeated ones.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td></tr>
+	<tr><th scope="row"><code>rec</code></th><td>Normalizing constant by one memoised walk of a decision diagram over the reachable set; the only method admissible on a Petri net.</td><td><a class="ref-link" href="bibliography.html#ref-BalMS20">[7]</a></td></tr>
+	<tr><th scope="row"><code>mmint2</code></th><td>McKenna-Mitra integral by Gauss-Legendre quadrature; a delay plus a single queueing station.</td><td><a class="ref-link" href="bibliography.html#ref-McKM84">[87]</a></td></tr>
+	<tr><th scope="row"><code>gleint</code></th><td>The same integral and the same shape, second quadrature variant.</td><td><a class="ref-link" href="bibliography.html#ref-McKM84">[87]</a></td></tr>
+	<tr><th scope="row"><code>cub</code>, <code>gm</code></th><td>Grundmann-Moeller cubature on the simplex, exact for the polynomial integrand at order ceil((N-1)/2).</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td></tr>
+	<tr><th scope="row"><code>le</code></th><td>Logistic expansion: the Laplace saddle point of the integral after the logistic transform.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td></tr>
+	<tr><th scope="row"><code>ble</code></th><td>The logistic expansion with an empirical per-direction correction, better on lG than <code>le</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td></tr>
+	<tr><th scope="row"><code>aghq</code></th><td>Adaptive Gauss-Hermite quadrature of the simplex factor, q nodes per direction; q = 1 reproduces <code>le</code>.</td><td><a class="ref-link" href="bibliography.html#ref-LiuP94">[76]</a></td></tr>
+	<tr><th scope="row"><code>kt</code></th><td>Knessl-Tier asymptotic expansion of the normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td></tr>
+	<tr><th scope="row"><code>bkt</code></th><td>Knessl-Tier minus the exact Stirling remainder that steepest descent drops in each Laplaced class direction.</td><td><a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td></tr>
+	<tr><th scope="row"><code>lekt</code></th><td>Whichever of <code>ble</code> and <code>bkt</code> is cheaper: the R-dimensional saddle point when R &lt;= M, the M-dimensional logistic mode otherwise.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a>, <a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td></tr>
+	<tr><th scope="row"><code>bk</code></th><td>Birman-Kogan saddle-point expansion of the multichain partition function.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td></tr>
+	<tr><th scope="row"><code>bkue</code></th><td>Van der Waerden uniform expansion, dominant pole and saddle point in one erfc formula; multichain models fall back to <code>bk</code>.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td></tr>
+	<tr><th scope="row"><code>lc</code></th><td>Birman-Kogan Algorithm 2: load concealment, reducing a multichain network to single-chain problems.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td></tr>
+	<tr><th scope="row"><code>lc.ue</code></th><td>Algorithm 2 with the uniform expansion as its single-chain solver.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td></tr>
+	<tr><th scope="row"><code>pana</code></th><td>PANACEA normal-usage asymptotic expansion of the constant, load-independent.</td><td><a class="ref-link" href="bibliography.html#ref-McKM82">[86]</a>, <a class="ref-link" href="bibliography.html#ref-Rob00">[102]</a></td></tr>
+	<tr><th scope="row"><code>panald</code></th><td>Load-dependent PANACEA expansion and its pseudonetwork coefficients.</td><td><a class="ref-link" href="bibliography.html#ref-MitM86">[90]</a></td></tr>
+	<tr><th scope="row"><code>mci</code></th><td>Monte Carlo integration of the constant; on a loss network the Ross-Wang importance-sampling summation.</td><td><a class="ref-link" href="bibliography.html#ref-RosWan92">[106]</a></td></tr>
+	<tr><th scope="row"><code>imci</code></th><td>Improved (tilted) Monte Carlo integration of the same integral.</td><td><a class="ref-link" href="bibliography.html#ref-WangCS16">[119]</a></td></tr>
+	<tr><th scope="row"><code>ls</code></th><td>Logistic sampling: Monte Carlo on the logistic-transformed integral.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td></tr>
+	<tr><th scope="row"><code>is</code></th><td>Sample-an-ordering importance sampling, with load-dependent, OI and pass-and-swap variants; closed populations only.</td><td><a class="ref-link" href="bibliography.html#ref-ComD21">[34]</a></td></tr>
+	<tr><th scope="row"><code>sampling</code></th><td>Shape-selected sampler: <code>pfqn_mmsample2</code> for one queue, tilted MCI when stations outnumber classes, otherwise <code>pfqn_ls</code>; the OI importance sampler on a pass-and-swap model.</td><td>-</td></tr>
+	<tr><th scope="row"><code>mcmc</code></th><td>Markov-chain Monte Carlo estimate of the normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-CheO98">[31]</a></td></tr>
+	<tr><th scope="row"><code>cftp</code></th><td>Monotone coupling-from-the-past perfect sampler of the closed single-class product-form stationary distribution: iid states are drawn from the balance function, so neither the state space nor <em>G</em> is computed.</td><td><a class="ref-link" href="bibliography.html#ref-KijM05">[70]</a></td></tr>
+	<tr><th scope="row"><code>cftp.approx</code></th><td>The rapidly-mixing approximate sampler of the same construction, instead of the exact CFTP coupling.</td><td><a class="ref-link" href="bibliography.html#ref-KijM05">[70]</a></td></tr>
+	<tr><th scope="row"><code>propfair</code></th><td>Proportionally fair allocation approximation (Walton).</td><td>-</td></tr>
+	<tr><th scope="row"><code>clw</code></th><td>Numerical inversion of the generating function; the Bertozzi-McKenna transform kernel on a rate lattice.</td><td><a class="ref-link" href="bibliography.html#ref-ChoLW95">[32]</a>, <a class="ref-link" href="bibliography.html#ref-BerM93">[12]</a></td></tr>
+	<tr><th scope="row"><code>rd</code></th><td>Reduction heuristic for the load-dependent normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td></tr>
+	<tr><th scope="row"><code>nrp</code></th><td>Norlund-Rice probit approximation of the load-dependent constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td></tr>
+	<tr><th scope="row"><code>nrl</code></th><td>Norlund-Rice logit approximation of the load-dependent constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td></tr>
+	<tr><th scope="row"><code>nre</code></th><td>Norlund-Rice integral by Daniels steepest descent with the Barndorff-Nielsen-Cox second-order correction.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a>, <a class="ref-link" href="bibliography.html#ref-Dan54">[39]</a>, <a class="ref-link" href="bibliography.html#ref-BarC79">[10]</a></td></tr>
+	<tr><th scope="row"><code>mem</code></th><td>Kouvatsos maximum entropy (GE/GE/1, GE/GE/c, GE/GE/inf blocks), including finite-buffer open queues. The separate M/M/1/K loss-system route is available under <code>default</code> and <code>exact</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Kou94">[73]</a>, <a class="ref-link" href="bibliography.html#ref-TahMB99">[114]</a></td></tr>
+	<tr><th scope="row"><code>morrison</code></th><td>Two-term heavy-usage asymptotic expansion of the generating function for a closed think+DPS network; non-product-form, so it reports no lG.</td><td><a class="ref-link" href="bibliography.html#ref-Mor91">[91]</a></td></tr>
+	<tr><th scope="row"><code>sdr</code></th><td>State-dependent routing: the Krzesinski product-form joint distribution and routing probabilities for an entry centre.</td><td><a class="ref-link" href="bibliography.html#ref-Krz87">[74]</a></td></tr>
+	<tr><th scope="row"><code>sdr.mva</code></th><td>Mean value analysis and convolution of the same state-dependent-routing product form, single-centre branches.</td><td><a class="ref-link" href="bibliography.html#ref-Krz87">[74]</a></td></tr>
+	<tr><th scope="row"><code>ms</code></th><td>Manjunath-Sikdar transform of the loss-network analyzer; loss networks only.</td><td><a class="ref-link" href="bibliography.html#ref-ManSik07">[81]</a></td></tr>
+	<tr><th scope="row"><code>erlangfp</code></th><td>Erlang fixed-point (reduced-load) approximation of the loss network.</td><td><a class="ref-link" href="bibliography.html#ref-Kelly91">[68]</a>, <a class="ref-link" href="bibliography.html#ref-Kaufman81">[67]</a>, <a class="ref-link" href="bibliography.html#ref-Roberts81">[103]</a></td></tr>
+	<tr><th scope="row"><code>asy</code></th><td>Large-capacity (Kelly) limit of a loss network: link blocking from the convex dual of the fluid limit, with no state summation; loss networks only.</td><td><a class="ref-link" href="bibliography.html#ref-Kelly91">[68]</a></td></tr>
+	<tr><th scope="row"><code>rayint</code></th><td>On a Source-Cache-Sink model an alias of <code>spm</code>; on an open delayed-hit retrieval cache the ray/WKB expansion, infinite-server fetch only.</td><td>-</td></tr>
+	<tr><th scope="row"><code>spm</code></th><td>Saddle-point miss-ratio expansion of an isolated cache, size-tilted once items carry storage costs.</td><td>-</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Accuracy benchmark</h3>
+    <p>The September 2026 archived grid compares six normalizing-constant approximations with exact convolution on 587 seeded closed-network models (3,522 method evaluations). The study records errors in log normalizing constants and in throughputs for selected cases. <a href="https://github.com/imperial-qore/line-solver/tree/HEAD/experiments/nc_asymptotics">Reproduce the study or inspect the model-level results and report</a>.</p>
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-samples"><code>samples</code></a>, <a href="solver-options.html#option-seed"><code>seed</code></a>, <a href="solver-options.html#option-tol"><code>tol</code></a>.</p>
+	<p>NC defaults to <code>samples=1e5</code> and <code>config.highvar='interp'</code>. Decomposition and loss-network routes also use the shared <a href="solver-options.html#fixed-point">fixed-point driver</a>.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-aghq_nodes"><th scope="row"><code>aghq_nodes</code></th><td>rule default</td><td>Adaptive Gauss-Hermite quadrature: nodes per simplex direction, so cost is nodes^dimension.</td></tr>
+	<tr id="config-algorithm"><th scope="row"><code>algorithm</code></th><td><code>'exact'</code></td><td>Response-time CDF kernel of <code>getCdfRespT</code>: <code>'exact'</code> is <code>pfqn_stdf</code>, <code>'rd'</code> its heuristic.</td></tr>
+	<tr id="config-mcmc_batches"><th scope="row"><code>mcmc_batches</code></th><td><code>30</code></td><td>Batch count the MCMC estimator uses for its confidence intervals.</td></tr>
+	<tr id="config-mcmc_burnin"><th scope="row"><code>mcmc_burnin</code></th><td><code>0.1</code></td><td>Fraction of the MCMC chain discarded as warm-up.</td></tr>
+	<tr id="config-mem_maxiter"><th scope="row"><code>mem_maxiter</code></th><td><code>1000</code></td><td>Maximum iterations of the maximum-entropy (MEM) normalizing-constant solver.</td></tr>
+	<tr id="config-mem_tol"><th scope="row"><code>mem_tol</code></th><td><code>1e-6</code></td><td>Convergence tolerance of that solver.</td></tr>
+	<tr id="config-mem_verbose"><th scope="row"><code>mem_verbose</code></th><td><code>false</code></td><td>Print its per-iteration progress.</td></tr>
+	<tr id="config-slotlength"><th scope="row"><code>slotlength</code></th><td><code>1</code></td><td>Slot length <em>d</em> in model time units when running slotted: every interarrival and service sample must be a positive multiple of <em>d</em>.</td></tr>
+	<tr id="config-slotted"><th scope="row"><code>slotted</code></th><td><code>false</code></td><td>Run on a discrete time scale: every sampled time must land on the slot lattice; <code>true</code> is the same request as <code>timescale='discrete'</code>.</td></tr>
+	<tr id="config-spn_bound"><th scope="row"><code>spn_bound</code></th><td>unset</td><td>Bound mode handed to <code>spn_pf</code> when a stochastic Petri net is solved by product form.</td></tr>
+	<tr id="config-timescale"><th scope="row"><code>timescale</code></th><td><code>'auto'</code></td><td>Whether the model is read on a continuous or a slot lattice: <code>'auto'</code>, <code>'discrete'</code> or <code>'continuous'</code>; <code>'discrete'</code> is the same request as <code>slotted=true</code>, and NC reads <code>'auto'</code> as continuous.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates a closed queueing network with 5 jobs. The NC solver computes the normalizing constant using the CoMoM algorithm to obtain exact performance metrics without simulation.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Create a closed network with delay and queue
+model = Network('NC Example');
+delay = Delay(model, 'Delay');
+queue = Queue(model, 'Queue', SchedStrategy.FCFS);
+
+% Closed class with 5 jobs
+jobclass = ClosedClass(model, 'Class1', 5, delay);
+
+delay.setService(jobclass, Exp(1.0));
+queue.setService(jobclass, Exp(2.0));
+
+% Circular routing
+P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, delay, queue, 1.0);
+P.set(jobclass, jobclass, queue, delay, 1.0);
+model.link(P);
+
+% Solve with NC
+solver = NC(model);
+NC(model).avgTable()</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>NC analysis [method: default/comom; type: exact, deterministic; lang: matlab; env: 2025a] completed in 0.041s.
+
+ans =
+  2×8 table
+    Station    JobClass     QLen      Util     RespT     ResidT     ArvR      Tput
+    _______    ________    ______    ______    ______    ______    ______    ______
+     Delay      Class1     1.9266    1.9266         1         1    1.9266    1.9266
+     Queue      Class1     3.0734    0.9633    1.5952    1.5952    1.9266    1.9266</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.lang.*;
+import jline.lang.constant.SchedStrategy;
+import jline.lang.nodes.Delay;
+import jline.lang.nodes.Queue;
+import jline.lang.processes.Exp;
+import jline.solvers.NetworkAvgTable;
+import jline.solvers.nc.NC;
+import java.util.List;
+
+public class NCExample {
+    public static void main(String[] args) {
+        // Create a closed network with delay and queue
+        Network model = new Network("NC Example");
+        Delay delay = new Delay(model, "Delay");
+        Queue queue = new Queue(model, "Queue", SchedStrategy.FCFS);
+
+        // Closed class with 5 jobs
+        ClosedClass jobclass = new ClosedClass(model, "Class1", 5, delay);
+
+        delay.setService(jobclass, Exp.fitRate(1.0));
+        queue.setService(jobclass, Exp.fitRate(2.0));
+
+        // Circular routing
+        RoutingMatrix P = new RoutingMatrix(model,
+            List.of(jobclass), List.of(delay, queue));
+        P.addConnection(jobclass, jobclass, delay, queue, 1.0);
+        P.addConnection(jobclass, jobclass, queue, delay, 1.0);
+        model.link(P);
+
+        // Solve with NC
+        NC solver = new NC(model);
+        NetworkAvgTable avgTable = solver.avgTable();
+        System.out.println(avgTable);
+    }
+}</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>NC analysis [method: default/comom; type: exact, deterministic; lang: java; env: 17.0.9] completed.
+
+Station    JobClass     QLen      Util     RespT     ResidT     ArvR      Tput
+Delay      Class1       1.9266    1.9266   1.0       1.0        1.9266    1.9266
+Queue      Class1       3.0734    0.9633   1.5952    1.5952     1.9266    1.9266</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+# Create a closed network with delay and queue
+model = Network('NC Example')
+delay = Delay(model, 'Delay')
+queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+
+# Closed class with 5 jobs
+jobclass = ClosedClass(model, 'Class1', 5, delay)
+
+delay.setService(jobclass, Exp(1.0))
+queue.setService(jobclass, Exp(2.0))
+
+# Circular routing
+P = model.initRoutingMatrix()
+P.set(jobclass, jobclass, delay, queue, 1.0)
+P.set(jobclass, jobclass, queue, delay, 1.0)
+model.link(P)
+
+# Solve with NC
+solver = NC(model)
+print(solver.avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>NC analysis [method: default/comom; type: exact, deterministic; lang: python; env: 3.13.7] completed.
+
+  Station  JobClass  QLen    Util    RespT   ResidT  ArvR    Tput
+0  Delay    Class1    1.9266  1.9266  1.0     1.0     1.9266  1.9266
+1  Queue    Class1    3.0734  0.9633  1.5952  1.5952  1.9266  1.9266</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Create a closed network with delay and queue
+    Network model("NC Example");
+    Delay delay(model, "Delay");
+    Queue queue(model, "Queue", SchedStrategy::FCFS);
+
+    // Closed class with 5 jobs
+    ClosedClass jobclass(model, "Class1", 5, delay);
+    delay.set_service(jobclass, Exp(1.0));
+    queue.set_service(jobclass, Exp(2.0));
+
+    // Circular routing
+    Routing P = model.init_routing_matrix();
+    P.set(jobclass, jobclass, delay, queue, 1.0);
+    P.set(jobclass, jobclass, queue, delay, 1.0);
+    model.link(P);
+
+    // Solve with NC
+    SolverNC(model).avg_table().print();
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,5 @@
+<map id="line::qn::pool_detail::PoolStart&lt; T &gt;" name="line::qn::pool_detail::PoolStart&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One successor of a pooled service start: the buffer, the servers, its weight and the class started." alt="" coords="5,101,156,141"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="61,5,100,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="83,45,83,101,78,101,78,45"/>
+</map>

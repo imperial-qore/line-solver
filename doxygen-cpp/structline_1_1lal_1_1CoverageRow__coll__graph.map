@@ -1,0 +1,7 @@
+<map id="line::lal::CoverageRow" name="line::lal::CoverageRow">
+<area shape="rect" id="Node000001" title="One row of the coverage matrix." alt="" coords="5,311,173,336"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="46,95,133,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="92,134,92,310,87,310,87,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="20,5,159,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="92,59,92,94,87,94,87,59"/>
+</map>

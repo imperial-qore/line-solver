@@ -1,0 +1,7 @@
+api.sim
+=======
+
+.. mat:automodule:: api.sim
+   :members:
+   :undoc-members:
+   :show-inheritance:

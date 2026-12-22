@@ -1,0 +1,13 @@
+<map id="line::wfn::WorkflowNet::Compiled::Res" name="line::wfn::WorkflowNet::Compiled::Res">
+<area shape="rect" id="Node000001" title=" " alt="" coords="70,328,239,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,212,118,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="92,247,144,326,140,329,88,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,212,72,212,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,212,329,237"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="223,250,170,329,165,326,218,247"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="171,109,301,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="239,148,239,212,233,212,233,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="217,5,255,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="239,45,239,109,233,109,233,45"/>
+</map>

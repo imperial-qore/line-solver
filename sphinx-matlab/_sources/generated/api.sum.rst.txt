@@ -1,0 +1,7 @@
+api.sum
+=======
+
+.. mat:automodule:: api.sum
+   :members:
+   :undoc-members:
+   :show-inheritance:

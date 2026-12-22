@@ -1,0 +1,9 @@
+<map id="line::api::ChainAggregationResult&lt; T &gt;" name="line::api::ChainAggregationResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What sn_aggregate_chains returns." alt="" coords="5,313,204,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="11,197,198,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="107,237,107,313,102,313,102,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="40,101,169,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="107,141,107,197,102,197,102,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="85,5,124,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="107,45,107,101,102,101,102,45"/>
+</map>

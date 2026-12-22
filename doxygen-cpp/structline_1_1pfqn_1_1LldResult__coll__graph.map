@@ -1,0 +1,10 @@
+<map id="line::pfqn::LldResult&lt; T &gt;" name="line::pfqn::LldResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_lld, mirroring [G, lG, s]." alt="" coords="5,293,195,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="81,5,119,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,44,103,293,97,293,97,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="118,101,247,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="121,39,174,99,170,103,117,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="116,197,255,223"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="168,235,113,295,109,291,164,231"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="186,140,188,197,182,197,181,141"/>
+</map>

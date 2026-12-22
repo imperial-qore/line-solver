@@ -1,0 +1,7 @@
+api.wfn
+=======
+
+.. mat:automodule:: api.wfn
+   :members:
+   :undoc-members:
+   :show-inheritance:

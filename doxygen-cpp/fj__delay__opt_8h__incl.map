@@ -1,0 +1,38 @@
+<map id="include/line/api/fj/fj_delay_opt.h" name="include/line/api/fj/fj_delay_opt.h">
+<area shape="rect" id="Node000001" title="Deterministic subtask delays that minimise mean dispersion." alt="" coords="343,5,478,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="69,401,139,427"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="344,41,243,64,132,96,83,116,43,137,17,161,10,173,8,186,8,268,15,305,33,339,56,368,80,390,76,394,53,371,29,342,10,307,3,269,3,185,5,171,13,158,40,133,81,111,130,91,241,58,343,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="469,174,531,199"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="424,44,489,160,484,163,419,47"/>
+<area shape="rect" id="Node000004" href="$fj__dispersion_8h.html" title="Mean subtask dispersion of a split&#45;merge system with Erlang branches." alt="" coords="231,93,414,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="391,48,348,86,344,82,388,44"/>
+<area shape="rect" id="Node000005" href="$fj__types_8h.html" title="Shared return types and arithmetic helpers for the templated fork&#45;join port." alt="" coords="250,255,401,280"/>
+<area shape="poly" id="edge23_Node000001_Node000005" title=" " alt="" coords="444,43,489,74,532,115,548,137,557,161,557,185,546,208,526,224,494,237,415,256,414,250,492,232,523,219,542,205,552,184,552,162,543,140,528,118,485,78,441,48"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="499,328,643,353"/>
+<area shape="poly" id="edge24_Node000001_Node000009" title=" " alt="" coords="467,43,506,63,541,92,559,117,572,146,580,177,584,209,584,268,578,315,573,314,579,268,579,209,575,178,567,148,554,120,537,95,503,68,465,48"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="93,328,211,353"/>
+<area shape="poly" id="edge25_Node000001_Node000014" title=" " alt="" coords="344,38,279,57,248,74,221,95,201,120,185,148,165,208,156,267,154,314,149,314,151,267,160,207,180,145,196,117,217,91,245,69,277,52,342,32"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="288,121,243,140,199,169,156,206,126,239,104,276,84,329,82,344,83,359,93,388,88,390,78,360,76,344,79,327,99,274,122,235,153,202,196,165,241,136,286,116"/>
+<area shape="poly" id="edge5_Node000004_Node000003" title=" " alt="" coords="350,116,463,166,461,171,347,121"/>
+<area shape="poly" id="edge6_Node000004_Node000005" title=" " alt="" coords="297,121,266,140,253,153,242,168,237,187,242,205,261,229,286,246,283,250,258,233,238,208,231,187,238,166,249,149,263,136,294,116"/>
+<area shape="poly" id="edge21_Node000004_Node000009" title=" " alt="" coords="342,117,406,165,490,246,554,316,550,319,486,250,402,169,339,121"/>
+<area shape="poly" id="edge22_Node000004_Node000014" title=" " alt="" coords="298,121,264,141,231,168,206,205,185,245,161,316,156,314,181,243,201,202,227,165,261,136,295,117"/>
+<area shape="rect" id="Node000017" href="$fj__xmax__erlang_8h.html" title="Expected maximum of K i.i.d." alt="" coords="253,167,393,207"/>
+<area shape="poly" id="edge17_Node000004_Node000017" title=" " alt="" coords="325,119,325,153,320,153,320,119"/>
+<area shape="poly" id="edge8_Node000005_Node000002" title=" " alt="" coords="315,282,276,317,224,356,145,398,142,393,221,351,273,312,312,278"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="502,401,565,427"/>
+<area shape="poly" id="edge7_Node000005_Node000006" title=" " alt="" coords="344,278,507,391,504,395,340,282"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="286,328,373,353"/>
+<area shape="poly" id="edge9_Node000005_Node000007" title=" " alt="" coords="329,280,331,314,325,315,323,280"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="381,401,440,427"/>
+<area shape="poly" id="edge10_Node000005_Node000008" title=" " alt="" coords="342,278,365,299,386,327,400,357,409,387,404,389,395,359,382,329,361,303,339,282"/>
+<area shape="poly" id="edge11_Node000005_Node000009" title=" " alt="" coords="365,277,519,322,517,327,364,283"/>
+<area shape="poly" id="edge14_Node000005_Node000014" title=" " alt="" coords="298,282,194,325,192,320,296,278"/>
+<area shape="poly" id="edge12_Node000009_Node000006" title=" " alt="" coords="567,355,548,391,543,388,562,352"/>
+<area shape="poly" id="edge13_Node000009_Node000008" title=" " alt="" coords="546,356,450,398,448,393,544,351"/>
+<area shape="poly" id="edge15_Node000014_Node000002" title=" " alt="" coords="146,355,122,392,117,389,142,352"/>
+<area shape="poly" id="edge16_Node000014_Node000008" title=" " alt="" coords="194,351,369,398,367,404,193,356"/>
+<area shape="poly" id="edge18_Node000017_Node000005" title=" " alt="" coords="326,207,327,241,322,241,321,207"/>
+<area shape="poly" id="edge19_Node000017_Node000009" title=" " alt="" coords="354,205,472,278,540,319,538,323,469,282,351,209"/>
+<area shape="poly" id="edge20_Node000017_Node000014" title=" " alt="" coords="299,209,239,257,174,320,170,316,236,253,295,205"/>
+</map>

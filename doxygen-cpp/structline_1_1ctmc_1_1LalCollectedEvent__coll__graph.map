@@ -1,0 +1,19 @@
+<map id="line::ctmc::LalCollectedEvent" name="line::ctmc::LalCollectedEvent">
+<area shape="rect" id="Node000001" title="One per&#45;event arc set collected for the LAL embedding of a Network." alt="" coords="997,175,1172,215"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="697,167,864,222"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="878,192,997,192,997,197,878,197"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="347,182,477,207"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="490,192,697,192,697,197,490,197"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="677,247,884,287"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="446,212,476,228,509,240,594,257,677,264,677,269,593,262,507,245,474,233,444,217"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="696,81,865,121"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="437,171,469,148,507,128,541,120,589,113,695,103,696,109,590,118,543,125,509,133,472,152,440,175"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="59,182,97,207"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="111,192,347,192,347,197,111,197"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="884,241,973,220,1005,212,1006,217,974,225,885,246"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="860,123,1019,172,1017,177,859,128"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="340,8,484,48"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="498,31,574,40,654,55,731,79,729,84,653,60,573,45,497,37"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,15,151,41"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="164,25,340,25,340,31,164,31"/>
+</map>

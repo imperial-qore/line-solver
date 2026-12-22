@@ -1,0 +1,11 @@
+<map id="line::mam::LdqbdBlocks&lt; T &gt;" name="line::mam::LdqbdBlocks&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The LD&#45;QBD blocks and parameters, the reference&#39;s optional eighth output." alt="" coords="5,468,221,493"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="124,317,263,357"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="178,371,122,469,117,467,173,368"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="174,5,213,31"/>
+<area shape="poly" id="edge5_Node000001_Node000003" title=" " alt="" coords="171,42,127,89,106,119,91,152,79,197,74,244,75,291,80,336,96,416,112,467,107,468,91,417,75,337,70,291,69,244,74,196,85,150,101,116,123,85,167,38"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="196,44,196,317,191,317,191,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="287,101,417,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="226,35,334,99,331,103,223,40"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="338,140,209,318,205,315,334,136"/>
+</map>

@@ -1,0 +1,1298 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loss Networks &mdash; LINE Solver (Python) 3.0.11 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=76f2dddc"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Layered Stochastic Networks" href="lsn.html" />
+    <link rel="prev" title="Cache Algorithms" href="cache.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (Python)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Getting Started:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../installation.html#installing-from-pypi">Installing from PyPI</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../installation.html#verifying-installation">Verifying Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../installation.html#optional-backends">Optional Backends</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../quickstart.html#choosing-the-engine-lang-java-and-lang-cpp">Choosing the Engine: <code class="docutils literal notranslate"><span class="pre">lang='java'</span></code> and <code class="docutils literal notranslate"><span class="pre">lang='cpp'</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../backends.html">Solver Backends: <code class="docutils literal notranslate"><span class="pre">lang='java'</span></code>, <code class="docutils literal notranslate"><span class="pre">lang='cpp'</span></code></a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../backends.html#what-each-backend-needs">What each backend needs</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends.html#lang-java"><code class="docutils literal notranslate"><span class="pre">lang='java'</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends.html#lang-cpp"><code class="docutils literal notranslate"><span class="pre">lang='cpp'</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../backends.html#what-falls-back-and-what-does-not">What falls back, and what does not</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../backends.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#further-example-areas">Further Example Areas</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#notebooks-are-generated-from-the-scripts">Notebooks Are Generated From the Scripts</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API Reference:</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Documentation</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="core.html">Core Modules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core.html#network-models-line-solver-lang">Network Models (line_solver.lang)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="core.html#main-classes">Main Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#node-classes">Node Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#routing-and-structure">Routing and Structure</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#state-representation">State Representation</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="core.html#solvers-line-solver-solvers">Solvers (line_solver.solvers)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="core.html#base-solver-classes">Base Solver Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#specialized-solvers">Specialized Solvers</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#result-classes">Result Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#solver-configuration">Solver Configuration</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="core.html#distributions-line-solver-distributions">Distributions (line_solver.distributions)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="core.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="core.html#layered-networks-line-solver-layered">Layered Networks (line_solver.layered)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="core.html#id1">Main Classes</a></li>
+<li class="toctree-l4"><a class="reference internal" href="core.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="cache.html">Cache Algorithms</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_lrum_map_levelstats"><code class="docutils literal notranslate"><span class="pre">cache_lrum_map_levelstats()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_t_lrum_map"><code class="docutils literal notranslate"><span class="pre">cache_t_lrum_map()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_ttl_lrum_map"><code class="docutils literal notranslate"><span class="pre">cache_ttl_lrum_map()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_erec"><code class="docutils literal notranslate"><span class="pre">cache_erec()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_erec_aux"><code class="docutils literal notranslate"><span class="pre">cache_erec_aux()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_prob_erec"><code class="docutils literal notranslate"><span class="pre">cache_prob_erec()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_cost"><code class="docutils literal notranslate"><span class="pre">cache_cost()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_cost_pathcheck"><code class="docutils literal notranslate"><span class="pre">cache_cost_pathcheck()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_mva"><code class="docutils literal notranslate"><span class="pre">cache_mva()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_spm_size"><code class="docutils literal notranslate"><span class="pre">cache_spm_size()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_xi_iter"><code class="docutils literal notranslate"><span class="pre">cache_xi_iter()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_spm"><code class="docutils literal notranslate"><span class="pre">cache_spm()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_prob_spm"><code class="docutils literal notranslate"><span class="pre">cache_prob_spm()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_prob_fpi"><code class="docutils literal notranslate"><span class="pre">cache_prob_fpi()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss"><code class="docutils literal notranslate"><span class="pre">cache_miss()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_xi_fp"><code class="docutils literal notranslate"><span class="pre">cache_xi_fp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_fpi"><code class="docutils literal notranslate"><span class="pre">cache_miss_fpi()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_spm"><code class="docutils literal notranslate"><span class="pre">cache_miss_spm()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_mva_miss"><code class="docutils literal notranslate"><span class="pre">cache_mva_miss()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_asy"><code class="docutils literal notranslate"><span class="pre">cache_miss_asy()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_rmf"><code class="docutils literal notranslate"><span class="pre">cache_miss_rmf()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_rmf_lna"><code class="docutils literal notranslate"><span class="pre">cache_rmf_lna()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_sfifo_rmf"><code class="docutils literal notranslate"><span class="pre">cache_miss_sfifo_rmf()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_fifo_rmf"><code class="docutils literal notranslate"><span class="pre">cache_miss_fifo_rmf()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_is"><code class="docutils literal notranslate"><span class="pre">cache_is()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_prob_is"><code class="docutils literal notranslate"><span class="pre">cache_prob_is()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_miss_is"><code class="docutils literal notranslate"><span class="pre">cache_miss_is()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.logmeanexp"><code class="docutils literal notranslate"><span class="pre">logmeanexp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_t_hlru"><code class="docutils literal notranslate"><span class="pre">cache_t_hlru()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_ttl_hlru"><code class="docutils literal notranslate"><span class="pre">cache_ttl_hlru()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_ttl_lrua"><code class="docutils literal notranslate"><span class="pre">cache_ttl_lrua()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_rrm_meanfield_ode"><code class="docutils literal notranslate"><span class="pre">cache_rrm_meanfield_ode()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_rrm_meanfield"><code class="docutils literal notranslate"><span class="pre">cache_rrm_meanfield()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_gamma_lp"><code class="docutils literal notranslate"><span class="pre">cache_gamma_lp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="cache.html#line_solver.api.cache.cache_gamma"><code class="docutils literal notranslate"><span class="pre">cache_gamma()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="current reference internal" href="#">Loss Networks</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_erlangfp"><code class="docutils literal notranslate"><span class="pre">lossn_erlangfp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.erlang_b"><code class="docutils literal notranslate"><span class="pre">erlang_b()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.erlang_c"><code class="docutils literal notranslate"><span class="pre">erlang_c()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_mci"><code class="docutils literal notranslate"><span class="pre">lossn_mci()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_manjunath"><code class="docutils literal notranslate"><span class="pre">lossn_manjunath()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_rec"><code class="docutils literal notranslate"><span class="pre">lossn_rec()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_kr"><code class="docutils literal notranslate"><span class="pre">lossn_kr()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_kr_dim"><code class="docutils literal notranslate"><span class="pre">lossn_kr_dim()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_kr_asy"><code class="docutils literal notranslate"><span class="pre">lossn_kr_asy()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_asy"><code class="docutils literal notranslate"><span class="pre">lossn_asy()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_links"><code class="docutils literal notranslate"><span class="pre">lossn_links()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#line_solver.api.lossn.lossn_revsens"><code class="docutils literal notranslate"><span class="pre">lossn_revsens()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="lsn.html">Layered Stochastic Networks</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.PROCESSOR"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.PROCESSOR</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.HOST"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.HOST</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.TASK"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.TASK</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.ENTRY"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.ENTRY</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.ACTIVITY"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.ACTIVITY</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkElement.CALL"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement.CALL</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.dag"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.dag</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.mult"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.mult</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.type"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.type</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.isref"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.isref</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.arrival"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.arrival</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.hassetup"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.hassetup</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.repl"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.repl</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="lsn.html#line_solver.api.lsn.LayeredNetworkStruct.parent"><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct.parent</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="lsn.html#line_solver.api.lsn.kahn_topological_sort"><code class="docutils literal notranslate"><span class="pre">kahn_topological_sort()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="lsn.html#line_solver.api.lsn.lsn_max_multiplicity"><code class="docutils literal notranslate"><span class="pre">lsn_max_multiplicity()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="mc.html">Markov Chain Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="mc.html#module-line_solver.api.mc">Markov Chain Analysis (line_solver.api.mc)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="mc.html#line_solver.api.mc.ctmc_solve"><code class="docutils literal notranslate"><span class="pre">ctmc_solve()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="mc.html#line_solver.api.mc.ctmc_makeinfgen"><code class="docutils literal notranslate"><span class="pre">ctmc_makeinfgen()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="mam.html">Matrix-Analytic Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.map_lambda"><code class="docutils literal notranslate"><span class="pre">map_lambda()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.mmap_super_safe"><code class="docutils literal notranslate"><span class="pre">mmap_super_safe()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.mmap_compress"><code class="docutils literal notranslate"><span class="pre">mmap_compress()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.ldqbd"><code class="docutils literal notranslate"><span class="pre">ldqbd()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.LdqbdOptions"><code class="docutils literal notranslate"><span class="pre">LdqbdOptions</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="mam.html#line_solver.api.mam.LdqbdOptions.epsilon"><code class="docutils literal notranslate"><span class="pre">LdqbdOptions.epsilon</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="mam.html#line_solver.api.mam.LdqbdOptions.max_iter"><code class="docutils literal notranslate"><span class="pre">LdqbdOptions.max_iter</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="mam.html#line_solver.api.mam.LdqbdOptions.verbose"><code class="docutils literal notranslate"><span class="pre">LdqbdOptions.verbose</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="mam.html#line_solver.api.mam.ldqbd_mphc"><code class="docutils literal notranslate"><span class="pre">ldqbd_mphc()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="npfqn.html">Non-Product-Form Networks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="polling.html">Polling Systems</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_exhaustive"><code class="docutils literal notranslate"><span class="pre">polling_qsys_exhaustive()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_gated"><code class="docutils literal notranslate"><span class="pre">polling_qsys_gated()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_1limited"><code class="docutils literal notranslate"><span class="pre">polling_qsys_1limited()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_decrementing"><code class="docutils literal notranslate"><span class="pre">polling_qsys_decrementing()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_table"><code class="docutils literal notranslate"><span class="pre">polling_qsys_table()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_qsys_klimited"><code class="docutils literal notranslate"><span class="pre">polling_qsys_klimited()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="polling.html#line_solver.api.polling.polling_pcl"><code class="docutils literal notranslate"><span class="pre">polling_pcl()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="pfqn.html">Product-Form Queueing Networks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="qsys.html">Queueing Systems</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sn.html">Stochastic Network Utilities</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray"><code class="docutils literal notranslate"><span class="pre">MatrixArray</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.__new__"><code class="docutils literal notranslate"><span class="pre">MatrixArray.__new__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.__array_finalize__"><code class="docutils literal notranslate"><span class="pre">MatrixArray.__array_finalize__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.__getitem__"><code class="docutils literal notranslate"><span class="pre">MatrixArray.__getitem__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.__setitem__"><code class="docutils literal notranslate"><span class="pre">MatrixArray.__setitem__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.get"><code class="docutils literal notranslate"><span class="pre">MatrixArray.get()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.MatrixArray.set"><code class="docutils literal notranslate"><span class="pre">MatrixArray.set()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct"><code class="docutils literal notranslate"><span class="pre">NetworkStruct</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nstations"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nstations</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nstateful"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nstateful</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nnodes"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nnodes</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nclasses"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nclasses</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nchains"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nchains</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nclosedjobs"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nclosedjobs</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.njobs"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.njobs</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nservers"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nservers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.cap"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.cap</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.classcap"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.classcap</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.rates"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.rates</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.scv"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.scv</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.phases"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.phases</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.phasessz"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.phasessz</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.phaseshift"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.phaseshift</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.visits"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.visits</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodevisits"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodevisits</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.inchain"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.inchain</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.chains"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.chains</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.refstat"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.refstat</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.refclass"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.refclass</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.sched"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.sched</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.schedparam"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.schedparam</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.routing"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.routing</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.rt"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.rt</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.rtnodes"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.rtnodes</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodetype"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodetype</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isstation"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isstation</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isstateful"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isstateful</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isstatedep"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isstatedep</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.sdr"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.sdr</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.hassetup"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.hassetup</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodeToStation"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodeToStation</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodeToStateful"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodeToStateful</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.stationToNode"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.stationToNode</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.stationToStateful"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.stationToStateful</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.statefulToNode"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.statefulToNode</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.statefulToStation"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.statefulToStation</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.state"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.state</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.stateprior"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.stateprior</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.space"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.space</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.lldscaling"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.lldscaling</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.cdscaling"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.cdscaling</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.cdscalingpeak"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.cdscalingpeak</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.jdscaling"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.jdscaling</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.jdscalingpeak"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.jdscalingpeak</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.gdscaling"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.gdscaling</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.gdscalingpeak"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.gdscalingpeak</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.gdscalingcutoff"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.gdscalingcutoff</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.classprio"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.classprio</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.classdeadline"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.classdeadline</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.classspawn"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.classspawn</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isslc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isslc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.issignal"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.issignal</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.signaltarget"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.signaltarget</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.signaltype"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.signaltype</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.syncreply"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.syncreply</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.replyblock"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.replyblock</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.immfeed"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.immfeed</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.signalremdist"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.signalremdist</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.arrivalbatch"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.arrivalbatch</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.signalrempolicy"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.signalrempolicy</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.iscatastrophe"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.iscatastrophe</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.connmatrix"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.connmatrix</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodenames"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodenames</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.classnames"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.classnames</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.mu"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.mu</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.phi"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.proc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.proc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isph"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isph</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.pie"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.pie</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.procid"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.procid</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.lst"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.lst</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.fj"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.fj</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.fjsync"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.fjsync</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.fjclassmap"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.fjclassmap</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isfjaugmented"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isfjaugmented</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.fjauxclass"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.fjauxclass</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.droprule"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.droprule</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nregions"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nregions</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.region"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.region</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionrule"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionrule</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionweight"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionweight</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionsz"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionsz</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionmaxmem"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionmaxmem</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionmembers"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionmembers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.regionlincon"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.regionlincon</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.sync"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.sync</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.gsync"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.gsync</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nodeparam"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nodeparam</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.routingweights"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.routingweights</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.reward"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.reward</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.rtorig"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.rtorig</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.rt_visits"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.rt_visits</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.csmask"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.csmask</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.nvars"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.nvars</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isbasblocking"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isbasblocking</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.isbasdestination"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.isbasdestination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatienceType"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatienceType</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatienceMu"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatienceMu</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatienceClass"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatienceClass</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatiencePhi"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatiencePhi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatiencePhases"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatiencePhases</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatienceProc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatienceProc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatiencePie"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatiencePie</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.impatienceDist"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.impatienceDist</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.batchRejectProb"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.batchRejectProb</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.balkingStrategy"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.balkingStrategy</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.balkingThresholds"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.balkingThresholds</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialType"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialType</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialMu"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialMu</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialPhi"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialPhi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialProc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialProc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialMaxAttempts"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialMaxAttempts</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.retrialPolicy"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.retrialPolicy</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.orbitMaxJobs"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.orbitMaxJobs</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.orbitImpatience"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.orbitImpatience</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.orbitJoinProb"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.orbitJoinProb</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.orbitPersistProb"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.orbitPersistProb</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.orbitSearchProb"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.orbitSearchProb</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.hasbreakdown"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.hasbreakdown</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.breakdownMu"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.breakdownMu</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.repairMu"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.repairMu</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.breakdownProc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.breakdownProc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.repairProc"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.repairProc</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.downServiceRates"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.downServiceRates</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.varsparam"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.varsparam</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.markidx"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.markidx</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.__setattr__"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.__setattr__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.__post_init__"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.__post_init__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.validate"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.validate()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.is_valid"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.is_valid()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_chain_population"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_chain_population()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.is_closed_chain"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.is_closed_chain()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.is_open_chain"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.is_open_chain()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_station_indices"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_station_indices()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_stateful_indices"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_stateful_indices()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_scheduling_at_station"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_scheduling_at_station()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_multi_server"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_multi_server()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_load_dependence"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_load_dependence()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_class_dependence"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_class_dependence()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_joint_dependence"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_joint_dependence()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_open_classes"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_open_classes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.has_closed_classes"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.has_closed_classes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_total_population"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_total_population()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_open_class_indices"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_open_class_indices()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.get_closed_class_indices"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.get_closed_class_indices()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.copy"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.copy()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.__repr__"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.__repr__()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NetworkStruct.obj"><code class="docutils literal notranslate"><span class="pre">NetworkStruct.obj</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType"><code class="docutils literal notranslate"><span class="pre">NodeType</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.SOURCE"><code class="docutils literal notranslate"><span class="pre">NodeType.SOURCE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.SINK"><code class="docutils literal notranslate"><span class="pre">NodeType.SINK</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.QUEUE"><code class="docutils literal notranslate"><span class="pre">NodeType.QUEUE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.DELAY"><code class="docutils literal notranslate"><span class="pre">NodeType.DELAY</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.JOIN"><code class="docutils literal notranslate"><span class="pre">NodeType.JOIN</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.CACHE"><code class="docutils literal notranslate"><span class="pre">NodeType.CACHE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.ROUTER"><code class="docutils literal notranslate"><span class="pre">NodeType.ROUTER</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.CLASSSWITCH"><code class="docutils literal notranslate"><span class="pre">NodeType.CLASSSWITCH</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.PLACE"><code class="docutils literal notranslate"><span class="pre">NodeType.PLACE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.TRANSITION"><code class="docutils literal notranslate"><span class="pre">NodeType.TRANSITION</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.LOGGER"><code class="docutils literal notranslate"><span class="pre">NodeType.LOGGER</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.FINITE_CAPACITY_REGION"><code class="docutils literal notranslate"><span class="pre">NodeType.FINITE_CAPACITY_REGION</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.NodeType.toText"><code class="docutils literal notranslate"><span class="pre">NodeType.toText()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy"><code class="docutils literal notranslate"><span class="pre">SchedStrategy</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LCFSPI"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LCFSPI</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.HOL"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.HOL</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LPS"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LPS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.SETF"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.SETF</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FCFSPR"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FCFSPR</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.EDF"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.EDF</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.JOIN"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.JOIN</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.EDD"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.EDD</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.SRPT"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.SRPT</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.SRPTPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.SRPTPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LCFSPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LCFSPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LCFSPRPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LCFSPRPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LCFSPIPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LCFSPIPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FCFSPRPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FCFSPRPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FCFSPIPRIO"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FCFSPIPRIO</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FSP"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FSP</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.PAS"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.PAS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.OI"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.OI</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.PSJF"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.PSJF</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FB"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FB</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LAS"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LAS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.LRPT"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.LRPT</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FCFSPI"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FCFSPI</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.FCFM"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.FCFM</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.fromString"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.fromString()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.fromLINEString"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.fromLINEString()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.toID"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.toID()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.SchedStrategy.to_feature"><code class="docutils literal notranslate"><span class="pre">SchedStrategy.to_feature()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.RoutingStrategy"><code class="docutils literal notranslate"><span class="pre">RoutingStrategy</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.RoutingStrategy.SQ"><code class="docutils literal notranslate"><span class="pre">RoutingStrategy.SQ</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.RoutingStrategy.SDR"><code class="docutils literal notranslate"><span class="pre">RoutingStrategy.SDR</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.RoutingStrategy.to_feature"><code class="docutils literal notranslate"><span class="pre">RoutingStrategy.to_feature()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy"><code class="docutils literal notranslate"><span class="pre">DropStrategy</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.WAITQ"><code class="docutils literal notranslate"><span class="pre">DropStrategy.WAITQ</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.DROP"><code class="docutils literal notranslate"><span class="pre">DropStrategy.DROP</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.BAS"><code class="docutils literal notranslate"><span class="pre">DropStrategy.BAS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.BBS"><code class="docutils literal notranslate"><span class="pre">DropStrategy.BBS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.BlockingBeforeService"><code class="docutils literal notranslate"><span class="pre">DropStrategy.BlockingBeforeService</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.RSRD"><code class="docutils literal notranslate"><span class="pre">DropStrategy.RSRD</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.ReServiceOnRejection"><code class="docutils literal notranslate"><span class="pre">DropStrategy.ReServiceOnRejection</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.RETRIAL"><code class="docutils literal notranslate"><span class="pre">DropStrategy.RETRIAL</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.Retrial"><code class="docutils literal notranslate"><span class="pre">DropStrategy.Retrial</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.RETRIAL_WITH_LIMIT"><code class="docutils literal notranslate"><span class="pre">DropStrategy.RETRIAL_WITH_LIMIT</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="sn.html#line_solver.api.sn.DropStrategy.RetrialWithLimit"><code class="docutils literal notranslate"><span class="pre">DropStrategy.RetrialWithLimit</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_get_demands_chain"><code class="docutils literal notranslate"><span class="pre">sn_get_demands_chain()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_deaggregate_chain_results"><code class="docutils literal notranslate"><span class="pre">sn_deaggregate_chain_results()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_rt_stations"><code class="docutils literal notranslate"><span class="pre">sn_rt_stations()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_get_arvr_from_tput"><code class="docutils literal notranslate"><span class="pre">sn_get_arvr_from_tput()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_is_closed_model"><code class="docutils literal notranslate"><span class="pre">sn_is_closed_model()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="sn.html#line_solver.api.sn.sn_is_open_model"><code class="docutils literal notranslate"><span class="pre">sn_is_open_model()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="trace.html">Trace Analysis</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="trace.html#module-line_solver.api.trace">Trace Utilities (line_solver.api.trace)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_mean"><code class="docutils literal notranslate"><span class="pre">trace_mean()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_var"><code class="docutils literal notranslate"><span class="pre">trace_var()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_scv"><code class="docutils literal notranslate"><span class="pre">trace_scv()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_acf"><code class="docutils literal notranslate"><span class="pre">trace_acf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_gamma"><code class="docutils literal notranslate"><span class="pre">trace_gamma()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_iat2counts"><code class="docutils literal notranslate"><span class="pre">trace_iat2counts()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_idi"><code class="docutils literal notranslate"><span class="pre">trace_idi()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_idc"><code class="docutils literal notranslate"><span class="pre">trace_idc()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_pmf"><code class="docutils literal notranslate"><span class="pre">trace_pmf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_shuffle"><code class="docutils literal notranslate"><span class="pre">trace_shuffle()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_joint"><code class="docutils literal notranslate"><span class="pre">trace_joint()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_iat2bins"><code class="docutils literal notranslate"><span class="pre">trace_iat2bins()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_summary"><code class="docutils literal notranslate"><span class="pre">trace_summary()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.trace_bicov"><code class="docutils literal notranslate"><span class="pre">trace_bicov()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_mean"><code class="docutils literal notranslate"><span class="pre">mtrace_mean()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_var"><code class="docutils literal notranslate"><span class="pre">mtrace_var()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_count"><code class="docutils literal notranslate"><span class="pre">mtrace_count()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_sigma"><code class="docutils literal notranslate"><span class="pre">mtrace_sigma()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_sigma2"><code class="docutils literal notranslate"><span class="pre">mtrace_sigma2()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_cross_moment"><code class="docutils literal notranslate"><span class="pre">mtrace_cross_moment()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_forward_moment"><code class="docutils literal notranslate"><span class="pre">mtrace_forward_moment()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_backward_moment"><code class="docutils literal notranslate"><span class="pre">mtrace_backward_moment()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_cov"><code class="docutils literal notranslate"><span class="pre">mtrace_cov()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_pc"><code class="docutils literal notranslate"><span class="pre">mtrace_pc()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_summary"><code class="docutils literal notranslate"><span class="pre">mtrace_summary()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_split"><code class="docutils literal notranslate"><span class="pre">mtrace_split()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_merge"><code class="docutils literal notranslate"><span class="pre">mtrace_merge()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_joint"><code class="docutils literal notranslate"><span class="pre">mtrace_joint()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_moment"><code class="docutils literal notranslate"><span class="pre">mtrace_moment()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_moment_simple"><code class="docutils literal notranslate"><span class="pre">mtrace_moment_simple()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_bootstrap"><code class="docutils literal notranslate"><span class="pre">mtrace_bootstrap()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="trace.html#line_solver.api.trace.mtrace_iat2counts"><code class="docutils literal notranslate"><span class="pre">mtrace_iat2counts()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="utilities.html">Utilities and Constants</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="utilities.html#utility-functions-line-solver-utils">Utility Functions (line_solver.utils)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.utils.tget"><code class="docutils literal notranslate"><span class="pre">tget()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.utils.circul"><code class="docutils literal notranslate"><span class="pre">circul()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.utils.IndexedTable"><code class="docutils literal notranslate"><span class="pre">IndexedTable</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="utilities.html#constants-and-enumerations-line-solver-constants">Constants and Enumerations (line_solver.constants)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#scheduling-strategies">Scheduling Strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#distribution-and-process-types">Distribution and Process Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#node-types">Node Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#job-class-types">Job Class Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#routing-strategies">Routing Strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#service-strategies">Service Strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#solver-types">Solver Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#metric-types">Metric Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#drop-and-replacement-strategies">Drop and Replacement Strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#join-strategies">Join Strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#layered-network-types">Layered Network Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#polling-types">Polling Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#event-and-timing-types">Event and Timing Types</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#verbose-level">Verbose Level</a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#global-constants">Global Constants</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="utilities.html#example-gallery-line-solver-gallery">Example Gallery (line_solver.gallery)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_aphm1"><code class="docutils literal notranslate"><span class="pre">gallery_aphm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_coxm1"><code class="docutils literal notranslate"><span class="pre">gallery_coxm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_detm1"><code class="docutils literal notranslate"><span class="pre">gallery_detm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlm1"><code class="docutils literal notranslate"><span class="pre">gallery_erlm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlm1ps"><code class="docutils literal notranslate"><span class="pre">gallery_erlm1ps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_gamm1"><code class="docutils literal notranslate"><span class="pre">gallery_gamm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyperlk"><code class="docutils literal notranslate"><span class="pre">gallery_hyperlk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hypm1"><code class="docutils literal notranslate"><span class="pre">gallery_hypm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mhyp1"><code class="docutils literal notranslate"><span class="pre">gallery_mhyp1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_merl1"><code class="docutils literal notranslate"><span class="pre">gallery_merl1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1"><code class="docutils literal notranslate"><span class="pre">gallery_mm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_linear"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_linear()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_tandem"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_tandem()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mmk"><code class="docutils literal notranslate"><span class="pre">gallery_mmk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mpar1"><code class="docutils literal notranslate"><span class="pre">gallery_mpar1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_parm1"><code class="docutils literal notranslate"><span class="pre">gallery_parm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_um1"><code class="docutils literal notranslate"><span class="pre">gallery_um1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_cqn"><code class="docutils literal notranslate"><span class="pre">gallery_cqn()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_feedback"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_feedback()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_prio"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_prio()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_multiclass"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_multiclass()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mapm1"><code class="docutils literal notranslate"><span class="pre">gallery_mapm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_dm1"><code class="docutils literal notranslate"><span class="pre">gallery_dm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erldk"><code class="docutils literal notranslate"><span class="pre">gallery_erldk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlerl1"><code class="docutils literal notranslate"><span class="pre">gallery_erlerl1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlerl1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_erlerl1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlm1_ps"><code class="docutils literal notranslate"><span class="pre">gallery_erlm1_ps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_erlm1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_erlm1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyperl1_feedback"><code class="docutils literal notranslate"><span class="pre">gallery_hyperl1_feedback()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyperl1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_hyperl1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyphyp1_linear"><code class="docutils literal notranslate"><span class="pre">gallery_hyphyp1_linear()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyphyp1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_hyphyp1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hyphyp1_tandem"><code class="docutils literal notranslate"><span class="pre">gallery_hyphyp1_tandem()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_hypm1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_hypm1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_lukumar_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_lukumar_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mapmk"><code class="docutils literal notranslate"><span class="pre">gallery_mapmk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mdk"><code class="docutils literal notranslate"><span class="pre">gallery_mdk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_merl1_linear"><code class="docutils literal notranslate"><span class="pre">gallery_merl1_linear()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_merl1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_merl1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_merl1_tandem"><code class="docutils literal notranslate"><span class="pre">gallery_merl1_tandem()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_merlk"><code class="docutils literal notranslate"><span class="pre">gallery_merlk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mhyp1_linear"><code class="docutils literal notranslate"><span class="pre">gallery_mhyp1_linear()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mhyp1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_mhyp1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mhyp1_tandem"><code class="docutils literal notranslate"><span class="pre">gallery_mhyp1_tandem()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mhypk"><code class="docutils literal notranslate"><span class="pre">gallery_mhypk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_ps"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_ps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_ps_feedback"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_ps_feedback()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_ps_multiclass"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_ps_multiclass()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_ps_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_ps_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_reentrant"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_reentrant()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1_tandem_multiclass"><code class="docutils literal notranslate"><span class="pre">gallery_mm1_tandem_multiclass()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_cqn_multiclass"><code class="docutils literal notranslate"><span class="pre">gallery_cqn_multiclass()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_repairmen"><code class="docutils literal notranslate"><span class="pre">gallery_repairmen()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mmap1"><code class="docutils literal notranslate"><span class="pre">gallery_mmap1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mmap1_multiclass"><code class="docutils literal notranslate"><span class="pre">gallery_mmap1_multiclass()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mmapk"><code class="docutils literal notranslate"><span class="pre">gallery_mmapk()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_replayerm1"><code class="docutils literal notranslate"><span class="pre">gallery_replayerm1()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_multitier"><code class="docutils literal notranslate"><span class="pre">gallery_multitier()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_multitier_storage"><code class="docutils literal notranslate"><span class="pre">gallery_multitier_storage()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_fj_open"><code class="docutils literal notranslate"><span class="pre">gallery_fj_open()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_fj_closed"><code class="docutils literal notranslate"><span class="pre">gallery_fj_closed()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_fj_quorum"><code class="docutils literal notranslate"><span class="pre">gallery_fj_quorum()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_cache_lru"><code class="docutils literal notranslate"><span class="pre">gallery_cache_lru()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_cache_routing"><code class="docutils literal notranslate"><span class="pre">gallery_cache_routing()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_lqn_basic"><code class="docutils literal notranslate"><span class="pre">gallery_lqn_basic()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_lqn_workflows"><code class="docutils literal notranslate"><span class="pre">gallery_lqn_workflows()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_mm1k"><code class="docutils literal notranslate"><span class="pre">gallery_mm1k()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_fcr"><code class="docutils literal notranslate"><span class="pre">gallery_fcr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_renv_breakdown"><code class="docutils literal notranslate"><span class="pre">gallery_renv_breakdown()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_qn_random"><code class="docutils literal notranslate"><span class="pre">gallery_qn_random()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="utilities.html#line_solver.gallery.gallery_lqn_random"><code class="docutils literal notranslate"><span class="pre">gallery_lqn_random()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#overview">Overview</a></li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#module-locations">Module Locations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#license">License</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../reference.html">Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../reference.html#scheduling-strategies">Scheduling Strategies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference.html#distribution-types">Distribution Types</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference.html#node-types">Node Types</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Additional Reference:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#fld-solver">FLD Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#ssa-solver">SSA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../solver_reference.html#ldes-solver">LDES Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../solver_reference.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../choosing_solver.html#choosing-the-engine">Choosing the Engine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (Python)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Documentation</a></li>
+      <li class="breadcrumb-item active">Loss Networks</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/api/lossn.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="cache.html" class="btn btn-neutral float-left" title="Cache Algorithms" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lsn.html" class="btn btn-neutral float-right" title="Layered Stochastic Networks" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="loss-networks">
+<h1>Loss Networks<a class="headerlink" href="#loss-networks" title="Link to this heading"></a></h1>
+<p>Analysis of networks with blocking.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">lossn</span></code> module implements algorithms for loss networks where arrivals can
+be blocked when resources are unavailable.</p>
+<p><strong>Key function categories:</strong></p>
+<ul class="simple">
+<li><p><strong>Erlang fixed-point:</strong> <a class="reference internal" href="#line_solver.api.lossn.lossn_erlangfp" title="line_solver.api.lossn.lossn_erlangfp"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_erlangfp()</span></code></a></p></li>
+<li><p><strong>Large-capacity (Kelly) limit:</strong> <a class="reference internal" href="#line_solver.api.lossn.lossn_asy" title="line_solver.api.lossn.lossn_asy"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_asy()</span></code></a></p></li>
+<li><p><strong>Per-link blocking and occupancy:</strong> <a class="reference internal" href="#line_solver.api.lossn.lossn_links" title="line_solver.api.lossn.lossn_links"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_links()</span></code></a></p></li>
+<li><p><strong>Revenue sensitivities and implied costs:</strong> <a class="reference internal" href="#line_solver.api.lossn.lossn_revsens" title="line_solver.api.lossn.lossn_revsens"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_revsens()</span></code></a></p></li>
+<li><p><strong>Multirate single link (Kaufman-Roberts):</strong> <a class="reference internal" href="#line_solver.api.lossn.lossn_kr" title="line_solver.api.lossn.lossn_kr"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_kr()</span></code></a>,
+<a class="reference internal" href="#line_solver.api.lossn.lossn_kr_dim" title="line_solver.api.lossn.lossn_kr_dim"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_kr_dim()</span></code></a> (dimensioning),
+<a class="reference internal" href="#line_solver.api.lossn.lossn_kr_asy" title="line_solver.api.lossn.lossn_kr_asy"><code class="xref py py-func docutils literal notranslate"><span class="pre">lossn_kr_asy()</span></code></a> (critical-loading asymptotic)</p></li>
+</ul>
+<p id="module-line_solver.api.lossn">Loss Network Analysis Algorithms.</p>
+<p>Native Python implementations for analyzing loss networks
+using Erlang formulas and related methods.</p>
+<dl class="simple">
+<dt>Key algorithms:</dt><dd><p>lossn_manjunath: Manjunath-Sikdar transform, exact normalization constant
+lossn_rec: exact normalization constant by MDD-rec, integral A and C not needed
+lossn_erlangfp: Erlang fixed-point algorithm for loss networks
+lossn_mci: Monte Carlo importance-sampling summation (Ross-Wang)
+lossn_kr: Kaufman-Roberts recursion for a multirate link
+lossn_kr_dim: smallest link capacity meeting blocking targets
+lossn_kr_asy: critical-loading normal approximation of a link
+lossn_asy: large-capacity (Kelly) limit of a loss network
+lossn_links: per-link blocking and occupancy of a loss network
+lossn_revsens: revenue sensitivities and implied costs
+erlang_b: Erlang B blocking probability
+erlang_c: Erlang C delay probability</p>
+</dd>
+</dl>
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_erlangfp">
+<span class="sig-name descname"><span class="pre">lossn_erlangfp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">c</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tol</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1e-10</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_iter</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">10000</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/erlang.html#lossn_erlangfp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_erlangfp" title="Link to this definition"></a></dt>
+<dd><p>Erlang fixed point (reduced-load) approximation for loss networks.</p>
+<p>Calls (jobs) on route (class) r arrive according to Poisson rate nu_r.
+Call service times on route r have unit mean. The link capacity
+requirements are:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">sum_r</span> <span class="n">A</span><span class="p">[</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">]</span> <span class="o">*</span> <span class="n">n</span><span class="p">[</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">c</span><span class="p">[</span><span class="n">j</span><span class="p">]</span>
+</pre></div>
+</div>
+<p>for all links j, where n[j,r] counts calls on route r on link j.</p>
+<p>Link j sees route r offered at nu_r thinned by the blocking of r on every
+OTHER link, and its occupancy distribution is the Kaufman-Roberts one
+(Kaufman 1981, Roberts 1981), so B[j,r] = P(more than c[j]-A[j,r] units
+busy). Unit requirements reduce this to Kelly’s Erlang fixed point. The
+earlier form fed the multi-unit load to Erlang B, which counted a call of
+size a as a single unit. Mirrors MATLAB lossn_erlangfp.m.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Arrival rates vector (R,) for each route.</p></li>
+<li><p><strong>A</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Capacity requirement matrix (J, R).</p></li>
+<li><p><strong>c</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Capacity vector (J,).</p></li>
+<li><p><strong>tol</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Convergence tolerance (max abs change of the blocking matrix).</p></li>
+<li><p><strong>max_iter</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Maximum iterations.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>qlen: Mean queue-length (carried load) for each route (R,)</p></li>
+<li><p>loss: Loss probability for each route (R,)</p></li>
+<li><p>eblock: Blocking probability of route r on link j (J, R)</p></li>
+<li><p>niter: Number of iterations</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple of (qlen, loss, eblock, niter) where</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<div class="doctest highlight-default notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="n">nu</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.3</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">])</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">A</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">]])</span>  <span class="c1"># 2 links, 2 routes</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">])</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">qlen</span><span class="p">,</span> <span class="n">loss</span><span class="p">,</span> <span class="n">eblock</span><span class="p">,</span> <span class="n">niter</span> <span class="o">=</span> <span class="n">lossn_erlangfp</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="n">c</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.erlang_b">
+<span class="sig-name descname"><span class="pre">erlang_b</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">offered_load</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">servers</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/erlang.html#erlang_b"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.erlang_b" title="Link to this definition"></a></dt>
+<dd><p>Compute Erlang B blocking probability.</p>
+<p>The Erlang B formula gives the probability that an arriving call
+is blocked in an M/M/c/c loss system.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>offered_load</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Traffic intensity (arrival rate * service time).</p></li>
+<li><p><strong>servers</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Number of servers.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Blocking probability.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<div class="doctest highlight-default notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="n">erlang_b</span><span class="p">(</span><span class="mf">10.0</span><span class="p">,</span> <span class="mi">12</span><span class="p">)</span>  <span class="c1"># Offered load 10 Erlang, 12 channels</span>
+<span class="go">0.1054...</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.erlang_c">
+<span class="sig-name descname"><span class="pre">erlang_c</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">offered_load</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">servers</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/erlang.html#erlang_c"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.erlang_c" title="Link to this definition"></a></dt>
+<dd><p>Compute Erlang C delay probability.</p>
+<p>The Erlang C formula gives the probability that an arriving call
+must wait in an M/M/c queue.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>offered_load</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Traffic intensity (arrival rate * service time).</p></li>
+<li><p><strong>servers</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Number of servers.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Delay probability (probability of waiting).</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<div class="doctest highlight-default notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="n">erlang_c</span><span class="p">(</span><span class="mf">10.0</span><span class="p">,</span> <span class="mi">12</span><span class="p">)</span>  <span class="c1"># Offered load 10 Erlang, 12 agents</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_mci">
+<span class="sig-name descname"><span class="pre">lossn_mci</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">samples</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">100000</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">gamma</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">seed</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">alpha</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">revenue</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/mci.html#lossn_mci"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_mci" title="Link to this definition"></a></dt>
+<dd><p>Monte Carlo importance-sampling summation for loss networks.</p>
+<p>A loss network has links j=1..J with capacity C[j] and classes r=1..R
+with offered load nu[r] and per-link circuit requirement A[j,r]. The
+state n is feasible iff A &#64; n &lt;= C (set Omega). The product-form
+normalization constant is g(C) = sum_{n in Omega} prod_r nu[r]**n_r/n_r!.
+Class-r acceptance is g(C-A[:,r])/g(C) = 1 - beta_r.</p>
+<p>States are drawn from the importance distribution (Eq. 6):</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>p(n) = (1/c) prod_r gamma_r**n_r / n_r!
+</pre></div>
+</div>
+<p>over the box {0..N_1} x … x {0..N_R}, N_r = min_j floor(C_j/A_jr).
+Ratio estimators (Eq. 8) yield g and blocking with delta-method
+confidence intervals.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Offered load per class (R,).</p></li>
+<li><p><strong>A</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Circuit requirement matrix (J, R).</p></li>
+<li><p><strong>C</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Link capacity vector (J,).</p></li>
+<li><p><strong>samples</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Number of Monte Carlo samples.</p></li>
+<li><p><strong>gamma</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a><em> | </em><em>None</em>) – Importance-sampling parameters (R,); default is the
+Section 3.4 heuristic.</p></li>
+<li><p><strong>seed</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> | </em><em>None</em>) – RNG seed for reproducibility.</p></li>
+<li><p><strong>alpha</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Confidence-interval significance level (default 0.05).</p></li>
+<li><p><strong>revenue</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a><em> | </em><em>None</em>) – Revenue per call and unit time of route r (R,); when given,
+adds the revenue sensitivity to ci.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>qlen: Mean carried load E[n_r] per class (R,).</p></li>
+<li><p>loss: Blocking probability beta_r per class (R,).</p></li>
+<li><p>lG: Log of the estimated normalization constant g(C).</p></li>
+<li><p>ci: dict with ‘accept’ (R,2), ‘loss’ (R,2),
+‘acceptPoint’ (R,), ‘lossPoint’ (R,), ‘level’ (1-alpha),
+‘linkLossPoint’ (J,R blocking of route r on link j alone);
+with revenue also ‘revenue’ (W), ‘revsens’ (R,) dW/dnu,
+‘revsensCI’ (R,2), ‘impliedCost’ (R,), ‘linkImpliedCost’ (J,R).</p></li>
+<li><p>nsamples: Number of samples used.</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (qlen, loss, lG, ci, nsamples) where</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_manjunath">
+<span class="sig-name descname"><span class="pre">lossn_manjunath</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_live_states</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/manjunath.html#lossn_manjunath"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_manjunath" title="Link to this definition"></a></dt>
+<dd><p>Exact normalization constant, carried load and blocking of a loss network.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Offered load of route (class) r (R,), nonnegative.</p></li>
+<li><p><strong>A</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Capacity requirement of link j for route r (J, R), nonnegative
+integers.</p></li>
+<li><p><strong>C</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>) – Available capacity of link j (J,), nonnegative integers.</p></li>
+<li><p><strong>max_live_states</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> | </em><em>None</em>) – Cap on the simultaneously live series coefficients;
+defaults to DEFAULT_MAX_LIVE_STATES.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>qlen: Mean carried load E[n_r] per route (R,).</p></li>
+<li><p>loss: Blocking probability per route (R,).</p></li>
+<li><p>lG: Log of the EXACT normalization constant g(C).</p></li>
+<li><p>niter: Always 1; the transform is direct.</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (qlen, loss, lG, niter) where</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_rec">
+<span class="sig-name descname"><span class="pre">lossn_rec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/rec.html#lossn_rec"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_rec" title="Link to this definition"></a></dt>
+<dd><p>Exact loss-network analysis by MDD-rec.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> (<code class="xref py py-class docutils literal notranslate"><span class="pre">offered</span> <span class="pre">load</span> <span class="pre">per</span> <span class="pre">class</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">length</span> <span class="pre">K</span></code>)</p></li>
+<li><p><strong>A</strong> (<code class="xref py py-class docutils literal notranslate"><span class="pre">J</span> <span class="pre">x</span> <span class="pre">K</span> <span class="pre">non-negative</span> <span class="pre">resource</span> <span class="pre">requirement</span> <span class="pre">matrix</span></code>)</p></li>
+<li><p><strong>C</strong> (<code class="xref py py-class docutils literal notranslate"><span class="pre">capacity</span> <span class="pre">vector</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">length</span> <span class="pre">J</span></code>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p><code class="xref py py-class docutils literal notranslate"><span class="pre">(QLen</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Loss</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">lG</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">niter)</span> <span class="pre">with</span> <span class="pre">QLen</span> <span class="pre">the</span> <span class="pre">carried</span> <span class="pre">load</span> <span class="pre">per</span> <span class="pre">class</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Loss</span> <span class="pre">the</span></code></p></li>
+<li><p><code class="xref py py-class docutils literal notranslate"><span class="pre">blocking</span> <span class="pre">probability</span> <span class="pre">per</span> <span class="pre">class</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">lG</span> <span class="pre">the</span> <span class="pre">log</span> <span class="pre">normalising</span> <span class="pre">constant</span> <span class="pre">G(C)</span> <span class="pre">and</span></code></p></li>
+<li><p><code class="xref py py-class docutils literal notranslate"><span class="pre">niter</span> <span class="pre">the</span> <span class="pre">number</span></code> of <code class="xref py py-class docutils literal notranslate"><span class="pre">diagram</span> <span class="pre">walks</span> <span class="pre">performed</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">K</span> <span class="pre">+</span> <span class="pre">1.</span></code></p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.Tuple" title="(in Python v3.15)"><em>Tuple</em></a>[<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>, <a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>ndarray</em></a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_kr">
+<span class="sig-name descname"><span class="pre">lossn_kr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rho</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/kr.html#lossn_kr"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_kr" title="Link to this definition"></a></dt>
+<dd><p>Exact occupancy distribution and per-class blocking of a stochastic knapsack.</p>
+<p>A single link of C bandwidth units is offered K classes of calls. Class k
+arrives as a Poisson process with offered load rho_k (arrival rate times
+mean holding time) and holds b_k units for the whole call; a call that
+finds fewer than b_k free units is lost. The occupancy distribution
+q(n) = P(n units busy), n = 0..C, satisfies the Kaufman-Roberts recursion:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">n</span> <span class="n">q</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">=</span> <span class="n">sum_k</span> <span class="n">b_k</span> <span class="n">rho_k</span> <span class="n">q</span><span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="n">b_k</span><span class="p">),</span>   <span class="n">q</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">=</span> <span class="mi">0</span> <span class="k">for</span> <span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">,</span>
+</pre></div>
+</div>
+<p>and a class-k call is blocked when more than C - b_k units are busy:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">B_k</span> <span class="o">=</span> <span class="n">sum_</span><span class="p">{</span><span class="n">n</span> <span class="o">=</span> <span class="n">C</span><span class="o">-</span><span class="n">b_k</span><span class="o">+</span><span class="mi">1</span><span class="p">}</span><span class="o">^</span><span class="p">{</span><span class="n">C</span><span class="p">}</span> <span class="n">q</span><span class="p">(</span><span class="n">n</span><span class="p">)</span><span class="o">.</span>
+</pre></div>
+</div>
+<p>The result is insensitive to the holding-time distributions beyond their
+means. A class with b_k = 0 is never blocked; a class with b_k &gt; C always is.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (K,), nonnegative.</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (K,), nonnegative integers.</p></li>
+<li><p><strong>C</strong> – Link capacity in bandwidth units (nonnegative integer).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>q: Occupancy distribution, q[n] = P(n units busy), n = 0..C (C+1,).</p></li>
+<li><p>B: Blocking probability of class k (K,).</p></li>
+<li><p>QLen: Mean number of class-k calls in progress, rho_k (1 - B_k) (K,).</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (q, B, QLen) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_kr.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_kr_dim">
+<span class="sig-name descname"><span class="pre">lossn_kr_dim</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rho</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">Btarget</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/kr.html#lossn_kr_dim"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_kr_dim" title="Link to this definition"></a></dt>
+<dd><p>Dimensions a multirate link by the Kaufman-Roberts recursion.</p>
+<p>Returns the smallest integer capacity C such that every class of the
+stochastic knapsack (see lossn_kr) has blocking B_k(C) no
+larger than its target. The unnormalized Kaufman-Roberts terms:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">n</span> <span class="n">q</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">=</span> <span class="n">sum_k</span> <span class="n">b_k</span> <span class="n">rho_k</span> <span class="n">q</span><span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="n">b_k</span><span class="p">),</span>   <span class="n">q</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
+</pre></div>
+</div>
+<p>do not depend on C, so the search extends a single recursion one unit at
+a time and evaluates B_k(C) = sum_{n&gt;C-b_k} q(n) / sum_{n&lt;=C} q(n) at each
+step, at a total cost of O(C K). The search scans every C upwards rather
+than bisecting because the blocking of a wide class need not decrease
+monotonically in C (Ross 1995, Sec. 2.6).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (K,), nonnegative.</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (K,), nonnegative integers.</p></li>
+<li><p><strong>Btarget</strong> – Blocking target, scalar or (K,), each in (0, 1].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>C: Smallest capacity with B_k(C) &lt;= Btarget_k for all k.</p></li>
+<li><p>B: Blocking probabilities at that capacity (K,).</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (C, B) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_kr_dim.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_kr_asy">
+<span class="sig-name descname"><span class="pre">lossn_kr_asy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rho</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/kr.html#lossn_kr_asy"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_kr_asy" title="Link to this definition"></a></dt>
+<dd><p>Normal approximation of multirate single-link blocking for large C.</p>
+<p>In the critically loaded regime, where C and the offered loads grow
+together with sum_k b_k rho_k / C -&gt; 1, the normalized occupancy of a
+stochastic knapsack converges to a truncated multivariate normal law
+(Kelly 1991; Ross 1995, Theorem 2.8) and blocking is asymptotically
+proportional to the call size (Ross 1995, Corollary 2.7). For a knapsack
+of fixed capacity C the resulting approximation is:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">alpha</span>   <span class="o">=</span> <span class="p">(</span><span class="n">C</span> <span class="o">-</span> <span class="n">sum_k</span> <span class="n">b_k</span> <span class="n">rho_k</span><span class="p">)</span> <span class="o">/</span> <span class="n">sqrt</span><span class="p">(</span><span class="n">C</span><span class="p">),</span>
+<span class="n">sigma</span><span class="o">^</span><span class="mi">2</span> <span class="o">=</span> <span class="n">sum_k</span> <span class="n">b_k</span><span class="o">^</span><span class="mi">2</span> <span class="n">rho_k</span> <span class="o">/</span> <span class="n">C</span><span class="p">,</span>
+<span class="n">delta</span>   <span class="o">=</span> <span class="n">phi</span><span class="p">(</span><span class="n">alpha</span><span class="o">/</span><span class="n">sigma</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">sigma</span> <span class="n">Phi</span><span class="p">(</span><span class="n">alpha</span><span class="o">/</span><span class="n">sigma</span><span class="p">)),</span>
+<span class="n">B_k</span>     <span class="o">=</span> <span class="n">b_k</span> <span class="n">delta</span> <span class="o">/</span> <span class="n">sqrt</span><span class="p">(</span><span class="n">C</span><span class="p">),</span>
+</pre></div>
+</div>
+<p>with phi and Phi the standard normal density and distribution function.
+B_k is capped at 1. The approximation is accurate when <code class="docutils literal notranslate"><span class="pre">|alpha|</span></code> is small
+(roughly below 1); far from critical loading use lossn_kr for
+the exact values, or lossn_asy for the fluid (Kelly) limit.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (K,), nonnegative.</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (K,), nonnegative.</p></li>
+<li><p><strong>C</strong> – Link capacity (positive).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>B: Approximate blocking probability of class k (K,).</p></li>
+<li><p>alpha: Normalized spare capacity (C - sum b rho)/sqrt(C).</p></li>
+<li><p>sigma: Normalized occupancy standard deviation.</p></li>
+<li><p>delta: Blocking per unit of call size, times sqrt(C).</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (B, alpha, sigma, delta) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_kr_asy.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_asy">
+<span class="sig-name descname"><span class="pre">lossn_asy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/asy.html#lossn_asy"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_asy" title="Link to this definition"></a></dt>
+<dd><p>Computes the fluid limit of a loss network by convex duality.</p>
+<p>Scales offered loads nu and capacities C together, nu -&gt; N nu and
+C -&gt; N C, and returns the limit of the class loss probabilities as N
+grows (Kelly 1986; Ross 1995, Theorem 5.13). In this limit link j blocks
+independently with probability a_j, and the a_j solve the complementary
+slackness conditions:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">sum_k</span> <span class="n">A</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="n">nu_k</span> <span class="n">prod_i</span> <span class="p">(</span><span class="mi">1</span><span class="o">-</span><span class="n">a_i</span><span class="p">)</span><span class="o">^</span><span class="n">A</span><span class="p">(</span><span class="n">i</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="o">=</span> <span class="n">C_j</span>  <span class="k">if</span> <span class="n">a_j</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span>
+                                        <span class="o">&lt;=</span> <span class="n">C_j</span>  <span class="k">if</span> <span class="n">a_j</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+</pre></div>
+</div>
+<p>the route loss being 1 - prod_j (1-a_j)^A(j,k). With y_j = -log(1-a_j)
+these are the optimality conditions of the strictly convex problem:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">minimize</span>  <span class="n">sum_k</span> <span class="n">nu_k</span> <span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">sum_j</span> <span class="n">A</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="n">y_j</span><span class="p">)</span> <span class="o">+</span> <span class="n">sum_j</span> <span class="n">C_j</span> <span class="n">y_j</span><span class="p">,</span>  <span class="n">y</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">,</span>
+</pre></div>
+</div>
+<p>solved here by cyclic coordinate descent, each coordinate by Newton’s
+method on a concave increasing function. The result needs no summation
+over states and costs O(J R) per sweep, so it scales to any capacity; it
+reports zero loss on links that are underloaded at the fluid scale, so it
+is accurate in heavy (overloaded) traffic and for large C. A and C need
+not be integral.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route (class) r (R,).</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (J, R), nonnegative.</p></li>
+<li><p><strong>C</strong> – Capacity of link j (J,), nonnegative.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>QLen: Mean number of route-r calls in progress, nu_r (1-Loss_r) (R,).</p></li>
+<li><p>Loss: Limiting loss probability of route r (R,).</p></li>
+<li><p>a: Limiting blocking probability of link j (J,).</p></li>
+<li><p>niter: Number of coordinate-descent sweeps.</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (QLen, Loss, a, niter) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_asy.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_links">
+<span class="sig-name descname"><span class="pre">lossn_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'exact'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/links.html#lossn_links"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_links" title="Link to this definition"></a></dt>
+<dd><p>Link-level performance measures of a product-form loss network.</p>
+<p>For a loss network with offered loads nu, requirement matrix A and
+capacities C (A n &lt;= C), returns for every link j and route r the
+probability E(j,r) that link j alone lacks the A(j,r) free units a
+route-r call needs, the mean occupancy of each link, and the route
+losses. With the exact methods the link blocking is:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">)</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">G</span><span class="p">(</span><span class="n">C</span> <span class="o">-</span> <span class="n">A</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">)</span> <span class="n">e_j</span><span class="p">)</span> <span class="o">/</span> <span class="n">G</span><span class="p">(</span><span class="n">C</span><span class="p">),</span>
+</pre></div>
+</div>
+<p>where G is the product-form normalization constant and e_j the j-th unit
+vector, computed from one extra constant per distinct (j, A(j,r)) pair.
+A route-r call is lost when ANY of its links blocks, so Loss_r is at
+least max_j E(j,r). The mean occupancy of link j is sum_r A(j,r) QLen_r.</p>
+<p>Supported methods:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="s1">'exact'</span>    <span class="p">(</span><span class="ow">or</span> <span class="s1">'manjunath'</span><span class="p">,</span> <span class="s1">'ms'</span><span class="p">)</span> <span class="n">Manjunath</span><span class="o">-</span><span class="n">style</span> <span class="n">exact</span> <span class="n">recursion</span>
+<span class="s1">'rec'</span>      <span class="n">recursive</span> <span class="n">decision</span> <span class="n">diagram</span> <span class="p">(</span><span class="n">Kirby</span><span class="o">-</span><span class="n">Wang</span> <span class="n">style</span><span class="p">)</span> <span class="n">normalization</span>
+<span class="s1">'erlangfp'</span> <span class="n">Erlang</span> <span class="n">fixed</span> <span class="n">point</span><span class="p">;</span> <span class="n">E</span> <span class="ow">is</span> <span class="n">the</span> <span class="n">per</span><span class="o">-</span><span class="n">link</span> <span class="n">Kaufman</span><span class="o">-</span><span class="n">Roberts</span>
+           <span class="n">blocking</span> <span class="n">on</span> <span class="n">the</span> <span class="n">reduced</span> <span class="n">loads</span>
+<span class="s1">'asy'</span>      <span class="n">Kelly</span> <span class="n">limit</span><span class="p">;</span> <span class="n">E</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">)</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="p">(</span><span class="mi">1</span><span class="o">-</span><span class="n">a_j</span><span class="p">)</span><span class="o">^</span><span class="n">A</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">r</span><span class="p">)</span>
+<span class="s1">'mci'</span>      <span class="n">Monte</span> <span class="n">Carlo</span> <span class="n">summation</span><span class="p">;</span> <span class="n">E</span> <span class="kn">from</span><span class="w"> </span><span class="nn">the</span> <span class="n">same</span> <span class="n">samples</span> <span class="k">as</span> <span class="n">Loss</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route r (R,).</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (J, R).</p></li>
+<li><p><strong>C</strong> – Capacity of link j (J,).</p></li>
+<li><p><strong>method</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – ‘exact’ (default), ‘rec’, ‘erlangfp’, ‘asy’ or ‘mci’.</p></li>
+<li><p><strong>options</strong> – lossn_mci options (samples, seed, alpha, gamma) as a dict or
+attribute object, used by ‘mci’.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>E: Blocking probability of route r on link j (J, R; 0 where A(j,r)=0).</p></li>
+<li><p>Occ: Mean number of busy units on link j (J,).</p></li>
+<li><p>Loss: Loss probability of route r (R,).</p></li>
+<li><p>QLen: Mean number of route-r calls in progress (R,).</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (E, Occ, Loss, QLen) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_links.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="line_solver.api.lossn.lossn_revsens">
+<span class="sig-name descname"><span class="pre">lossn_revsens</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">nu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">A</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">C</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">w</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'exact'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">options</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/line_solver/api/lossn/revsens.html#lossn_revsens"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#line_solver.api.lossn.lossn_revsens" title="Link to this definition"></a></dt>
+<dd><p>Derivative of the long-run revenue rate with respect to offered loads.</p>
+<p>A loss network with offered loads nu (unit mean holding times),
+requirement matrix A and capacities C earns w_k per unit time for each
+route-k call in progress, so its revenue rate is W = sum_k w_k QLen_k.
+This function returns the sensitivity dW/dnu_k and the implied costs: the
+expected revenue lost over the lifetime of an admitted route-k call
+through the extra blocking it causes to later calls. They satisfy
+(Ross 1995, Theorem 5.11):</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">dW</span><span class="o">/</span><span class="n">dnu_k</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">B_k</span><span class="p">)</span> <span class="p">(</span><span class="n">w_k</span> <span class="o">-</span> <span class="n">c_k</span><span class="p">),</span>   <span class="n">c_k</span> <span class="o">=</span> <span class="n">W</span><span class="p">(</span><span class="n">C</span><span class="p">)</span> <span class="o">-</span> <span class="n">W</span><span class="p">(</span><span class="n">C</span> <span class="o">-</span> <span class="n">A</span> <span class="n">e_k</span><span class="p">),</span>
+</pre></div>
+</div>
+<p>so admitting a route-k call raises revenue only if w_k exceeds c_k.
+The link implied cost (shadow price) of route k on link j is
+W(C) - W(C - A(j,k) e_j), the revenue lost when link j alone loses the
+units of one route-k call.</p>
+<p>Supported methods:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="s1">'exact'</span> <span class="p">(</span><span class="ow">or</span> <span class="s1">'manjunath'</span><span class="p">,</span> <span class="s1">'ms'</span><span class="p">),</span> <span class="s1">'rec'</span>
+         <span class="n">Theorem</span> <span class="mf">5.11</span> <span class="k">with</span> <span class="n">exact</span> <span class="n">normalization</span> <span class="n">constants</span>
+<span class="s1">'erlangfp'</span>
+         <span class="n">reduced</span><span class="o">-</span><span class="n">load</span> <span class="n">approximation</span> <span class="n">of</span> <span class="n">the</span> <span class="n">implied</span> <span class="n">costs</span><span class="p">:</span> <span class="n">the</span> <span class="n">link</span>
+         <span class="n">costs</span> <span class="n">c</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="n">solve</span> <span class="n">Ross</span> <span class="p">(</span><span class="mi">1995</span><span class="p">)</span> <span class="n">eq</span><span class="o">.</span> <span class="mf">5.21</span><span class="p">,</span>
+           <span class="n">c</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="o">=</span> <span class="n">sum_l</span> <span class="n">D</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">l</span><span class="p">,</span><span class="n">k</span><span class="p">)</span> <span class="n">eta</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">l</span><span class="p">)</span> <span class="p">[</span><span class="n">w_l</span> <span class="o">-</span> <span class="n">sum_</span><span class="p">{</span><span class="n">i</span><span class="o">~=</span><span class="n">j</span><span class="p">}</span> <span class="n">c</span><span class="p">(</span><span class="n">i</span><span class="p">,</span><span class="n">l</span><span class="p">)],</span>
+         <span class="k">with</span> <span class="n">eta</span> <span class="n">the</span> <span class="n">Erlang</span> <span class="n">fixed</span> <span class="n">point</span> <span class="n">reduced</span> <span class="n">loads</span> <span class="ow">and</span> <span class="n">D</span> <span class="n">the</span> <span class="n">change</span>
+         <span class="n">of</span> <span class="n">the</span> <span class="n">Kaufman</span><span class="o">-</span><span class="n">Roberts</span> <span class="n">blocking</span> <span class="n">of</span> <span class="n">route</span> <span class="n">l</span> <span class="n">on</span> <span class="n">link</span> <span class="n">j</span> <span class="n">when</span> <span class="n">its</span>
+         <span class="n">capacity</span> <span class="n">drops</span> <span class="n">by</span> <span class="n">A</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">);</span> <span class="n">then</span>
+           <span class="n">dW</span><span class="o">/</span><span class="n">dnu_k</span> <span class="o">=</span> <span class="n">prod_j</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">E</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">))</span> <span class="p">(</span><span class="n">w_k</span> <span class="o">-</span> <span class="n">sum_j</span> <span class="n">c</span><span class="p">(</span><span class="n">j</span><span class="p">,</span><span class="n">k</span><span class="p">))</span>
+<span class="s1">'mci'</span>    <span class="n">Monte</span> <span class="n">Carlo</span> <span class="n">summation</span><span class="p">:</span> <span class="n">dW</span><span class="o">/</span><span class="n">dnu_l</span> <span class="o">=</span> <span class="n">Cov</span><span class="p">(</span><span class="n">X_l</span><span class="p">,</span> <span class="n">r</span><span class="p">(</span><span class="n">X</span><span class="p">))</span><span class="o">/</span><span class="n">nu_l</span> <span class="kn">from</span><span class="w"> </span><span class="nn">the</span>
+         <span class="n">importance</span> <span class="n">samples</span><span class="p">,</span> <span class="k">with</span> <span class="n">delta</span><span class="o">-</span><span class="n">method</span> <span class="n">confidence</span> <span class="n">intervals</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route k (R,).</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route k (J, R).</p></li>
+<li><p><strong>C</strong> – Capacity of link j (J,).</p></li>
+<li><p><strong>w</strong> – Revenue per unit time of a route-k call in progress (R,).</p></li>
+<li><p><strong>method</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – ‘exact’ (default), ‘rec’, ‘erlangfp’ or ‘mci’.</p></li>
+<li><p><strong>options</strong> – lossn_mci options (samples, seed, alpha, gamma) as a dict or
+attribute object, used by ‘mci’.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>dW: Revenue sensitivity dW/dnu_k (R,).</p></li>
+<li><p>c: Route implied cost c_k (R,; NaN if a route-k call never fits).</p></li>
+<li><p>W: Revenue rate sum_k w_k QLen_k.</p></li>
+<li><p>clink: Link implied cost of route k on link j (J, R; 0 where A(j,k)=0).</p></li>
+<li><p>ci: ‘mci’ only: dict with ‘revsens’ (R,), ‘revsensCI’ (R,2) and
+‘level’; None for the other methods.</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tuple (dW, c, W, clink, ci) where</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>MATLAB: lossn_revsens.m</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="cache.html" class="btn btn-neutral float-left" title="Cache Algorithms" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lsn.html" class="btn btn-neutral float-right" title="Layered Stochastic Networks" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

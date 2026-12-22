@@ -1,0 +1,1310 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.spn &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.sum" href="api.sum.html" />
+    <link rel="prev" title="api.snc" href="api.snc.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.spn</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.spn.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.snc.html" class="btn btn-neutral float-left" title="api.snc" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sum.html" class="btn btn-neutral float-right" title="api.sum" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-spn">
+<h1>api.spn<a class="headerlink" href="#api-spn" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.spn">
+<dt class="sig sig-object mat" id="spn_traps">
+<span class="sig-name descname"><span class="pre">spn_traps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_traps" title="Link to this definition"></a></dt>
+<dd><p>TRP = SPN_TRAPS(SN)
+TRP = SPN_TRAPS(SN, INIT)
+All minimal traps of a stochastic Petri net, and which of them m0 marks.</p>
+<p>A trap is a non-empty set Q of place levels whose postset is in its
+preset, Q* &lt;= <a href="#id1"><span class="problematic" id="id2">*</span></a>Q: every event that takes a token from Q also puts one back,
+so a marked trap stays marked under every firing. The minimal traps are the
+minimal siphons of the reversed net and are enumerated by the branch and
+bound of SPN_SIPHONS, with the same exponential worst case. Inhibitor arcs,
+firing priorities and immediate precedence are ignored.</p>
+<p>– Input
+SN   : a NetworkStruct of a closed model holding Places and Transitions
+INIT : initial tokens per place level, as in SPN_SIPHONS
+– Output
+TRP : struct with fields places (node indices), Q (one 0/1 row per minimal</p>
+<blockquote>
+<div><p>trap, one column per level, sorted by size then lexicographically),
+marked (true where m0 puts a token in the trap) and m0</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Sec. VI-B.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_SIPHONS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_tinvariants">
+<span class="sig-name descname"><span class="pre">spn_tinvariants</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_tinvariants" title="Link to this definition"></a></dt>
+<dd><p>TINV = SPN_TINVARIANTS(SN)
+Minimal-support semi-positive T-invariants of a stochastic Petri net.</p>
+<p>A T-invariant is a non-negative integer right null vector of the incidence
+matrix, C x = 0: a firing sequence whose event counts are x returns the net
+to the marking it started from, whenever it can be fired. The
+minimal-support ones are computed with the Farkas algorithm of
+SPN_SINVARIANTS run on C’ (one row per event), so they form the same kind of
+basis: every T-invariant is a non-negative rational combination of them.</p>
+<p>Events are the (transition, mode) pairs in node order, levels the (place,
+class) pairs of SPN_SINVARIANTS. The invariants are STRUCTURAL: inhibitor
+arcs, firing priorities and the precedence of immediate events over timed
+ones are ignored, and a T-invariant need not be realisable by a firing
+sequence from the initial marking.</p>
+<p>– Input
+SN : a NetworkStruct of a closed model holding Places and Transitions
+– Output
+TINV : struct with fields transitions and modes (node index and mode index</p>
+<blockquote>
+<div><p>of each event) and X (one row per invariant, one column per event)</p>
+</div></blockquote>
+<p>– Reference
+J. Martinez, M. Silva, “A simple and fast algorithm to obtain all invariants
+of a generalised Petri net”, Application and Theory of Petri Nets, 1982.
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Sec. VII.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_SINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_STRUCTPROPS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_structprops">
+<span class="sig-name descname"><span class="pre">spn_structprops</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_structprops" title="Link to this definition"></a></dt>
+<dd><p>SP = SPN_STRUCTPROPS(SN)
+Structural properties of a stochastic Petri net decided from its incidence
+matrix C = Post - Pre by linear programming, and its net-class membership.</p>
+<p>Each LP property is decided per coordinate: the set of levels (or events)
+that some vector of the cone can make positive is computed with ONE linear
+program, max sum(t) s.t. 0 &lt;= t &lt;= 1, t &lt;= z, z &gt;= 0 in the cone, whose
+optimum is unique with t = 1 exactly on the coordinates some cone vector
+covers. The property holds when every coordinate is covered (a sum of the
+covering vectors is then strictly positive):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>bounded       y &gt; 0, y’ C &lt;= 0   structurally bounded: bounded for EVERY</dt><dd><p>initial marking (boundedlevels: y(p) &gt; 0)</p>
+</dd>
+<dt>conservative  y &gt; 0, y’ C  = 0   a positive weighted token sum is conserved</dt><dd><p>(conservedlevels: covered by a P-invariant)</p>
+</dd>
+<dt>consistent    x &gt; 0, C x  = 0    some firing count vector using every event</dt><dd><p>reproduces the marking (consistentevents:
+covered by a T-invariant)</p>
+</dd>
+<dt>repetitive    x &gt; 0, C x &gt;= 0    some sequence using every event can be</dt><dd><p>repeated indefinitely from a large enough
+marking (repetitiveevents)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Net classes (each requires an ORDINARY net, every arc weight 1; <em>e and e</em>
+are the input and output levels of event e, <em>p and p</em> the input and output
+events of level p):</p>
+<blockquote>
+<div><p>statemachine  <a href="#id9"><span class="problematic" id="id10">|*e|</span></a> = <a href="#id11"><span class="problematic" id="id12">|e*|</span></a> = 1 for every event
+markedgraph   <a href="#id13"><span class="problematic" id="id14">|*p|</span></a> = <a href="#id15"><span class="problematic" id="id16">|p*|</span></a> = 1 for every level
+freechoice    <a href="#id17"><span class="problematic" id="id18">|p*|</span></a> &gt; 1 implies <em>e = {p} for every e in p</em>
+efc           p* and q* intersect implies p* = q*  (extended free choice)
+asymmetric    p* and q* intersect implies p* &lt;= q* or q* &lt;= p*</p>
+</div></blockquote>
+<p>EVERYTHING HERE IS STRUCTURAL. The incidence matrix cannot see inhibitor
+arcs, firing priorities, or the precedence of immediate events over timed
+ones; IGNORED lists those of them the net actually carries (‘inhibitor’,
+‘priority’, ‘immediate’). Because they only restrict behaviour, structural
+boundedness still implies boundedness of the GSPN, but the class-based
+liveness conclusions of SPN_PROPERTIES do not carry over.</p>
+<p>– Input
+SN : a NetworkStruct of a closed model holding Places and Transitions
+– Output
+SP : struct with fields places, transitions, modes, bounded, boundedlevels,</p>
+<blockquote>
+<div><p>conservative, conservedlevels, consistent, consistentevents,
+repetitive, repetitiveevents, ordinary, statemachine, markedgraph,
+freechoice, efc, asymmetric, ignored</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Secs. II-C and VII.
+M. Silva, E. Teruel, J.M. Colom, “Linear algebraic and linear programming
+techniques for the analysis of place/transition net systems”, Lectures on
+Petri Nets I, LNCS 1491 (1998) 309-373.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_SINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_TINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_siphons">
+<span class="sig-name descname"><span class="pre">spn_siphons</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_siphons" title="Link to this definition"></a></dt>
+<dd><p>SIP = SPN_SIPHONS(SN)
+SIP = SPN_SIPHONS(SN, INIT)
+All minimal siphons of a stochastic Petri net, and Commoner’s check that
+each one contains an initially marked trap.</p>
+<p>A siphon is a non-empty set S of place levels whose preset is in its
+postset, <em>S &lt;= S</em>: every event that puts a token into S also takes one from
+S, so once S is empty it stays empty. A trap Q is the dual, Q* &lt;= <a href="#id3"><span class="problematic" id="id4">*</span></a>Q, and
+once marked stays marked. A siphon that contains a marked trap can never be
+emptied.</p>
+<p>COMMONER’S PROPERTY (every minimal siphon contains a marked trap, hence
+every siphon does) is decided per minimal siphon S by marking the largest
+trap inside S. For the underlying ORDINARY net it implies deadlock freedom,
+for an ordinary asymmetric-choice net liveness, and for an ordinary
+extended-free-choice net it is equivalent to liveness (SPN_PROPERTIES
+reports these conclusions). The siphons are structural: inhibitor arcs,
+firing priorities and immediate precedence are ignored.</p>
+<p>The enumeration is a branch and bound over the levels forced in or out of
+the siphon, with the largest siphon inside the allowed levels as the bound;
+it is complete and duplicate-free. Each search node costs O(n^3 E) for n
+levels and E events, but the number of minimal siphons can be exponential
+in n and deciding whether a minimal siphon contains a given place is
+NP-complete, so the worst case is exponential.</p>
+<p>– Input
+SN   : a NetworkStruct of a closed model holding Places and Transitions
+INIT : initial tokens per place level, place-major; omitted or [] reads the</p>
+<blockquote>
+<div><p>marking declared on the Places, and failing that the reference
+station populations, as SPN_SINVARIANTS does</p>
+</div></blockquote>
+<p>– Output
+SIP : struct with fields places (node indices), S (one 0/1 row per minimal</p>
+<blockquote>
+<div><p>siphon, one column per level, sorted by size then lexicographically),
+trapped (true where the siphon contains a trap marked in m0),
+commoner (all of trapped) and m0</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Sec. VI-B.
+R. Cordone, L. Ferrarini, L. Piroddi, “Enumeration algorithms for minimal
+siphons in Petri nets based on place constraints”, IEEE Trans. Systems, Man,
+and Cybernetics A 35(6) (2005) 844-854.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_TRAPS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_reachprops">
+<span class="sig-name descname"><span class="pre">spn_reachprops</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em>, <em class="sig-param"><span class="pre">maxstates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_reachprops" title="Link to this definition"></a></dt>
+<dd><p>RP = SPN_REACHPROPS(SN)
+RP = SPN_REACHPROPS(SN, INIT)
+RP = SPN_REACHPROPS(SN, INIT, MAXSTATES)
+Behavioural properties of a generalised stochastic Petri net, read off its
+reachability graph (SPN_REACHGRAPH, which honours inhibitor arcs, firing
+priorities and the precedence of immediate events).</p>
+<p>Verdicts are tri-state, 1 (holds), 0 (fails) or -1 (undetermined, when the
+graph is not complete):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>bounded       every level has a finite bound; BOUND gives it per level</dt><dd><p>(Inf on a level proven unbounded, NaN where undetermined)</p>
+</dd>
+<dt>deadlockfree  no reachable marking enables no event; DEADLOCKS lists the</dt><dd><p>dead markings found (indices into graph.M), DEADMARKINGS
+the markings themselves</p>
+</dd>
+<dt>live          per event, L4-live: from every reachable marking the event</dt><dd><p>can fire again, i.e. it labels an edge inside every bottom
+strongly connected component of the graph</p>
+</dd>
+</dl>
+<p>dead          per event, L0-live failure: it never fires from m0
+reversible    m0 is reachable from every reachable marking: the graph has</p>
+<blockquote>
+<div><p>a single bottom strongly connected component, holding m0</p>
+</div></blockquote>
+</div></blockquote>
+<p>A truncated graph still settles some verdicts: a dead marking found makes
+deadlockfree and every live entry 0, and reversible 0 unless it is m0; an
+event seen firing is not dead.</p>
+<p>– Input
+SN        : a NetworkStruct of a closed model holding Places and Transitions
+INIT      : initial tokens per place level, as in SPN_SIPHONS
+MAXSTATES : maximum number of stored markings (default 100000)
+– Output
+RP : struct with fields status, nstates, bounded, bound, deadlockfree,</p>
+<blockquote>
+<div><p>deadlocks, deadmarkings, live, dead, reversible, nbscc and graph (the
+SPN_REACHGRAPH result)</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Secs. IV and V-A.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_REACHGRAPH</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_reachgraph">
+<span class="sig-name descname"><span class="pre">spn_reachgraph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em>, <em class="sig-param"><span class="pre">maxstates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_reachgraph" title="Link to this definition"></a></dt>
+<dd><p>RG = SPN_REACHGRAPH(SN)
+RG = SPN_REACHGRAPH(SN, INIT)
+RG = SPN_REACHGRAPH(SN, INIT, MAXSTATES)
+Untimed reachability graph of a generalised stochastic Petri net, over the
+markings of the place levels.</p>
+<p>The graph is built breadth-first from m0 under the GSPN firing rules of
+LINE’s simulator: an event is enabled when every input level holds its pre
+multiplicity and no inhibitor threshold is reached; when an IMMEDIATE event
+is enabled only the enabled immediate events of the highest firingprio may
+fire (the marking is VANISHING), otherwise every enabled TIMED event may.
+Firing e from m gives m - Pre(:,e) + Post(:,e). Vanishing markings are kept
+as states of the graph, and TANGIBLE marks the others. Firing weights and
+rates do not change which markings are reachable and are not used.</p>
+<p>Markings are numbered in discovery order: successors are generated in event
+order, events being the (transition, mode) pairs in node order, so the
+numbering is the same in every codebase.</p>
+<dl>
+<dt>TERMINATION. STATUS is</dt><dd><p>‘complete’   every reachable marking was found;
+‘unbounded’  a new marking strictly covers one of its BFS ancestors and</p>
+<blockquote>
+<div><p>the net is MONOTONE (no inhibitor arc, and no immediate
+precedence or priority to restrict which enabled event
+fires), so the covering sequence can be repeated forever:
+the levels where it grows (UNBOUNDEDLEVELS) are unbounded
+and the search stops there;</p>
+</div></blockquote>
+<p>‘cap’        MAXSTATES markings were stored and another was found.</p>
+</dd>
+</dl>
+<p>For a non-monotone net covering proves nothing, so only the cap stops an
+infinite search; SPN_STRUCTPROPS’s structural boundedness is a sufficient
+condition that holds for the GSPN as well.</p>
+<p>A queueing place (scheduling other than INF) is refused: its embedded
+server is state that the marking does not carry.</p>
+<p>– Input
+SN        : a NetworkStruct of a closed model holding Places and Transitions
+INIT      : initial tokens per place level, as in SPN_SIPHONS
+MAXSTATES : maximum number of stored markings (default 100000)
+– Output
+RG : struct with fields places, transitions, modes (the level and event</p>
+<blockquote>
+<div><p>tables), M (one marking per row), E (one edge per row: from, to, event
+index), tangible (per marking), status, unboundedlevels (per level) and
+m0</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Sec. V-A.
+B.R. Haverkort, “Performance of Computer Communication Systems: A
+Model-Based Approach”, Wiley, 1998, Ch. 14.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_REACHPROPS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_PROPERTIES</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_properties">
+<span class="sig-name descname"><span class="pre">spn_properties</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em>, <em class="sig-param"><span class="pre">maxstates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_properties" title="Link to this definition"></a></dt>
+<dd><p>PR = SPN_PROPERTIES(SN)
+PR = SPN_PROPERTIES(SN, INIT)
+PR = SPN_PROPERTIES(SN, INIT, MAXSTATES)
+Structural and behavioural property analysis of a stochastic Petri net in
+one call: invariants, siphons and traps, the LP structural checks and net
+classes, the reachability-graph verdicts, and the liveness conclusions that
+the net class and Commoner’s property license.</p>
+<p>STRUCTURAL LIVENESS. With STP = every minimal siphon contains a marked trap
+(SPN_SIPHONS.commoner), the classical results for ORDINARY nets give</p>
+<blockquote>
+<div><p>structdeadlockfree = 1   if the net is ordinary and STP holds
+structlive         = 1   if the net is asymmetric choice and STP holds</p>
+<blockquote>
+<div><p>= 0   if the net is extended free choice and STP fails</p>
+</div></blockquote>
+</div></blockquote>
+<p>and -1 (undetermined) otherwise. They are theorems about the untimed P/T net
+and are reported only when that net is the GSPN, i.e. IGNORED is empty (no
+inhibitor arcs, no immediate precedence, no priorities); otherwise both are
+-1 and the reachability verdicts in REACH are the ones to read.</p>
+<p>– Input
+SN        : a NetworkStruct of a closed model holding Places and Transitions
+INIT      : initial tokens per place level, as in SPN_SIPHONS
+MAXSTATES : maximum number of stored markings (default 100000)
+– Output
+PR : struct with fields m0, ignored, sinv (SPN_SINVARIANTS), tinv</p>
+<blockquote>
+<div><p>(SPN_TINVARIANTS), siphons (SPN_SIPHONS), traps (SPN_TRAPS), struct
+(SPN_STRUCTPROPS), reach (SPN_REACHPROPS), commoner,
+structdeadlockfree and structlive</p>
+</div></blockquote>
+<p>– Reference
+T. Murata, “Petri nets: properties, analysis and applications”, Proc. IEEE
+77(4) (1989) 541-580, Secs. VI and VII.
+B.R. Haverkort, “Performance of Computer Communication Systems: A
+Model-Based Approach”, Wiley, 1998, Sec. 14.2.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_SINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_TINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_SIPHONS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_TRAPS</span></code>,
+<code class="docutils literal notranslate"><span class="pre">SPN_STRUCTPROPS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_REACHPROPS</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_ispn_covered">
+<span class="sig-name descname"><span class="pre">spn_ispn_covered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_ispn_covered" title="Link to this definition"></a></dt>
+<dd><p>COVERED = SPN_ISPN_COVERED(C)
+Places of a Petri net covered by a non-negative S-invariant (P-semiflow).</p>
+<p>C is the P x T incidence matrix POST - PRE. A semiflow y &gt;= 0, y ~= 0, with
+y’ C = 0 keeps y’ m constant along every firing, so every place in its
+support is bounded by y’ m0 / y(p). COVERED(p) is true when some semiflow
+has y(p) &gt; 0, i.e. when place p is structurally bounded through an
+invariant; the places left uncovered are the candidates for the unbounded
+place of an iSPN (SPN_ISPN). The semiflows are generated by Farkas’
+algorithm on [C | I], keeping minimal supports only.</p>
+<p>See also: <a class="reference internal" href="#spn_ispn" title="spn_ispn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_ispn()</span></code></a>, <a class="reference internal" href="#spn_sinvariants" title="spn_sinvariants"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_sinvariants()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_sinvariants">
+<span class="sig-name descname"><span class="pre">spn_sinvariants</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">init</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_sinvariants" title="Link to this definition"></a></dt>
+<dd><p>INV = SPN_SINVARIANTS(SN)
+INV = SPN_SINVARIANTS(SN, INIT)
+Minimal-support S-invariants (P-invariants) of a stochastic Petri net, and
+the load vector V = S m0.</p>
+<p>An S-invariant is a non-negative left null vector of the incidence matrix,
+U’ C = 0, so U’ m is conserved by every firing. The minimal-support ones form
+a basis of all of them and are what the convolution algorithm SPN_CONV
+decomposes the reachability set along; SPN_MDD uses a single positive
+invariant for a much weaker purpose, to bound each place a priori.</p>
+<p>FARKAS’ ALGORITHM, on [C | I]: for each transition column in turn, keep the
+rows that already annihilate it and add, for every pair of rows of opposite
+sign in it, the positive combination that cancels it; then drop every row
+whose support strictly contains another’s, which is what leaves the minimal
+supports. Rows are kept in integer arithmetic and divided by their gcd, so a
+multiplicity is never lost to rounding and two invariants that differ only by
+a positive scale are the same row.</p>
+<p>ARC MULTIPLICITIES MUST BE INTEGRAL. A fractional arc has no Petri-net
+meaning and would make the gcd normalisation and the ILP-free convolution
+both wrong, so it is refused rather than rounded.</p>
+<p>Levels are the (place, class) pairs of SPN_MDD, place-major, so the
+invariants come out in the coordinates the decision diagram and SPN_CONV both
+use.</p>
+<p>– Input
+SN   : a NetworkStruct holding Places and Transitions
+INIT : initial tokens per place level, place-major; omitted or [] takes them</p>
+<blockquote>
+<div><p>from the reference station of each closed class, as SPN_MDD does</p>
+</div></blockquote>
+<p>– Output
+INV : struct with fields places (node indices), S (one row per invariant, one</p>
+<blockquote>
+<div><p>column per place level), V = S m0 and m0</p>
+</div></blockquote>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 3.1.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_CONV</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_ispn">
+<span class="sig-name descname"><span class="pre">spn_ispn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pre</span></em>, <em class="sig-param"><span class="pre">post</span></em>, <em class="sig-param"><span class="pre">inh</span></em>, <em class="sig-param"><span class="pre">rate</span></em>, <em class="sig-param"><span class="pre">imm</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">m0</span></em>, <em class="sig-param"><span class="pre">p0</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_ispn" title="Link to this definition"></a></dt>
+<dd><p>RES = SPN_ISPN(PRE, POST, INH, RATE, IMM, SRV, M0, P0)
+RES = SPN_ISPN(PRE, POST, INH, RATE, IMM, SRV, M0, P0, OPTIONS)
+Steady state of an infinite-state stochastic Petri net (iSPN) whose single
+unbounded place P0 is the level of a quasi-birth-death process, solved by the
+matrix-geometric method, after B.R. Haverkort, “Performance of Computer
+Communication Systems”, Wiley 1998, ch. 17, and B.R. Haverkort, A. Ost,
+“Steady-state analysis of infinite stochastic Petri nets: comparing the
+spectral expansion and the matrix-geometric method”, PNPM 1997, 36-45.</p>
+<p>The level is the marking of P0 and the phase is the marking of the other
+(bounded) places. The net is accepted only if it meets the iSPN requirements
+of Haverkort Sec. 17.2, each checked here and refused with
+LINE:unsupported:Structure, naming the violated condition, when it fails:</p>
+<blockquote>
+<div><dl>
+<dt>R1  from some level K on, every level has the same set of phase markings</dt><dd><p>(and the other places are bounded);</p>
+</dd>
+<dt>R2  every firing, including a timed firing followed by its chain of</dt><dd><p>immediate firings, moves the level by at most one;</p>
+</dd>
+<dt>R3  above K the enabling, inhibition and firing rates no longer depend on</dt><dd><dl class="simple">
+<dt>the level, so the generator has the QBD form (17.3)</dt><dd><p>[B00 B01             ]
+[B10 B11 B12         ]
+[    … BKK A0      ]
+[        A2  A1  A0  ]
+[            A2  A1 .]</p>
+</dd>
+</dl>
+<p>with a multi-level boundary 0..K.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>K is found by exploring levels 0..KTOP and comparing the blocks: it is the
+smallest level from which every block in the window is identical, and the
+window always extends OPTIONS.extra levels past the structural threshold
+max(PRE(P0,t), INH(P0,t), PRE(P0,t)*min(SRV(t), degree from the other
+places)) at which the rates provably stop changing with the level.</p>
+<p>Immediate transitions are allowed: vanishing markings are eliminated within
+the explored window, Q = Q_TT + Q_TV (I - P_VV)^{-1} P_VT, before the blocks
+are read off, and their throughputs come from the expected number of firings
+along the vanishing chains. A marking in which an immediate transition is
+enabled is vanishing; immediate transitions then fire with probability
+proportional to RATE(t) * min(enabling degree, SRV(t)), as in SolverCTMC.</p>
+<p>R solves A0 + R A1 + R^2 A2 = 0 (QBD_R_LOGRED, logarithmic reduction), the
+boundary x_0..x_K solves (17.9) with B_KK + R A2 and the normalisation
+(17.10), and x_{K+i} = x_K R^i. Every measure is in closed form, with no
+truncation of the level: for a reward r that is affine in the level above K,
+r(K+j) = a + (j-1) b for j &gt;= 1,</p>
+<blockquote>
+<div><p>E[r] = sum_{i&lt;=K} x_i r_i + x_K R N a + x_K R^2 N^2 b,   N = (I-R)^{-1},</p>
+</div></blockquote>
+<p>which gives (17.14) for the mean level and (17.17) for the level-independent
+rewards.</p>
+<p>– Input (P places, T transitions, 1-based indices)
+PRE    : P x T input multiplicities (consumed on firing; enabling needs</p>
+<blockquote>
+<div><p>m &gt;= PRE(:,t))</p>
+</div></blockquote>
+<p>POST   : P x T output multiplicities
+INH    : P x T inhibitor thresholds (t is disabled when m(p) &gt;= INH(p,t));</p>
+<blockquote>
+<div><p>Inf for no inhibitor arc. [] means none</p>
+</div></blockquote>
+<p>RATE   : 1 x T firing rate of a timed transition, or weight of an immediate
+IMM    : 1 x T logical, true for an immediate transition. [] means all timed
+SRV    : 1 x T number of servers (Inf for infinite-server). [] means all 1.</p>
+<blockquote>
+<div><p>A transition with no input place fires at RATE(t)</p>
+</div></blockquote>
+<p>M0     : P x 1 initial marking
+P0     : index of the unbounded place
+OPTIONS: struct, fields (all optional)</p>
+<blockquote>
+<div><p>extra     - levels checked past the structural threshold (default 3, &gt;= 3)
+maxlevel  - largest window explored before refusing (default 200)
+maxstates - largest number of explored markings (default 2e5)
+tol       - relative tolerance of the block comparisons (default 1e-9)
+distmax   - largest level of the reported level distribution (default:</p>
+<blockquote>
+<div><p>until the tail mass falls below 1e-12, capped at 1e5)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>rewards   - cell array of handles r(m) of the P x 1 marking, each affine in</dt><dd><p>the level above K</p>
+</dd>
+</dl>
+<p>qbdmethod - ‘logred’ (default) or ‘successive’ (QBD_R)</p>
+</div></blockquote>
+<dl>
+<dt>– Output, struct with fields</dt><dd><p>K, L          first repeating level, number of phases of a repeating level
+A0, A1, A2, R level-up, local and level-down blocks, rate matrix
+B             boundary generator over levels 0..K (before adding R A2)
+x             1 x (K+1) cell, x{i+1} the probability vector of level i
+levelmarkings 1 x (K+1) cell, P x n_i tangible markings of level i
+drift         [pi A0 1, pi A2 1] of the repeating chain, pi A = 0
+spR           spectral radius of R
+meanmarking   P x 1 mean marking of every place
+varlevel      variance of the level
+leveldist     1 x (D+1) probabilities of the level 0..D
+leveltail     probability that the level exceeds D
+marginal      1 x P cell, marginal{p}(n+1) = Pr{m(p) = n}; for P0 it is</p>
+<blockquote>
+<div><p>LEVELDIST</p>
+</div></blockquote>
+<p>tput          1 x T firing rate of every transition (immediate included)
+reward        1 x numel(OPTIONS.rewards) expected rewards
+ntangible, nvanishing  markings explored in the window</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="api.mam.html#qbd_R_logred" title="qbd_R_logred"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">qbd_R_logred()</span></code></a>, <a class="reference internal" href="api.mam.html#qbd_R" title="qbd_R"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">qbd_R()</span></code></a>, <a class="reference internal" href="#spn_metrics" title="spn_metrics"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_metrics()</span></code></a>, <a class="reference internal" href="solvers.MAM.html#solver_mam_ispn" title="solver_mam_ispn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">solver_mam_ispn()</span></code></a>, <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverMAM</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_pf">
+<span class="sig-name descname"><span class="pre">spn_pf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_pf" title="Link to this definition"></a></dt>
+<dd><p>PF = SPN_PF(MODEL)
+PF = SPN_PF(MODEL, OPTIONS)
+Decide whether a stochastic Petri net has a product-form equilibrium
+distribution and, when it has, return the per-level factors g_l that
+MDD_REC and SPN_METRICS take as input.</p>
+<p>THIS IS THE PART THE MDD-REC PAPER DECLARES OUT OF SCOPE (FGCS Sec. 3.2).
+Every other function in api/spn/ receives the g_l already formed; this one
+derives them from the net, which is what lets a solver reach them.</p>
+<p>– The theory, in one paragraph
+Write I(t), O(t) for the input and output vectors of mode t and lambda_t for
+its rate constant. Henderson-Taylor and Coleman-Henderson-Taylor show that a
+net whose firing rate has the form</p>
+<blockquote>
+<div><p>r_t(m) = lambda_t psi(m - I(t)) / psi(m),     m &gt;= I(t)</p>
+</div></blockquote>
+<p>has invariant measure pi(m) = psi(m) prod_l y_l^{m_l} whenever the positive
+vector y satisfies COMPLEX BALANCE: reading the distinct vectors appearing as
+some I(t) or O(t) as the COMPLEXES of the net, the flow into every complex
+must equal the flow out of it,</p>
+<blockquote>
+<div><p>sum_{t : O(t)=v} lambda_t y^{I(t)} = ( sum_{t : I(t)=v} lambda_t ) y^v.</p>
+</div></blockquote>
+<p>Two choices of psi are realisable in LINE’s own rate law, and they are the
+two this function tests for:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>psi = 1              r_t = lambda_t, the rate of a SINGLE-SERVER mode.</dt><dd><p>pi(m) = prod_l y_l^{m_l}, so g_l(k) = y_l^k.</p>
+</dd>
+<dt>psi = prod_l 1/m_l!  r_t = lambda_t prod_l m_l!/(m_l-I_l)!, MASS ACTION,</dt><dd><p>reached in LINE through Transition.setFiringRateDependence
+or, for a mode drawing one token from one place, by
+infinite-server semantics.
+pi(m) = prod_l y_l^{m_l}/m_l!, so g_l(k) = y_l^k/k!.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Which one holds is not guessed from the model API: the effective rate LINE
+would use, lambda_t min(enabling degree, servers) g(m), is EVALUATED at every
+reachable marking and compared against both laws. A net that matches neither
+under one common psi is refused by name, never approximated.</p>
+<p>– Solving for y
+Complex balance reads A_lambda Psi(y) = 0 with A_lambda the Laplacian of the
+weighted digraph on complexes and Psi(y)_v = y^v. That Laplacian is the
+TRANSPOSED GENERATOR of a Markov chain that hops from complex to complex at
+the rate of the mode joining them, so its kernel on one linkage class is that
+chain’s stationary distribution and CTMC_SOLVE returns it – strictly
+positive exactly when the class is strongly connected, which is weak
+reversibility. With that positive vector kappa in hand y follows from the
+LINEAR system in x = log y</p>
+<blockquote>
+<div><p>(v - v0) x = log kappa_v - log kappa_v0,   v, v0 in the same linkage class,</p>
+</div></blockquote>
+<p>solved in minimum norm. Feinberg’s Deficiency Zero Theorem says this system
+is consistent for every choice of rate constants when the net is weakly
+reversible and its deficiency c - l - s is zero, which is why those two
+numbers are reported; but consistency is CHECKED rather than assumed, so a
+net of positive deficiency whose particular rates still admit a
+complex-balanced point is accepted on the evidence.</p>
+<p>– The gauge, and why the minimum-norm solution is the canonical one
+Complex balance fixes y only up to y -&gt; y .* exp(u) for any u orthogonal to
+the stoichiometric subspace S. Such a shift multiplies pi(m) by exp(u’m),
+which is CONSTANT on one compatibility class, so every reported measure is
+invariant under it – but the normalising constant G itself is not, it scales
+by that constant. A gauge must therefore be FIXED, or the four codebases
+would report four different G on the same net. The one fixed here is
+x in the row space of the constraint matrix, i.e. the minimum-norm solution,
+and it is reached in a form that is unique whichever least-squares primitive
+a codebase carries: solve (rows*rows’)w = rhs and set x = rows’<a href="#id5"><span class="problematic" id="id6">*</span></a>w. Any two
+solutions w of that system give the SAME rows’<a href="#id7"><span class="problematic" id="id8">*</span></a>w, so the answer does not
+depend on how the rank-deficient solve breaks its tie.</p>
+<p>– Input
+MODEL   : a Network holding Places and Transitions
+OPTIONS : struct, fields</p>
+<blockquote>
+<div><p>bound   - per-place-level token bound, passed to SPN_MDD
+tol     - relative tolerance of the rate-law and complex-balance</p>
+<blockquote>
+<div><p>checks (default 1e-9)</p>
+</div></blockquote>
+<p>verbose - print the certificate (default false)</p>
+</div></blockquote>
+<p>– Output
+PF      : struct with fields</p>
+<blockquote>
+<div><p>g          - 1 x L cell, g{l}(k+1) = g_l(k), ready for MDD_REC
+y          - 1 x L positive vector solving complex balance
+kind       - ‘geometric’ or ‘massaction’, the psi that was found
+complexes  - C x L matrix of the distinct complexes
+deficiency - c - l - s
+linkage    - number of linkage classes
+srank      - rank of the stoichiometric subspace
+weaklyreversible - true when every linkage class is strongly connected
+residual   - relative complex-balance residual at y
+mdds, info - the reachable set and metadata SPN_MDD returned</p>
+</div></blockquote>
+<p>– Reference
+J. L. Coleman, W. Henderson, P. G. Taylor, “Product form equilibrium
+distributions and a convolution algorithm for stochastic Petri nets”,
+Performance Evaluation 26(3), 1996.
+M. Feinberg, “Complex balancing in general kinetic systems”, Arch. Rational
+Mech. Anal. 49, 1972.
+D. F. Anderson, G. Craciun, T. G. Kurtz, “Product-form stationary
+distributions for deficiency zero chemical reaction networks”, Bull. Math.
+Biol. 72, 2010.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_METRICS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_CONV</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_metrics">
+<span class="sig-name descname"><span class="pre">spn_metrics</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">g</span></em>, <em class="sig-param"><span class="pre">info</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_metrics" title="Link to this definition"></a></dt>
+<dd><p>MET = SPN_METRICS(MDDS, G_L, INFO)
+Stationary measures of a product-form stochastic Petri net from the MDD-rec
+masses.</p>
+<blockquote>
+<div><p>n(P_j) = sum_k k P(m_j = k)                    mean tokens
+u(P_j) = 1 - P(m_j = 0)                        place utilization
+u(T_j) = P(e_j &gt;= 1)                           transition utilization
+x(T_j) = sum_k min(k, c_j) W(T_j) P(e_j = k)   throughput
+x(P_j) = sum_T I_j(T) x(T)                     tokens removed per unit time</p>
+</div></blockquote>
+<p>ONE DEVIATION FROM THE PAPER’S x(T_j), AND IT IS A GENERALISATION. The paper
+writes x(T_j) = sum_k k W(T_j) P(e_j = k), which is INFINITE-SERVER firing
+semantics – every enabling set fires in parallel. LINE’s own rate law is
+min(enabling degree, nmodeservers) * W(T), so c_j above is the mode’s server
+count: c_j = 1 recovers single-server semantics, x = W(T) P(e &gt;= 1), and
+c_j = Inf recovers the paper’s formula exactly. Using the paper’s form for a
+single-server mode would report a throughput that grows with the token
+population of a net whose transition can only fire one set at a time.</p>
+<p>The measures come out of ONE reachable set and ONE set of g_l, so they are
+mutually consistent by construction: no per-measure fixed point, no
+iteration.</p>
+<p>– Input
+MDDS : MDD.toStruct of the reachable set built by SPN_MDD
+G_L  : 1 x K cell of per-level product-form factors g_l(v)
+INFO : the metadata SPN_MDD returned alongside the diagram
+– Output
+MET : struct with fields G, tokens, placeUtil, placeTput, modeUtil,</p>
+<blockquote>
+<div><p>modeTput and marginal, the per-level P(m_l = k)</p>
+</div></blockquote>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 3.1 and Sec. 5.3.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REC_MARGINAL</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_REC_ENABLED</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_mdd">
+<span class="sig-name descname"><span class="pre">spn_mdd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_mdd" title="Link to this definition"></a></dt>
+<dd><p>[MDDS, DESC, INFO] = SPN_MDD(MODEL)
+[MDDS, DESC, INFO] = SPN_MDD(MODEL, OPTIONS)
+Decision-diagram reachable set and Kronecker rate descriptor of a stochastic
+Petri net, so that MDD_MCD can analyse it.</p>
+<dl class="simple">
+<dt>Levels are of two kinds:</dt><dd><dl class="simple">
+<dt>place levels<span class="classifier">one per (Place, class) pair, holding a token count. A</span></dt><dd><p>multiclass net therefore has P*R of them, ordered
+place-major, so level (p-1)*R+k is class k in place p.</p>
+</dd>
+<dt>phase levels<span class="classifier">one per mode whose firing time has more than one phase,</span></dt><dd><p>holding the phase the running server occupies.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>The rate structure factorises exactly under single-server firing semantics:
+a mode fires at a constant rate whenever every input level holds its
+enabling multiplicity and no inhibitor level has reached its threshold, so</p>
+<blockquote>
+<div><p>W_l^e[i, i + fire(l) - enab(l)] = 1     for enab(l) &lt;= i &lt; inhib(l)</p>
+</div></blockquote>
+<p>at every place level. A phase-type mode contributes two event families on
+its phase level, the internal phase changes D0 (marking unchanged) and the
+firings D1 (marking moved), each gated by the same per-level enabling
+indicators. Both are products of per-level terms, which is what Eq. 1 of the
+paper requires.</p>
+<p>– Input
+MODEL   : a Network holding Places and Transitions
+OPTIONS : struct, fields</p>
+<blockquote>
+<div><dl class="simple">
+<dt>bound    - per-place-level token bound (scalar or 1 x P*R);</dt><dd><p>inferred from a place invariant when omitted</p>
+</dd>
+</dl>
+<p>phmemory - ‘exact’ (default) or ‘resume’, see the note below
+descriptor - build the Kronecker rate descriptor (default true).</p>
+<blockquote>
+<div><p>Pass false for the MDD-rec route, which reads only the
+reachable set: see the note below</p>
+</div></blockquote>
+<p>verbose  - print the net summary (default false)</p>
+</div></blockquote>
+<p>– Output
+MDDS    : MDD.toStruct of the reachable set
+DESC    : Kronecker descriptor for MDD_MCD, with fields K, domain, events,</p>
+<blockquote>
+<div><p>levelkind (1 place, 2 phase) and, when one exists,
+invariant = struct(‘weights’, w, ‘value’, v) with zero weight on
+the phase levels</p>
+</div></blockquote>
+<dl class="simple">
+<dt>INFO<span class="classifier">struct with fields places, placenames, classnames, levelname,</span></dt><dd><p>levelkind, modes, init, mdd, phaseof</p>
+</dd>
+</dl>
+<p>– Phase-type firing and the memory policy
+LINE discards a running server’s phase when its mode becomes disabled
+(State/afterGlobalEvent zeroes the server phases on the disable action), i.e.
+preemptive repeat. Resetting a mode’s phase is then triggered by a JOINT
+condition on the place levels, which is not a product of per-level terms and
+has no Kronecker form. What this descriptor encodes is preemptive resume: a
+disabled mode’s phase freezes and continues when the mode is re-enabled. The
+two policies coincide exactly when a mode is never disabled while running,
+so reachability records, for free, whether any phase-type mode was ever found
+disabled. OPTIONS.phmemory=’exact’ (the default) errors when one was;
+‘resume’ proceeds deliberately with the resume semantics.</p>
+<p>– Reachable-set-only mode (OPTIONS.descriptor = false)
+MDD_REC and SPN_METRICS need the reachable set and the metadata, never the
+rate descriptor: the product form supplies the rates. So the restrictions
+below that exist only because a Kronecker form must factorise per level –
+marking-dependent firing rates and multi-server modes drawing from several
+places – are lifted, and DESC comes back carrying K, domain, levelkind and
+the invariant but no events. In exchange the firing times must be
+EXPONENTIAL: a phase level is a descriptor device, and a product-form
+marking process is memoryless in the marking alone. Immediate modes stay
+refused, since a vanishing marking carries no probability and would have to
+be eliminated from the reachable set first.</p>
+<p>– Other restrictions (each is an error, never a silent approximation)
+No immediate transitions (they make vanishing states, which must be
+eliminated before a Kronecker rate descriptor exists) and no
+marking-dependent firing rates. A multi-server mode is accepted only when its
+enabling touches ONE level, because the enabling degree
+min_l floor(m(l)/enab(l)) is otherwise not a product of per-level terms.</p>
+<p>See also: <a class="reference internal" href="api.mdd.html#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_descriptor" title="mdd_descriptor"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_descriptor()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_lpbnd">
+<span class="sig-name descname"><span class="pre">spn_lpbnd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_lpbnd" title="Link to this definition"></a></dt>
+<dd><p>BND = SPN_LPBND(SN)
+BND = SPN_LPBND(SN, OPTIONS)
+Linear-programming bounds on the mean marking and the throughputs of a
+stochastic timed Petri net.</p>
+<p>The stationary chain is relaxed to a MOMENT POLYTOPE: the uniformized
+evolution equation is written for E[X_p], E[X_p^2] and E[X_p1 X_p2], which
+gives linear equalities among the mean marking x, the enabling probabilities
+q and the products y(p,t) = E[X_p e_t]; behavioural and probabilistic
+inequalities are added on top; and every reported measure is then obtained by
+minimising and maximising its linear form over that polytope. Any stationary
+point of the true chain satisfies every row, so the two optima BRACKET the
+exact value whatever the polytope leaves out.</p>
+<p>This is the Petri-net sibling of the QRF bounds in SolverBA: same technique,
+a different index space, and a LINEAR objective, so there is no stationary
+point to escape from and the answer is a property of the model alone.</p>
+<p>VARIABLES, over place levels l = 1..L and modes e = 1..E:</p>
+<blockquote>
+<div><p>x(l)     E[X_l], mean tokens                            &gt;= 0
+q(e)     P(mode e enabled)                              in [0,1]
+th(e)    throughput of mode e                           &gt;= 0
+u(e)     state-equation firing counts                   &gt;= 0
+y(l,e)   E[X_l e_e]                                     &gt;= 0   (Markovian only)</p>
+</div></blockquote>
+<p>u is EXISTENTIAL and is not reported: E[X] is a convex combination of
+reachable markings, each of which is m0 + C h for some nonnegative integer h,
+so the mean satisfies m0 + C u for some nonnegative real u. It is not a mean
+firing count and has no steady-state value.</p>
+<p>LEVELS ARE (place, class) PAIRS, PLACE-MAJOR, level (pp-1)*R + k, the same
+coordinates SPN_MDD, SPN_SINVARIANTS and SPN_CONV use. MODES are (transition,
+mode) pairs in node order. Both index spaces are returned in BND.</p>
+<p>THE TOKEN COUNTS CREATED BY A FIRING ARE DETERMINISTIC IN LINE, which removes
+a whole branch of the reference: it allows sigma_{t,p}(n) to be random and
+splits the covariance family into an independent case (its eq. 7) and a
+selective one (its eq. 8). SETFIRINGOUTCOME takes an integer weight, so
+E[sigma^2] = sigma^2 and E[sigma_p1 sigma_p2] = sigma_p1 sigma_p2 hold
+exactly and eq. (7) is the correct form. Eq. (8) has no LINE model behind it
+and is deliberately absent.</p>
+<p>– Input
+SN      : a NetworkStruct holding Places and Transitions
+OPTIONS : struct, all fields optional</p>
+<blockquote>
+<div><dl class="simple">
+<dt>markovian  true (default) uses the second-moment, covariance and Little’s</dt><dd><p>law families, which need exponential firing times, so a
+phase-type mode is first expanded into the state machine of
+its phases (the reference’s Section 7, see I_EXPAND; refused
+when another mode can disable it before it fires); false drops
+them and the whole y block, leaving the operational bound,
+which needs only a mean firing time and so admits any
+phase-type law as it is. A law that is not phase-type at all is
+refused by both: SN carries such a mode as its own parameter
+list rather than a (D0,D1) pair, and no mean can be read off it
+without a per-distribution table</p>
+</dd>
+<dt>assumelive false (default). true adds the two liveness rows, which are</dt><dd><p>valid only on a live net; see the note below</p>
+</dd>
+<dt>subnet     false (default). true adds the subnet-throughput caps of the</dt><dd><p>reference’s Thms 1 and 2 (its Table 2 u.b.1 column): the
+throughput of each mode is capped by its throughput in a
+circuit of a strongly connected marked graph, or in a strongly
+connected state machine, considered in isolation, both solved
+exactly as product forms (see I_SUBNETTPUT). Markovian only:
+the isolated solve needs exponential firing times</p>
+</dd>
+<dt>init       initial tokens per place level, place-major; omitted reads the</dt><dd><p>declared marking through State.initialOccupancy</p>
+</dd>
+</dl>
+<p>tol        LP feasibility slack added to the inequality sides, default 0
+verbose    print the polytope size</p>
+</div></blockquote>
+<p>– Output
+BND : struct with fields</p>
+<blockquote>
+<div><p>places      place node indices, in level order
+levelname   1 x L cell, “Place.Class”
+modes       1 x E struct array with fields trans, mode, enab, inhib,</p>
+<blockquote>
+<div><p>fire, rate, servers, nph, D0, exit (row sums of D1), pie</p>
+</div></blockquote>
+<p>tokens      2 x L, row 1 the minimum and row 2 the maximum of x(l)
+placeTput   2 x L, bracket on sum_e pi_e(l) mu_e q(e), tokens removed</p>
+<blockquote>
+<div><p>from level l per unit time</p>
+</div></blockquote>
+<p>modeTput    2 x E, bracket on th(e)
+modeUtil    2 x E, bracket on q(e)
+bound       1 x L, the a priori per-level bound B_l read off the</p>
+<blockquote>
+<div><p>P-invariants, Inf where none constrains the level</p>
+</div></blockquote>
+<p>nplacelevels, nclasses, markovian, nvars, nrows</p>
+</div></blockquote>
+<p>LIVENESS IS OFF BY DEFAULT, AND THAT IS DELIBERATE. The reference’s two
+liveness rows (sum_t q_t &gt;= 1 and x_p &lt;= sum_t y_{p,t}) hold only on a live
+net, and liveness is not something this function can cheaply certify – an
+inhibitor arc alone is enough to deadlock a net that looks well formed. A
+bound that silently assumed it would be wrong rather than loose on exactly
+the models where a bound is most wanted, so the rows are available under
+OPTIONS.assumelive and absent otherwise.</p>
+<p>WHAT THE ROWS ARE WORTH, MEASURED. They are the whole of the lower side. On
+the reference’s own Table 2 (its Fig. 2b production line, five rate vectors)
+ASSUMELIVE reproduces its published l.b. column to four decimals – 1.1653
+against 1.165, 1.8288 against 1.829, 1.5814 against 1.581, 1.3592 against
+1.359, 1.3497 against 1.350 – while without them the Markovian lower bound
+collapses onto the OPERATIONAL one (0.9302, 1.4815, 1.1111, 1.1110 against
+that column’s 0.930, 1.481, 1.111, 1.111) on four of the five. The upper side
+needs neither row and matches the published u.b.2 either way.</p>
+<p>– Reference
+Z. Liu, “Performance Analysis of Stochastic Timed Petri Nets Using Linear
+Programming Approach”, IEEE Trans. Software Engineering 24(11), 1998,
+1014-1030. The constraint families are its Table 1, p. 1022; the bracket
+statement is its Theorem 3, p. 1021.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SPN_SINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_METRICS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVER_BA_SPNLP_ANALYZER</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_conv">
+<span class="sig-name descname"><span class="pre">spn_conv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">g</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_conv" title="Link to this definition"></a></dt>
+<dd><p>G = SPN_CONV(S, V, G_L)
+G = SPN_CONV(INV, G_L)
+Normalising constant of an S-invariant reachable product-form stochastic
+Petri net, by convolution over the invariant load vector.</p>
+<p>With S the minimal-support S-invariant matrix and V = S m0 the load vector,
+the reachability set of an S-INVARIANT REACHABLE net is exactly
+{m &gt;= 0 : S m = V}, and conditioning on the marking of one place partitions it
+(Lemma 5.1 of the MDD-rec paper). Writing G_j(W) for the mass of the markings
+supported on the first j places with S m = W,</p>
+<blockquote>
+<div><p>G_0(W) = [W == 0],   G_j(W) = sum_i g_j(i) G_{j-1}(W - i S_j),</p>
+</div></blockquote>
+<p>and G = G_n(V). On a net whose only invariant is “the tokens are conserved”
+this is Buzen’s convolution for a closed queueing network, one place per
+station.</p>
+<p>NO ILP IS SOLVED. Coleman-Henderson-Taylor obtain the marking set M_p(P’,W)
+from the feasibility of an integer program so that the sum skips the terms
+that contribute nothing. Here the sum simply runs over i whose residual
+W - i S_j stays non-negative and the recursion returns zero on an infeasible
+residual, which gives the same value: the ILP is an optimisation of the
+enumeration, not part of the definition. Memoising on (j, W) keeps the walk
+over the reachable residuals rather than over all of them.</p>
+<p>S-INVARIANT REACHABILITY IS NOT CHECKED, and cannot be cheaply: no algorithm
+is known that decides it without generating the reachability set. On a net
+that fails it, {m : S m = V} is strictly larger than the reachable set and
+this returns a normalising constant over unreachable markings too, which is
+why MDD_REC – which walks the reachable set itself – is the general
+algorithm and this one the special case. Compare the two on a new net before
+trusting this one on it.</p>
+<p>– Input
+S   : S(i,p), the minimal-support S-invariants, one row per invariant; or the</p>
+<blockquote>
+<div><p>struct SPN_SINVARIANTS returned, in which case V holds the factors</p>
+</div></blockquote>
+<p>V   : the load vector S m0, one entry per invariant
+G_L : 1 x n cell, G_L{p}(i+1) is g_p(i), the product-form factor of i tokens</p>
+<blockquote>
+<div><p>in place level p; its length bounds the marking of that level</p>
+</div></blockquote>
+<p>– Output
+G   : the normalising constant</p>
+<p>– Reference
+J. Coleman, W. Henderson, P. Taylor, “Product form equilibrium distributions
+and a convolution algorithm for stochastic Petri nets”, Performance
+Evaluation 26(3), 1996, 159-180; the point of comparison for MDD-rec in
+S. Balsamo, A. Marin, I. Stojic, Future Generation Computer Systems 111
+(2020) 475-490, Sec. 5.1.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_SINVARIANTS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_bench_mdd">
+<span class="sig-name descname"><span class="pre">spn_bench_mdd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">OPTIONS</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_bench_mdd" title="Link to this definition"></a></dt>
+<dd><p>OUT = SPN_BENCH_MDD()
+OUT = SPN_BENCH_MDD(OPTIONS)
+Cost profile of the decision-diagram aggregation on a SCALABLE stochastic
+Petri net, the flexible-manufacturing-system (FMS) family of
+G. Ciardo, K. Trivedi, “A decomposition approach for stochastic reward net
+models”, Perform. Eval. 18(1), 1993, which is the standard scaling benchmark
+for decision-diagram state-space methods.</p>
+<p>The net has three machine lines, one job class each, that take a part from a
+common pool, process it and return it, plus an assembly stage that consumes
+one finished part of every class at once. The reachable set grows steeply in
+the part count N while the number of levels stays fixed, which is the regime
+the aggregation is built for: <a href="#id19"><span class="problematic" id="id20">|S|</span></a> grows polynomially of degree 3R in N and
+sum_k <a href="#id21"><span class="problematic" id="id22">|M_k|</span></a> does not.</p>
+<p>– Input
+OPTIONS : struct, fields</p>
+<blockquote>
+<div><p>parts    - vector of part counts to sweep (default 1:5)
+maxstates- skip a row whose exact solve would exceed this many</p>
+<blockquote>
+<div><p>states (default 200000); the aggregation still runs</p>
+</div></blockquote>
+<p>verbose  - print the table as it is produced (default true)</p>
+</div></blockquote>
+<p>– Output
+OUT     : struct array, one entry per part count, with fields parts, nstates,</p>
+<blockquote>
+<div><p>levels, sumMk, compression, iters, t_reach, t_solve, noAggregation
+and, when the exact solve was run, t_exact and maxerr</p>
+</div></blockquote>
+<p>– Remarks
+The exact reference is the explicit generator assembled through MDD/index,
+which is why MAXSTATES gates it: the aggregation is the cheap side and the
+point of the benchmark is to watch the two diverge.</p>
+<p>See also: <a class="reference internal" href="#spn_mdd" title="spn_mdd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_mdd()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_bench_mcd" title="mdd_bench_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_bench_mcd()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="spn_rec_enabled">
+<span class="sig-name descname"><span class="pre">spn_rec_enabled</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">g</span></em>, <em class="sig-param"><span class="pre">mde</span></em>, <em class="sig-param"><span class="pre">nplacelevels</span></em><span class="sig-paren">)</span><a class="headerlink" href="#spn_rec_enabled" title="Link to this definition"></a></dt>
+<dd><p>EN = SPN_REC_ENABLED(MDDS, G_L, MDE, NPLACELEVELS)
+Enabling-degree distribution of one mode of a product-form stochastic Petri
+net, by the masked MDD-rec recursion.</p>
+<p>The enabling degree of a mode in marking m is</p>
+<blockquote>
+<div><p>e(m) = min_{l : I_l &gt; 0} floor(m_l / I_l),</p>
+</div></blockquote>
+<p>zero when any inhibitor threshold is met. P(e &gt;= k) is therefore the mass of
+the marking subset in which EVERY input level holds at least k*I_l tokens and
+no inhibitor fires, which is a per-level restriction and so exactly what
+MDD_REC_MASKED computes: the paper’s second modified recurrence is the same
+walk under a different mask, not a second algorithm.</p>
+<p>– Input
+MDDS         : MDD.toStruct of the reachable set built by SPN_MDD
+G_L          : 1 x K cell of per-level product-form factors
+MDE          : one entry of INFO.modes as returned by SPN_MDD
+NPLACELEVELS : how many leading levels are place levels
+– Output
+EN : struct with fields</p>
+<blockquote>
+<div><p>ge        - ge(k+1) is the mass of {e &gt;= k}; ge(1) is the whole set
+eq        - eq(k+1) is the mass of {e == k}, i.e. ge(k+1)-ge(k+2)
+maxDegree - the largest enabling degree the place bounds permit, E_j</p>
+</div></blockquote>
+<p>The masses are UNNORMALISED, as in the paper; divide by G from MDD_REC for
+probabilities. SPN_METRICS does that and turns them into the transition
+measures.</p>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 5.3.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC_MASKED</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_METRICS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_MDD</span></code>.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.snc.html" class="btn btn-neutral float-left" title="api.snc" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sum.html" class="btn btn-neutral float-right" title="api.sum" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

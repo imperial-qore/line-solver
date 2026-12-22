@@ -1,0 +1,19 @@
+<map id="line::lal::decl_detail::BuiltNetwork" name="line::lal::decl_detail::BuiltNetwork">
+<area shape="rect" id="Node000001" title="A network build plus the name maps the environment compiler needs." alt="" coords="104,363,253,403"/>
+<area shape="rect" id="Node000002" href="$classline_1_1qn_1_1Network.html" title=" " alt="" coords="19,232,163,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="114,282,168,361,163,364,109,285"/>
+<area shape="rect" id="Node000003" href="$classline_1_1qn_1_1Network.html" title="A queueing network under construction." alt="" coords="5,116,176,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="93,155,93,232,88,232,88,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="187,232,349,272"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="249,285,194,364,190,361,245,282"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="213,116,299,141"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="261,155,269,232,263,232,256,156"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="187,5,325,45"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="259,59,259,116,253,116,253,59"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="323,116,458,141"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="371,153,289,234,285,230,367,149"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="361,13,399,38"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="382,52,384,92,389,115,384,116,379,92,376,52"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="430,13,469,38"/>
+<area shape="poly" id="edge8_Node000007_Node000009" title=" " alt="" coords="443,52,422,93,404,117,400,114,418,91,438,50"/>
+</map>

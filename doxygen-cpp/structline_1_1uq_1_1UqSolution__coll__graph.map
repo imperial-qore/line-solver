@@ -1,0 +1,25 @@
+<map id="line::uq::UqSolution&lt; T &gt;" name="line::uq::UqSolution&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What solver_uq_run_analyzer returns." alt="" coords="915,258,1101,283"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="623,41,801,81"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="754,87,990,256,987,260,751,91"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="55,190,94,215"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="102,179,156,141,231,94,319,50,366,31,414,17,463,8,502,6,591,17,629,26,665,39,663,44,628,32,590,23,502,11,464,13,415,23,368,36,321,55,233,99,159,145,105,184"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="261,141,391,166"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="107,194,261,163,262,169,108,199"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="615,187,809,227"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="108,206,192,218,311,231,450,237,521,236,590,231,631,224,632,229,591,236,521,241,450,242,311,236,191,223,107,211"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="635,251,789,291"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="108,214,177,241,262,264,362,276,463,280,556,279,634,275,635,280,557,284,463,285,361,281,261,269,176,247,106,219"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="355,130,383,114,414,100,467,85,521,74,623,62,623,67,522,79,468,90,416,105,385,119,358,135"/>
+<area shape="poly" id="edge7_Node000005_Node000004" title=" " alt="" coords="404,148,494,150,591,161,629,171,665,184,663,189,628,176,590,167,494,155,404,153"/>
+<area shape="poly" id="edge10_Node000006_Node000004" title=" " alt="" coords="355,173,383,192,416,210,471,229,529,244,634,261,634,267,528,249,470,234,414,214,380,197,352,177"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="823,226,891,240,957,255,955,261,890,245,822,231"/>
+<area shape="poly" id="edge8_Node000001_Node000006" title=" " alt="" coords="803,268,915,268,915,273,803,273"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="283,365,369,390"/>
+<area shape="poly" id="edge11_Node000001_Node000007" title=" " alt="" coords="382,360,414,353,525,341,612,339,699,336,809,323,895,303,969,281,970,286,897,308,810,328,699,342,612,344,525,346,415,359,383,365"/>
+<area shape="rect" id="Node000009" href="$structline_1_1uq_1_1UqOptions.html" title="UQ.defaultOptions plus the stream the Monte Carlo design draws from." alt="" coords="639,386,785,411"/>
+<area shape="poly" id="edge14_Node000009_Node000007" title=" " alt="" coords="383,378,639,392,638,397,383,383"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,357,144,397"/>
+<area shape="poly" id="edge12_Node000007_Node000008" title=" " alt="" coords="158,375,282,375,282,380,158,380"/>
+<area shape="poly" id="edge13_Node000001_Node000009" title=" " alt="" coords="799,397,845,391,890,376,924,356,954,330,996,282,1000,285,957,333,927,360,892,381,846,396,800,403"/>
+</map>

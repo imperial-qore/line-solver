@@ -1,0 +1,16 @@
+<map id="line::AvgFJTable" name="line::AvgFJTable">
+<area shape="rect" id="Node000001" title="getAvgFJTable(): one row per (Fork/Join pair, class) with a nonzero metric, the fork&#45;join SECTION met..." alt="" coords="146,348,270,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="16,212,203,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="128,247,202,346,197,350,124,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="74,155,75,171,78,187,96,210,92,214,74,189,69,172,69,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="193,116,322,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="210,149,172,168,123,214,119,210,169,163,207,144"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="227,212,392,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="275,152,282,164,306,210,301,213,278,167,270,154"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="238,13,277,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="260,52,260,116,255,116,255,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="301,251,281,288,254,326,227,350,223,346,250,322,276,285,296,249"/>
+</map>

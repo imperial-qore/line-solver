@@ -1,0 +1,7 @@
+solvers.wrappers.LDES
+=====================
+
+.. mat:automodule:: solvers.wrappers.LDES
+   :members:
+   :undoc-members:
+   :show-inheritance:

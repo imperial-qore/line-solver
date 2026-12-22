@@ -1,0 +1,9 @@
+<map id="line::opt::ClassPriority" name="line::opt::ClassPriority">
+<area shape="rect" id="Node000001" title=" " alt="" coords="19,265,184,291"/>
+<area shape="rect" id="Node000002" href="$classline_1_1opt_1_1DecisionVariable.html" title=" " alt="" coords="5,191,197,216"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,230,104,265,99,265,99,230"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="58,95,145,120"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="104,134,104,190,99,190,99,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="32,5,171,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="104,59,104,94,99,94,99,59"/>
+</map>

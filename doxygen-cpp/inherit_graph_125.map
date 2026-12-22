@@ -1,0 +1,7 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$classline_1_1ctmc_1_1NetworkStruct.html" title="A network plus its refreshed NetworkStruct." alt="" coords="5,5,231,31"/>
+<area shape="rect" id="Node000001" href="$classline_1_1qn_1_1Layer.html" title="A layer network: everything a NetworkStruct holds, plus the LQN back&#45;mapping." alt="" coords="279,31,431,56"/>
+<area shape="poly" id="edge1_Node000000_Node000001" title=" " alt="" coords="245,29,278,33,278,38,244,34"/>
+<area shape="rect" id="Node000002" href="$classline_1_1qn_1_1NetworkStruct.html" title="A network plus its refreshed NetworkStruct." alt="" coords="13,55,223,80"/>
+<area shape="poly" id="edge2_Node000002_Node000001" title=" " alt="" coords="236,53,278,48,279,54,237,58"/>
+</map>

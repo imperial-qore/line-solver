@@ -1,0 +1,20 @@
+<map id="line::AvgTable" name="line::AvgTable">
+<area shape="rect" id="Node000001" title="getAvgTable, one row per (station, class) that carries a metric." alt="" coords="920,302,1032,327"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="567,175,753,201"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="767,191,843,200,874,206,897,215,923,234,944,257,971,300,966,303,939,261,919,238,895,220,873,212,842,205,767,196"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="283,125,369,150"/>
+<area shape="poly" id="edge8_Node000001_Node000003" title=" " alt="" coords="374,118,476,89,542,76,613,67,687,65,761,73,832,92,866,107,898,126,919,144,936,166,959,216,971,265,976,301,971,302,966,266,954,218,931,169,915,148,894,130,863,112,830,97,760,78,686,71,613,72,542,81,477,94,375,123"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="383,143,576,173,575,178,383,148"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,117,144,157"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="158,135,282,135,282,140,158,140"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="261,409,391,434"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="355,399,639,199,642,203,358,403"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="577,417,743,442"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="404,421,577,425,577,430,404,426"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="573,475,747,515"/>
+<area shape="poly" id="edge10_Node000008_Node000005" title=" " alt="" coords="356,440,384,457,415,471,495,488,572,494,572,499,494,493,414,476,381,462,353,444"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="55,409,94,434"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="108,419,261,419,261,424,108,424"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="712,443,753,453,801,457,850,454,873,447,895,438,923,414,945,383,960,352,969,327,974,329,965,354,949,386,927,418,897,442,875,452,850,459,801,463,753,458,711,449"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="761,511,796,512,830,508,864,500,895,484,913,469,929,449,952,404,965,360,971,327,976,328,970,362,957,406,933,452,917,472,897,489,866,505,831,514,796,517,761,516"/>
+</map>

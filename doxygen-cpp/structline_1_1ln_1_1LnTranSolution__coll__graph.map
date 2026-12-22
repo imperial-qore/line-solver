@@ -1,0 +1,19 @@
+<map id="line::ln::LnTranSolution" name="line::ln::LnTranSolution">
+<area shape="rect" id="Node000001" title="The layered transient: one block per layer, plus how it was produced." alt="" coords="219,493,388,519"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="150,383,289,423"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="246,432,296,492,292,495,242,435"/>
+<area shape="rect" id="Node000003" href="$structline_1_1ln_1_1LnTranLayer.html" title="One layer&#39;s block of the layered transient." alt="" coords="143,279,295,305"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="222,319,222,383,217,383,217,319"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="57,129,222,154"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="170,160,192,184,205,209,213,235,221,279,216,280,208,237,200,211,188,187,166,164"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="75,5,204,31"/>
+<area shape="poly" id="edge7_Node000002_Node000005" title=" " alt="" coords="116,42,75,80,35,131,20,159,10,188,9,218,18,247,32,270,49,292,90,329,135,359,176,380,173,385,132,363,87,333,45,296,28,273,13,249,4,219,5,188,15,157,30,128,71,76,112,38"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="142,44,142,129,137,129,137,44"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="246,121,457,161"/>
+<area shape="poly" id="edge6_Node000007_Node000005" title=" " alt="" coords="187,33,229,52,283,86,329,119,326,123,280,90,226,57,184,38"/>
+<area shape="poly" id="edge5_Node000003_Node000007" title=" " alt="" coords="327,174,232,281,228,278,323,170"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="335,390,421,415"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="363,428,314,495,310,492,359,425"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="319,272,458,312"/>
+<area shape="poly" id="edge9_Node000009_Node000010" title=" " alt="" coords="388,326,382,390,377,389,383,326"/>
+</map>

@@ -1,0 +1,15 @@
+<map id="line::mc::SccResult" name="line::mc::SccResult">
+<area shape="rect" id="Node000001" title=" " alt="" coords="772,59,917,85"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="467,6,653,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="667,31,749,45,797,57,796,62,747,51,666,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,59,291,85"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="281,53,314,45,392,33,466,24,467,29,392,38,315,51,282,58"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="485,59,635,85"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="304,69,485,69,485,75,304,75"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="473,117,647,157"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="258,90,285,105,315,117,395,133,473,137,472,143,394,138,314,123,283,110,255,95"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,59,44,85"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,69,161,69,161,75,58,75"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="648,69,772,69,772,75,648,75"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="660,117,747,97,802,82,803,87,749,103,661,122"/>
+</map>

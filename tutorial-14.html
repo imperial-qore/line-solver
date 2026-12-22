@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 14: Open Cluster" />
+	<meta name="keywords" content="LINE solver, tutorials, cluster, dispatching, queueing networks" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 14: Open Cluster - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html" selected="selected">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-13.html">&larr; Prev: Tutorial 13</a></span><span class="nav-next"><a href="tutorial-15.html">Next: Tutorial 15 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-14" class="tutorial-section">
+	<h2>Tutorial 14: Open Cluster</h2>
+	<p class="tutorial-subtitle">We model an open cluster: a single open class of jobs flows from a Source through a Router (the dispatcher) into one of <em>M</em>=3 parallel processor-sharing servers, after which it leaves the system through a Sink. We illustrate two equivalent ways of building this model: a one-liner factory (<code>Network.clusterPs</code>), and the more flexible <code>Cluster</code> builder, which we use to compare two dispatching policies on the same cluster.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut14_cluster_network.png" alt="Open Cluster Network Diagram" style="max-width: 420px; display: block; margin: 15px auto;">
+	</div>
+
+	<h3>Block 1: One-liner factory</h3>
+	<p>We start with the one-liner factory. The arrival rate is &lambda;&nbsp;=&nbsp;0.4 and each server has a mean service time of <em>D</em>&nbsp;=&nbsp;1, giving a per-server utilization of &lambda;/<em>M</em>&nbsp;&approx;&nbsp;0.133 under random dispatching.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">lambda = 0.4;
+D = ones(3,1);
+model = Network.clusterPs(lambda, D, RoutingStrategy.RAND);
+avgTable = MVA(model).getAvgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Matrix lambda = new Matrix("[0.4]");
+Matrix D = new Matrix("[1.0; 1.0; 1.0]");
+Network model = Network.clusterPs(lambda, D, RoutingStrategy.RAND);
+new MVA(model).getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+lam = [0.4]
+D = [[1.0], [1.0], [1.0]]
+model = Network.cluster_ps(lam, D, RoutingStrategy.RAND)
+print(MVA(model).get_avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// Network::cluster_ps is not part of the C++ port. Build the equivalent
+// Source -> three queues -> Sink network explicitly, as in Block 2 below.</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected MVA output (traffic split evenly across the three servers)</h4>
+		<pre>    Station    JobClass     QLen       Util      RespT     ResidT      ArvR       Tput
+    _______    ________    _______    _______    ______    _______    _______    _______
+    Source      Class1           0          0         0          0          0        0.4
+    Server1     Class1     0.15263    0.13333    1.1448    0.38158    0.13333    0.13333
+    Server2     Class1     0.15263    0.13333    1.1448    0.38158    0.13333    0.13333
+    Server3     Class1     0.15263    0.13333    1.1448    0.38158    0.13333    0.13333</pre>
+	</div>
+
+	<h3>Block 2: Cluster builder with multiserver queues</h3>
+	<p>We now switch to the chainable <code>Cluster</code> builder to introduce nonuniform multiserver queues, replacing PS with FCFS and giving Server&nbsp;1 two parallel cores (M/M/2, the others stay M/M/1):</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">cluster = Cluster().setNumStations(3).setArrivalRate(0.4).setServiceRate(1.0);
+cluster.setScheduling(SchedStrategy.FCFS);
+cluster.setStationServers([2; 1; 1]);   % Server1 = M/M/2, Server2/3 = M/M/1
+avgTableFcfs = MVA(cluster.build()).getAvgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Cluster cluster = new Cluster().setNumStations(3).setArrivalRate(0.4).setServiceRate(1.0)
+        .setScheduling(SchedStrategy.FCFS)
+        .setStationServers(new int[] {2, 1, 1});
+new MVA(cluster.build()).getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">cluster = (Cluster().set_num_stations(3).set_arrival_rate(0.4).set_service_rate(1.0)
+        .set_scheduling(SchedStrategy.FCFS)
+        .set_station_servers([2, 1, 1]))
+print(MVA(cluster.build()).get_avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">Network model("Cluster");
+Source source(model, "Source");
+Sink sink(model, "Sink");
+OpenClass cls(model, "Class1");
+source.set_arrival(cls, Exp(0.4));
+const std::vector&lt;double&gt; servers{2, 1, 1};
+Routing P;
+std::vector&lt;std::size_t&gt; queues(servers.size());
+for (std::size_t i = 0; i &lt; servers.size(); ++i) {
+    queues[i] = model.add_queue(
+        "Server" + std::to_string(i + 1), SchedStrategy::FCFS);
+    model.set_number_of_servers(queues[i], servers[i]);
+    model.set_service(queues[i], cls, Exp(1.0));
+    P.set(source, queues[i], 1.0 / double(servers.size()));
+    P.set(queues[i], sink, 1.0);
+}
+model.link(P);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h3>Block 3: Cross-check LDES and SSA on the FCFS cluster</h3>
+	<p>We then cross-check the same FCFS cluster under two simulators. <code>LDES</code> is the LINE discrete-event simulator: a native engine (<code>common/ldes</code>) with an SSJ-based Java fallback (<code>common/ldes.jar</code>), which MATLAB and Python run as a subprocess; <code>SSA</code> is the LINE native next-reaction-method stochastic simulator. Both produce statistically equivalent results on this open-class cluster and exercise the multiserver FCFS path.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">disp(LDES(cluster.build(), 'seed', 23000, 'samples', 20000).getAvgTable());
+disp(SSA(cluster.build(),  'seed', 23000, 'samples', 20000).getAvgTable());</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">new LDES(cluster.build(), "seed", 23000, "samples", 20000).getAvgTable().print();
+new SSA(cluster.build(),  "seed", 23000, "samples", 20000).getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">print(LDES(cluster.build(), seed=23000, samples=20000).get_avg_table())
+print(SSA(cluster.build(),  seed=23000, samples=20000).get_avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/solvers/ssa/ssa_dispatch.h"
+#include "line/solvers/wrappers/ldes/solver_ldes.h"
+
+ldes::LdesOptions ldesOptions;
+ldesOptions.seed = 23000;
+ldesOptions.samples = 20000;
+const ldes::LdesResult ldesResult =
+    ldes::solver_ldes(model.get_struct(), ldesOptions);
+
+ssa::SsaOptions options;
+options.seed = 23000;
+options.samples = 20000;
+const ssa::SsaSolution result =
+    ssa::solver_ssa(model.get_struct(), options);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<h3>Block 4: Compare dispatching policies</h3>
+	<p>Finally, we compare random and round-robin dispatching on a uniform PS cluster. Round-robin is non-product-form, so we drop to LDES with a small sample budget. The <code>compareDispatching</code> helper runs the same cluster under each policy and returns one result table per policy.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">cluster2 = Cluster().setNumStations(3).setArrivalRate(0.4).setServiceRate(1.0);
+cluster2.setScheduling(SchedStrategy.PS);
+solverFcn = @(m) LDES(m, 'seed', 23000, 'samples', 5000).getAvgTable();
+results = cluster2.compareDispatching(solverFcn, ...
+    [RoutingStrategy.RAND, RoutingStrategy.RROBIN]);
+
+keys_ = results.keys;
+for k = 1:numel(keys_)
+    fprintf('\n=== Dispatching: %s ===\n', keys_{k});
+    disp(results(keys_{k}));
+end</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Cluster cluster2 = new Cluster().setNumStations(3).setArrivalRate(0.4).setServiceRate(1.0)
+        .setScheduling(SchedStrategy.PS);
+Function&lt;Network, NetworkAvgTable&gt; solverFcn =
+        m -&gt; new LDES(m, "seed", 23000, "samples", 5000).getAvgTable();
+cluster2.compareDispatching(solverFcn,
+        RoutingStrategy.RAND, RoutingStrategy.RROBIN)
+     .forEach((policy, table) -&gt; {
+         System.out.println("=== Dispatching: " + policy + " ===");
+         table.print();
+     });</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">cluster2 = (Cluster().set_num_stations(3).set_arrival_rate(0.4).set_service_rate(1.0)
+         .set_scheduling(SchedStrategy.PS))
+solver_fcn = lambda m: LDES(m, seed=23000, samples=5000).get_avg_table()
+for policy in (RoutingStrategy.RAND, RoutingStrategy.RROBIN):
+    cluster2.set_dispatching(policy)
+    print(f"=== Dispatching: {policy} ===")
+    print(solver_fcn(cluster2.build()))</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// On a uniform cluster with an explicit dispatcher Router:
+for (const RoutingStrategy policy :
+     {RoutingStrategy::RAND, RoutingStrategy::RROBIN}) {
+    model.set_routing(dispatcher, cls, policy);
+    ldes::LdesOptions options;
+    options.seed = 23000;
+    options.samples = 5000;
+    const ldes::LdesResult result =
+        ldes::solver_ldes(model.get_struct(), options);
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<p>For this lightly loaded cluster both policies produce very similar response times; differences become visible only at higher utilization, where round-robin reduces variability across servers compared with the i.i.d.&nbsp;split produced by random dispatching.</p>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html" selected="selected">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-13.html">&larr; Prev: Tutorial 13</a></span><span class="nav-next"><a href="tutorial-15.html">Next: Tutorial 15 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<map id="include/line/api/qsys/qsys_mm11_retrial.h" name="include/line/api/qsys/qsys_mm11_retrial.h">
+<area shape="rect" id="Node000001" title="Joint stationary distribution of the M/M/1/1 retrial queue." alt="" coords="383,5,546,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="379,189,441,214"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="458,47,438,94,417,176,412,175,433,92,453,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="295,189,354,214"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="451,47,345,179,341,176,447,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="616,101,679,126"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="506,43,612,92,610,97,504,48"/>
+<area shape="rect" id="Node000005" href="$qsys__retrial__policy_8h.html" title="The retrial policy shared by the qsys retrial functions (MATLAB RetrialPolicy)." alt="" coords="703,93,842,133"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="533,43,693,87,692,92,532,48"/>
+<area shape="rect" id="Node000006" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="447,101,591,126"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="479,44,507,87,502,90,475,47"/>
+<area shape="rect" id="Node000011" href="$error_8h.html" title="The exception types the port throws." alt="" coords="182,101,299,126"/>
+<area shape="poly" id="edge12_Node000001_Node000011" title=" " alt="" coords="416,48,284,98,282,93,415,43"/>
+<area shape="poly" id="edge6_Node000006_Node000002" title=" " alt="" coords="506,128,437,182,434,178,503,124"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="494,129,364,185,362,181,492,124"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="639,181,794,221"/>
+<area shape="poly" id="edge8_Node000006_Node000007" title=" " alt="" coords="547,124,662,173,660,178,545,129"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="818,181,973,221"/>
+<area shape="poly" id="edge9_Node000006_Node000008" title=" " alt="" coords="570,123,805,177,804,182,569,129"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="997,181,1196,221"/>
+<area shape="poly" id="edge10_Node000006_Node000009" title=" " alt="" coords="568,123,605,131,709,147,792,156,984,179,983,184,792,161,709,152,604,136,567,129"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="466,181,615,221"/>
+<area shape="poly" id="edge11_Node000006_Node000010" title=" " alt="" coords="525,126,535,167,530,168,520,127"/>
+<area shape="poly" id="edge15_Node000011_Node000003" title=" " alt="" coords="254,124,305,176,301,180,250,128"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="5,189,76,214"/>
+<area shape="poly" id="edge13_Node000011_Node000012" title=" " alt="" coords="215,129,81,185,79,181,213,124"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="100,189,187,214"/>
+<area shape="poly" id="edge14_Node000011_Node000013" title=" " alt="" coords="229,128,169,181,165,177,226,124"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="211,189,271,214"/>
+<area shape="poly" id="edge16_Node000011_Node000014" title=" " alt="" coords="243,126,243,174,238,174,238,126"/>
+</map>

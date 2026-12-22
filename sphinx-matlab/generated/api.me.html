@@ -1,0 +1,742 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.me &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.moment" href="api.moment.html" />
+    <link rel="prev" title="api.mdd" href="api.mdd.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.me</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.me.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.mdd.html" class="btn btn-neutral float-left" title="api.mdd" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.moment.html" class="btn btn-neutral float-right" title="api.moment" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-me">
+<h1>api.me<a class="headerlink" href="#api-me" title="Link to this heading"></a></h1>
+<dl class="mat script" id="module-api.me">
+<dt class="sig sig-object mat" id="mexify_me">
+<span class="sig-name descname"><span class="pre">mexify_me</span></span><a class="headerlink" href="#mexify_me" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">me_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of Maximum Entropy
+(ME) queueing-network functions for improved performance.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_oqn">
+<span class="sig-name descname"><span class="pre">me_oqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">Ca0</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">insens</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_oqn" title="Link to this definition"></a></dt>
+<dd><p>ME_OQN Maximum Entropy algorithm for Open Queueing Networks</p>
+<p>Implements the ME algorithm from Kouvatsos (1994) “Entropy Maximisation
+and Queueing Network Models”, Section 3.2, with the GE/GE/c building
+block of Section 3.4 (eq. 3.9) and the GE/GE/inf building block.</p>
+<dl>
+<dt>INPUTS:</dt><dd><p>M       - Number of queues (stations)
+R       - Number of job classes
+lambda0 - External arrival rates [M x R matrix], lambda0(i,r) = lambda_oi,r
+Ca0     - External arrival scv [M x R matrix], Ca0(i,r) = Caoi,r
+mu      - Service rates [M x R matrix], mu(i,r) = mu_i,r
+Cs      - Service scv [M x R matrix], Cs(i,r) = Cs_i,r
+P       - Routing probability matrix [M x M x R], P(j,i,r) = p_ji,r</p>
+<blockquote>
+<div><p>(probability class r goes from queue j to queue i)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>c       - (optional) Servers per queue [M x 1 vector]; Inf marks an</dt><dd><p>infinite-server (IS) queue (default: ones(M,1))</p>
+</dd>
+<dt>insens  - (optional) Logical vector [M x 1]; true marks a station with</dt><dd><p>an insensitive scheduling discipline (PS, LCFS-PR), solved
+with the product-form mean queue length L_r = rho_r/(1-rho)
+instead of the FCFS GE formula (default: false(M,1))</p>
+</dd>
+<dt>options - (optional) struct with fields:</dt><dd><p>.tol     - convergence tolerance (default: 1e-6)
+.maxiter - maximum iterations (default: 1000)
+.verbose - print iteration info (default: false)</p>
+</dd>
+</dl>
+</dd>
+<dt>OUTPUTS:</dt><dd><p>L      - Mean queue lengths [M x R matrix]
+W      - Mean response times [M x R matrix], W = L ./ lambda
+Ca     - Arrival scv at each queue [M x R matrix]
+Cd     - Departure scv at each queue [M x R matrix]
+lambda - Total arrival rates [M x R matrix], inclusive of self-loop</p>
+<blockquote>
+<div><p>revisits (visit-based throughput)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>rho    - Utilizations [M x R matrix]: per-server utilization for finite</dt><dd><p>c, mean number of busy servers for IS queues</p>
+</dd>
+</dl>
+<p>iter   - Number of iterations until convergence</p>
+</dd>
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994. Equations (3.3), (3.6),
+(3.7), (3.9) and the multiclass GE/GE/1/FCFS mql of Section 3.1.1.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_mqn">
+<span class="sig-name descname"><span class="pre">me_mqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">openClasses</span></em>, <em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">Ca0</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">refstat</span></em>, <em class="sig-param"><span class="pre">insens</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_mqn" title="Link to this definition"></a></dt>
+<dd><p>ME_MQN Maximum Entropy algorithm for Mixed Queueing Networks</p>
+<p>Extension of the Kouvatsos (1994) Maximum Entropy Method to mixed
+open/closed multiclass networks. The 1994 survey notes that the closed
+two-stage treatment carries over to mixed networks (Section 2.3) but
+gives no algorithm; this implementation composes the open (Section 3.2)
+and closed (Section 3.3) ME algorithms by product-form-style
+conditioning:</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><p>the open classes are solved by the open GE-type fixed point on
+the station set, ignoring the closed classes;</p></li>
+<li><p>the closed classes are solved by the two-stage pseudo-open plus
+convolution algorithm on servers whose capacity is reduced by the
+open-class utilization, mu_c(i,r) = mu(i,r)*(1-rho_o(i));</p></li>
+<li><p>the open mean queue lengths are inflated by the closed occupancy,
+L_o(i,r) &lt;- L_o(i,r)*(1 + Lc(i)) at single-server stations.</p></li>
+</ol>
+</div></blockquote>
+<p>Steps 2-3 are exact in the BCMP product-form limit (exponential
+services, where they reduce to the classical mixed MVA treatment) and
+GE-type approximations otherwise. Only single-server and infinite-
+server stations are supported.</p>
+<dl>
+<dt>INPUTS:</dt><dd><p>M           - Number of queues (stations)
+R           - Number of job classes
+openClasses - Logical vector [1 x R], true for open classes
+lambda0     - External arrival rates [M x R], zero columns for closed
+Ca0         - External arrival scv [M x R]
+N           - Class populations [1 x R], Inf for open classes
+mu          - Service rates [M x R matrix]
+Cs          - Service scv [M x R matrix]
+P           - Routing probability matrix [M x M x R], P(j,i,r) = p_ji,r
+c           - (optional) Servers per queue [M x 1]; Inf marks an IS</p>
+<blockquote>
+<div><p>queue; finite values must be 1 (default: ones(M,1))</p>
+</div></blockquote>
+<p>refstat     - (optional) Reference station per closed class [1 x R]
+options     - (optional) struct with tol / maxiter / verbose fields</p>
+</dd>
+<dt>OUTPUTS:</dt><dd><p>L      - Mean queue lengths [M x R matrix]
+W      - Mean response times [M x R matrix], W = L ./ lambda
+Ca     - Arrival scv at each queue [M x R matrix]
+Cd     - Departure scv at each queue [M x R matrix]
+lambda - Throughputs at each queue [M x R matrix]
+rho    - Utilizations [M x R matrix]
+X      - Class throughputs [1 x R] (arrival rates for open classes,</p>
+<blockquote>
+<div><p>reference-station throughputs for closed classes)</p>
+</div></blockquote>
+<p>iter   - Total number of fixed-point iterations</p>
+</dd>
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994. Sections 3.2-3.3.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_oqn_blk">
+<span class="sig-name descname"><span class="pre">me_oqn_blk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">lambda0</span></em>, <em class="sig-param"><span class="pre">Ca0</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">blockrule</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_oqn_blk" title="Link to this definition"></a></dt>
+<dd><p>ME_OQN_BLK Maximum Entropy algorithm for single-class open queueing
+networks with finite buffers, loss and transfer blocking</p>
+<blockquote>
+<div><p>Extends ME_OQN to open networks in which a station has a finite buffer.
+Two per-station policies are supported:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>loss (blockrule = 0)  - a job that finds the destination full is</dt><dd><p>discarded. Each station is then a censored
+GE/GE/c/0;N queue, and the network is the ME
+decomposition of Kouvatsos (1994), Section 4.</p>
+</dd>
+</dl>
+<p>transfer blocking     - a job that completes service at station i and
+(blockrule = 1)         finds the destination j full is held in i’s</p>
+<blockquote>
+<div><p>server, which cannot serve anyone else until
+j has room (blocking after service, BAS).</p>
+</div></blockquote>
+</div></blockquote>
+<p>Transfer blocking is not work conserving, so a product-form
+approximation cannot be applied to the network as it stands. Following
+Tahilramani, Manjunath and Bose (1999) the network is first made work
+conserving by inserting a GE/GE/inf HOLDING NODE h_ij on every routing
+pair with p_ij &gt; 0 and a finite-buffer destination j. The holding node
+absorbs the blocked job, so station i’s server is released; the delay it
+introduces is the residual life of the minimum of the c_j service times
+in progress at j, inflated geometrically because the released job may
+find j full again. Station i’s own service time is inflated by the same
+blocking probability so that the jobs queued behind the blocked one
+still see the server as busy. The expanded network is work conserving
+and is solved node by node with the censored ME queue of ME_GEGECN,
+iterating over the blocking probabilities and the first two moments of
+the flows until they converge.</p>
+<dl>
+<dt>INPUTS:</dt><dd><p>M         - Number of stations
+lambda0   - External arrival rates [M x 1]
+Ca0       - External interarrival scv [M x 1] (&gt;= 1 where lambda0 &gt; 0)
+mu        - Service rates [M x 1]
+Cs        - Service scv [M x 1] (&gt;= 1 at every finite-buffer station)
+P         - Routing probabilities [M x M], P(i,j) = p_ij. Row sums</p>
+<blockquote>
+<div><p>below one send the residual flow out of the network</p>
+</div></blockquote>
+<p>c         - Servers per station [M x 1]; Inf marks an infinite server
+N         - Buffer capacity per station [M x 1] in jobs, in service</p>
+<blockquote>
+<div><p>included; Inf marks an unbounded buffer</p>
+</div></blockquote>
+<dl class="simple">
+<dt>blockrule - Policy at each finite-buffer station [M x 1]: 0 = loss,</dt><dd><p>1 = transfer blocking (BAS)</p>
+</dd>
+<dt>options   - (optional) struct with fields .tol (default 1e-6),</dt><dd><p>.maxiter (default 1000), .verbose (default false),
+.damping (default 0.5), applied to the blocking
+probabilities as in the relaxation scheme of the source</p>
+</dd>
+</dl>
+</dd>
+<dt>OUTPUTS:</dt><dd><dl class="simple">
+<dt>Q      - Mean number of jobs at each station [M x 1], including the</dt><dd><p>jobs held blocked in that station’s servers</p>
+</dd>
+</dl>
+<p>W      - Mean response time [M x 1], Q ./ T
+T      - Throughput (carried flow) [M x 1]
+U      - Utilization [M x 1], mean fraction of busy servers, the jobs</p>
+<blockquote>
+<div><p>held blocked counted as occupying their server</p>
+</div></blockquote>
+<p>Ca     - Interarrival scv of the offered flow at each station [M x 1]
+Cd     - Interdeparture scv at each station [M x 1]
+PBa    - Probability that an arrival at each station finds it full,</p>
+<blockquote>
+<div><p>averaged over the incoming streams [M x 1]</p>
+</div></blockquote>
+<dl class="simple">
+<dt>lambda - Offered arrival rate at each station [M x 1], attempts</dt><dd><p>included</p>
+</dd>
+</dl>
+<p>iter   - Number of iterations performed</p>
+</dd>
+<dt>References:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994, Section 4.
+H. Tahilramani, D. Manjunath, S.K. Bose, “Approximate analysis of open
+network of GE/GE/m/N queues with transfer blocking”, MASCOTS 1999,
+164-171.</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_gegecn">
+<span class="sig-name descname"><span class="pre">me_gegecn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">Ca</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">N</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_gegecn" title="Link to this definition"></a></dt>
+<dd><p>ME_GEGECN Censored GE/GE/c/K;N queue by entropy maximisation</p>
+<p>Maximum Entropy solution of the single-class censored FCFS GE/GE/c/K;N
+queue of Kouvatsos (1994), Section 4.1. The queue holds at most N jobs
+and never fewer than K; arrivals finding N jobs present are turned away
+and departures are not allowed from state K. For a queue embedded in an
+OPEN network K is always 0; positive K arises in closed networks, where
+it records the minimum occupancy forced by the remaining stations being
+full.</p>
+<p>The ME state probabilities subject to normalisation, the marginal
+utilisations u(l), the mean queue length excluding J jobs and the
+full-buffer probability coincide with the global balance solution</p>
+<blockquote>
+<div><p>p(n) = p(K) * G_n * x^h(n) * y^f(n),   n = K+1,…,N          (4.2)</p>
+</div></blockquote>
+<p>with G_n = prod_{l=K+1}^{m(n)} g(l), J = max(c,K+1),
+h(n) = max(0,n-J), f(n) = max(0,n-N+1), m(n) = max{K+1,min(c,n)}, and
+the Lagrangian coefficients g(l), x, y given in closed form by raw
+system data. The coefficients are invariant to N and K, so letting
+K -&gt; 0 and N -&gt; Inf recovers the stable GE/GE/c solution used by
+ME_OQN.</p>
+<dl>
+<dt>INPUTS:</dt><dd><dl class="simple">
+<dt>lambda - Arrival rate offered to the queue (attempts, including the</dt><dd><p>arrivals that are turned away)</p>
+</dd>
+<dt>Ca     - Squared coefficient of variation of the interarrival times</dt><dd><p>(Ca &gt;= 1: the GE distribution is defined for scv &gt;= 1)</p>
+</dd>
+</dl>
+<p>mu     - Service rate of one server
+Cs     - Squared coefficient of variation of the service times</p>
+<blockquote>
+<div><p>(Cs &gt;= 1)</p>
+</div></blockquote>
+<p>c      - Number of servers (c &gt;= 1, finite)
+K      - Minimum number of jobs in the queue (K &gt;= 0)
+N      - Buffer capacity in jobs, in service included (N &gt; K, finite)</p>
+</dd>
+<dt>OUTPUTS:</dt><dd><p>p  - Queue length distribution, p(idx) = Pr{n = K+idx-1}, idx = 1..N-K+1
+L  - Mean number of jobs in the queue, sum_n n*p(n)
+U  - Utilization, E[min(n,c)]/c (mean fraction of busy servers)
+PB - Probability that an arrival of the queue’s own aggregate stream</p>
+<blockquote>
+<div><p>finds the queue full, eq. (4.3)</p>
+</div></blockquote>
+<p>Lq - Mean number of jobs waiting, L - E[min(n,c)]</p>
+</dd>
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994, Section 4.1,
+equations (4.1)-(4.3).</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_gegecn_pb">
+<span class="sig-name descname"><span class="pre">me_gegecn_pb</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">Ca</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_gegecn_pb" title="Link to this definition"></a></dt>
+<dd><p>ME_GEGECN_PB Blocking probability seen by one arrival stream of a censored
+GE/GE/c/K;N queue</p>
+<blockquote>
+<div><p>Evaluates equation (4.3) of Kouvatsos (1994) on the ME queue length
+distribution P returned by ME_GEGECN. Because a GE arrival process is a
+batch (bulk) process, an arrival can be blocked while the queue holds
+fewer than N jobs: the term (1-tau)^(N-n) is the probability that the
+batch overflows the residual room, and the extra factor of the first sum
+accounts for the servers that are still idle. With a Poisson stream
+(Ca = 1, tau = 1) every term but n = N vanishes and PB reduces to the
+PASTA value p(N).</p>
+<p>The stream scv CA is a per-stream quantity, so the same node solution P
+yields a different blocking probability for each of the flows merging
+into the queue: the external arrivals, the flow from each upstream
+station, and the flow released by each holding node. That is exactly how
+PBe_j, PB^i_j and PB^{h_ij}_j are obtained in the transfer-blocking
+algorithm of Tahilramani, Manjunath and Bose (1999).</p>
+<dl>
+<dt>INPUTS:</dt><dd><p>p  - ME queue length distribution, p(idx) = Pr{n = K+idx-1}
+K  - Minimum number of jobs in the queue
+N  - Buffer capacity in jobs
+c  - Number of servers
+Cs - Squared coefficient of variation of the service times
+Ca - Squared coefficient of variation of the interarrival times OF THE</p>
+<blockquote>
+<div><p>STREAM whose blocking probability is requested</p>
+</div></blockquote>
+</dd>
+<dt>OUTPUT:</dt><dd><p>PB - Probability that an arrival of this stream finds the queue full</p>
+</dd>
+<dt>References:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994, equation (4.3).
+H. Tahilramani, D. Manjunath, S.K. Bose, “Approximate analysis of open
+network of GE/GE/m/N queues with transfer blocking”, MASCOTS 1999,
+164-171, equations (12) and (14).</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_cqn">
+<span class="sig-name descname"><span class="pre">me_cqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">refstat</span></em>, <em class="sig-param"><span class="pre">insens</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_cqn" title="Link to this definition"></a></dt>
+<dd><p>ME_CQN Maximum Entropy algorithm for Closed Queueing Networks</p>
+<p>Implements the two-stage ME algorithm from Kouvatsos (1994) “Entropy
+Maximisation and Queueing Network Models”, Section 3.3, for closed
+multiclass networks of G/G/1 and G/G/inf queues.</p>
+<p>Stage 1 solves a pseudo-open network (no external arrivals) subject to
+job flow conservation and the population constraints sum_i L(i,r)=N(r),
+using the GE-type fixed point of the open algorithm (Section 3.2).
+Stage 2 builds the ME product-form solution (3.8) from the Lagrangian
+coefficients of Stage 1, computes the normalising constant Z(N) by a
+multiclass convolution, and iterates the flow (work rate) equations
+until the class throughputs implied by the closed ME solution agree
+with those used to parametrise the building blocks.</p>
+<dl>
+<dt>INPUTS:</dt><dd><p>M       - Number of queues (stations)
+R       - Number of job classes
+N       - Class populations [1 x R]
+mu      - Service rates [M x R matrix]
+Cs      - Service scv [M x R matrix]
+P       - Routing probability matrix [M x M x R], P(j,i,r) = p_ji,r
+c       - (optional) Servers per queue [M x 1]; Inf marks an</p>
+<blockquote>
+<div><p>infinite-server (IS) queue; finite values must be 1
+(default: ones(M,1))</p>
+</div></blockquote>
+<dl class="simple">
+<dt>refstat - (optional) Reference station per class [1 x R] for visit</dt><dd><p>normalisation (default: first station visited by the class)</p>
+</dd>
+<dt>options - (optional) struct with fields:</dt><dd><p>.tol     - convergence tolerance (default: 1e-6)
+.maxiter - maximum iterations (default: 1000)
+.verbose - print iteration info (default: false)</p>
+</dd>
+</dl>
+</dd>
+<dt>OUTPUTS:</dt><dd><p>L      - Mean queue lengths [M x R matrix] (sum_i L(i,r) = N(r))
+W      - Mean response times [M x R matrix], W = L ./ lambda
+Ca     - Arrival scv at each queue [M x R matrix] (pseudo-open)
+Cd     - Departure scv at each queue [M x R matrix] (pseudo-open)
+lambda - Class throughputs at each queue [M x R], lambda(i,r)=X(r)*v(i,r)
+rho    - Utilizations [M x R matrix] from the closed ME solution</p>
+<blockquote>
+<div><p>(mean jobs in service for IS queues)</p>
+</div></blockquote>
+<p>X      - Class throughputs at the reference station [1 x R]
+iter   - Total number of fixed-point iterations</p>
+</dd>
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994. Section 3.3.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="me_gegec_mql">
+<span class="sig-name descname"><span class="pre">me_gegec_mql</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">Ca</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">Cs</span></em>, <em class="sig-param"><span class="pre">c</span></em><span class="sig-paren">)</span><a class="headerlink" href="#me_gegec_mql" title="Link to this definition"></a></dt>
+<dd><p>ME_GEGEC_MQL Mean queue length of a stable infinite-capacity GE/GE/c/FCFS queue</p>
+<p>Exact ME solution of Kouvatsos (1994), equation (3.9). Shared by the
+infinite-capacity branch of ME_OQN_BLK; ME_OQN carries a numerically
+identical local copy because it is compiled to a MEX file by MEXIFY.</p>
+<dl class="simple">
+<dt>INPUTS:</dt><dd><p>lambda - Arrival rate
+Ca     - Squared coefficient of variation of the interarrival times
+mu     - Service rate of one server
+Cs     - Squared coefficient of variation of the service times
+c      - Number of servers (finite, c &gt;= 1)</p>
+</dd>
+<dt>OUTPUT:</dt><dd><p>L      - Mean number of jobs in the queue</p>
+</dd>
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994, equation (3.9).</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.mdd.html" class="btn btn-neutral float-left" title="api.mdd" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.moment.html" class="btn btn-neutral float-right" title="api.moment" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

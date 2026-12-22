@@ -1,0 +1,9 @@
+<map id="line::reg::EncodeScalar&lt; T &gt;" name="line::reg::EncodeScalar&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,77,213,102"/>
+<area shape="rect" id="Node000002" href="$structline_1_1reg_1_1EncodeScalar_3_01Rational_01_4.html" title=" " alt="" coords="369,5,540,45"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="178,71,237,59,369,36,369,41,238,64,179,76"/>
+<area shape="rect" id="Node000003" href="$structline_1_1reg_1_1EncodeScalar_3_01Real_3_01D_01_4_01_4.html" title=" " alt="" coords="369,69,540,109"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="227,87,369,87,369,92,227,92"/>
+<area shape="rect" id="Node000004" href="$structline_1_1reg_1_1EncodeScalar_3_01double_01_4.html" title=" " alt="" coords="369,133,540,173"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="179,102,238,115,369,138,369,143,237,120,178,108"/>
+</map>

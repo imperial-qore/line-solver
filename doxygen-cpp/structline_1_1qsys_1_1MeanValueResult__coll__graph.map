@@ -1,0 +1,5 @@
+<map id="line::qsys::MeanValueResult&lt; T &gt;" name="line::qsys::MeanValueResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The four outputs [W, Wq, U, Q] of qsys_mxg1, qsys_mg1_vacation and qsys_mg1_breakdown." alt="" coords="5,161,248,187"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="107,5,146,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="129,44,129,161,124,161,124,44"/>
+</map>

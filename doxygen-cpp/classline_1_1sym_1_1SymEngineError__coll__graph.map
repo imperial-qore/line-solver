@@ -1,0 +1,9 @@
+<map id="line::sym::SymEngineError" name="line::sym::SymEngineError">
+<area shape="rect" id="Node000001" title="The symbolic backend is unreachable, or rejected the request." alt="" coords="5,225,200,251"/>
+<area shape="rect" id="Node000002" href="$classline_1_1ExternalError.html" title="A tool, binary, service or bridge LINE depends on is missing or failed: LINE:external:&lt;kind&gt;." alt="" coords="33,152,172,177"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,191,105,225,100,225,100,191"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Error.html" title="Base error for the multiprecision C++ port." alt="" coords="60,79,145,104"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="105,118,105,152,100,152,100,118"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="33,5,172,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="105,44,105,79,100,79,100,44"/>
+</map>

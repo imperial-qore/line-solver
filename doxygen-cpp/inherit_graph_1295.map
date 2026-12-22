@@ -1,0 +1,5 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$classline_1_1sym_1_1SymEngine.html" title="A computer algebra backend." alt="" coords="5,5,168,31"/>
+<area shape="rect" id="Node000001" href="$classline_1_1sym_1_1SageRestEngine.html" title="Client of the line&#45;sage&#45;rest service." alt="" coords="216,5,411,31"/>
+<area shape="poly" id="edge55_Node000000_Node000001" title=" " alt="" coords="182,15,216,15,216,21,182,21"/>
+</map>

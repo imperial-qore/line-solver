@@ -1,0 +1,16 @@
+<map id="line::mdd::MddClosedQnResult&lt; T &gt;" name="line::mdd::MddClosedQnResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Result of the MDD&#45;stored exact closed&#45;network solve." alt="" coords="46,407,306,432"/>
+<area shape="rect" id="Node000002" href="$classline_1_1mdd_1_1MDD.html" title="The diagram: insert / member / index / enumerate / cardinality." alt="" coords="5,311,128,336"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="86,345,122,381,156,404,153,409,118,385,83,349"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="87,247,262,287"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="178,301,179,406,173,406,172,301"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="185,101,314,127"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="174,135,156,152,147,175,149,200,156,224,166,245,161,248,151,226,143,201,142,174,151,149,171,131"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="272,197,411,223"/>
+<area shape="poly" id="edge7_Node000007_Node000004" title=" " alt="" coords="292,131,315,149,331,173,341,196,336,198,327,175,311,152,289,135"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="230,5,269,31"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="252,45,252,101,247,101,247,45"/>
+<area shape="rect" id="Node000006" href="$structline_1_1mdd_1_1MddStats.html" title="Storage description of the set held in an MDD." alt="" coords="259,311,411,336"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="305,345,197,409,194,404,302,341"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="342,236,338,311,333,310,337,236"/>
+</map>

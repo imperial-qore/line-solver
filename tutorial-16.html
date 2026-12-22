@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 16: A queueing Petri net" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing Petri net, QPN, queueing place, stochastic Petri net, LDES" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 16: A queueing Petri net - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html" selected="selected">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-15.html">&larr; Prev: Tutorial 15</a></span><span class="nav-next"><a href="tutorial-17.html">Next: Tutorial 17 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-16" class="tutorial-section">
+	<h2>Tutorial 16: A queueing Petri net</h2>
+	<p class="tutorial-subtitle">A queueing Petri net (QPN) augments an ordinary stochastic Petri net with queueing places. Instead of becoming available to the output transitions immediately upon deposit, a token enters a scheduling station embedded inside the place, is served under the scheduling strategy of that place, and only then moves to a depository from which the output transitions consume it. Queueing places let a single formalism capture both resource contention (the embedded queues) and synchronization and control flow (the transitions).</p>
+
+	<p>In LINE a Place becomes a queueing place as soon as a service process is assigned to a token color with setService; the scheduling strategy of the embedded queue is the optional third constructor argument. This tutorial models a finite population of N = 4 jobs alternating between a CPU and a think stage, each rendered as a queueing place. The CPU is a single-server FCFS queueing place with service rate 1.5; the think stage is an infinite-server queueing place with rate 0.5 (mean think time 2). Two immediate transitions move one token per firing between the places, so the token flow reproduces a machine-repairman (finite-population) model whose exact solution is available from SolverMVA on the equivalent Delay + Queue network.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut16_qpn_network.png" alt="Queueing Petri Net Diagram" style="max-width: 400px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">N = 4;
+model = Network('QueueingPetriNet');
+% Block 1: two queueing places (setService installs the embedded queue)
+cpu   = Place(model, 'CPU',   SchedStrategy.FCFS);  % single-server queue
+think = Place(model, 'Think', SchedStrategy.INF);   % infinite-server queue
+jobs  = ClosedClass(model, 'Jobs', N, think, 0);
+cpu.setService(jobs, Exp(1.5));    % embedded FCFS service, rate 1.5
+think.setService(jobs, Exp(0.5));  % embedded think time, mean 2
+% Block 2: two immediate transitions cycling one token per firing
+toCPU = Transition(model, 'toCPU');
+m1 = toCPU.addMode('m1', TimingStrategy.IMMEDIATE);
+toCPU.setEnablingConditions(m1, jobs, think, 1);
+toCPU.setFiringOutcome(m1, jobs, cpu, 1);
+toThink = Transition(model, 'toThink');
+m2 = toThink.addMode('m2', TimingStrategy.IMMEDIATE);
+toThink.setEnablingConditions(m2, jobs, cpu, 1);
+toThink.setFiringOutcome(m2, jobs, think, 1);
+% Block 3: topology and initial marking
+P = model.initRoutingMatrix();
+P.set(jobs, jobs, think, toCPU,   1.0);
+P.set(jobs, jobs, toCPU, cpu,     1.0);
+P.set(jobs, jobs, cpu,   toThink, 1.0);
+P.set(jobs, jobs, toThink, think, 1.0);
+model.link(P);
+think.setState(N);   % all tokens start in the think place
+cpu.setState(0);
+% Block 4: solution. Queueing places are simulated by LDES
+AvgTableLDES = SolverLDES(model, 'seed', 23000, 'samples', 2e5).avgTable()
+% Exact cross-check on the equivalent Delay + M/M/1 network
+ref = Network('ref');
+delay = Delay(ref, 'Think');
+queue = Queue(ref, 'CPU', SchedStrategy.FCFS);
+cc = ClosedClass(ref, 'Jobs', N, delay, 0);
+delay.setService(cc, Exp(0.5));
+queue.setService(cc, Exp(1.5));
+ref.link(Network.serialRouting(delay, queue));
+AvgTableMVA = SolverMVA(ref).avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">int N = 4;
+Network model = new Network("QueueingPetriNet");
+// Block 1: two queueing places (setService installs the embedded queue)
+Place cpu = new Place(model, "CPU", SchedStrategy.FCFS);    // single-server queue
+Place think = new Place(model, "Think", SchedStrategy.INF); // infinite-server queue
+ClosedClass jobs = new ClosedClass(model, "Jobs", N, think, 0);
+cpu.setService(jobs, new Exp(1.5));    // embedded FCFS service, rate 1.5
+think.setService(jobs, new Exp(0.5));  // embedded think time, mean 2
+// Block 2: two immediate transitions cycling one token per firing
+Transition toCPU = new Transition(model, "toCPU");
+Mode m1 = toCPU.addMode("m1", TimingStrategy.IMMEDIATE);
+toCPU.setEnablingConditions(m1, jobs, think, 1);
+toCPU.setFiringOutcome(m1, jobs, cpu, 1);
+Transition toThink = new Transition(model, "toThink");
+Mode m2 = toThink.addMode("m2", TimingStrategy.IMMEDIATE);
+toThink.setEnablingConditions(m2, jobs, cpu, 1);
+toThink.setFiringOutcome(m2, jobs, think, 1);
+// Block 3: topology and initial marking
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(jobs, jobs, think, toCPU, 1.0);
+P.set(jobs, jobs, toCPU, cpu, 1.0);
+P.set(jobs, jobs, cpu, toThink, 1.0);
+P.set(jobs, jobs, toThink, think, 1.0);
+model.link(P);
+think.setState(N);   // all tokens start in the think place
+cpu.setState(0);
+// Block 4: solution. Queueing places are simulated by LDES
+SolverLDES ldes = new SolverLDES(model, "seed", 23000);
+ldes.options.samples = 200000;
+ldes.avgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+N = 4
+model = Network('QueueingPetriNet')
+# Block 1: two queueing places (set_service installs the embedded queue)
+cpu = Place(model, 'CPU', SchedStrategy.FCFS)     # single-server queue
+think = Place(model, 'Think', SchedStrategy.INF)  # infinite-server queue
+jobs = ClosedClass(model, 'Jobs', N, think, 0)
+cpu.set_service(jobs, Exp(1.5))    # embedded FCFS service, rate 1.5
+think.set_service(jobs, Exp(0.5))  # embedded think time, mean 2
+# Block 2: two immediate transitions cycling one token per firing
+toCPU = Transition(model, 'toCPU')
+m1 = toCPU.addMode('m1', TimingStrategy.IMMEDIATE)
+toCPU.setEnablingConditions(m1, jobs, think, 1)
+toCPU.setFiringOutcome(m1, jobs, cpu, 1)
+toThink = Transition(model, 'toThink')
+m2 = toThink.addMode('m2', TimingStrategy.IMMEDIATE)
+toThink.setEnablingConditions(m2, jobs, cpu, 1)
+toThink.setFiringOutcome(m2, jobs, think, 1)
+# Block 3: topology and initial marking
+P = model.init_routing_matrix()
+P.set(jobs, jobs, think, toCPU, 1.0)
+P.set(jobs, jobs, toCPU, cpu, 1.0)
+P.set(jobs, jobs, cpu, toThink, 1.0)
+P.set(jobs, jobs, toThink, think, 1.0)
+model.link(P)
+think.set_state(N)   # all tokens start in the think place
+cpu.set_state(0)
+# Block 4: solution. Queueing places are simulated by LDES
+print(SolverLDES(model, seed=23000, samples=200000).avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;vector&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+const double N = 4.0;
+Network model("QueueingPetriNet");
+// Block 1: two queueing places (set_service installs the embedded queue)
+Place cpu(model, "CPU", SchedStrategy::FCFS);      // single-server queue
+Place think(model, "Think", SchedStrategy::INF);   // infinite-server queue
+ClosedClass jobs(model, "Jobs", N, think, 0);
+cpu.set_service(jobs, Exp(1.5));    // embedded FCFS service, rate 1.5
+think.set_service(jobs, Exp(0.5));  // embedded think time, mean 2
+// Block 2: two immediate transitions cycling one token per firing
+Transition toCPU(model, "toCPU");
+const std::size_t m1 = toCPU.add_mode("m1", TimingStrategy::IMMEDIATE);
+toCPU.set_enabling_conditions(m1, jobs, think, 1);
+toCPU.set_firing_outcome(m1, jobs, cpu, 1);
+Transition toThink(model, "toThink");
+const std::size_t m2 = toThink.add_mode("m2", TimingStrategy::IMMEDIATE);
+toThink.set_enabling_conditions(m2, jobs, cpu, 1);
+toThink.set_firing_outcome(m2, jobs, think, 1);
+// Block 3: topology and initial marking
+Routing P;
+P.set(jobs, jobs, think, toCPU, 1.0);
+P.set(jobs, jobs, toCPU, cpu, 1.0);
+P.set(jobs, jobs, cpu, toThink, 1.0);
+P.set(jobs, jobs, toThink, think, 1.0);
+model.link(P);
+think.set_initial_marking(std::vector&lt;double&gt;{N});  // all tokens start thinking
+cpu.set_initial_marking(std::vector&lt;double&gt;{0.0});
+// Block 4: solution. Queueing places are simulated by LDES
+SolverLDES(model, SolverOptions().set_seed(23000).set_samples(200000)).avg_table().print();
+// Exact cross-check on the equivalent Delay + M/M/1 network
+Network ref("ref");
+Delay delay(ref, "Think");
+Queue queue(ref, "CPU", SchedStrategy::FCFS);
+ClosedClass cc(ref, "Jobs", N, delay, 0);
+delay.set_service(cc, Exp(0.5));
+queue.set_service(cc, Exp(1.5));
+ref.link(ref.serial_routing({delay, queue}));
+SolverMVA(ref).avg_table().print();</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<p>The metric reported for a queueing place is its token count: the total marking summed over the tokens waiting, in service and in the depository. For the CPU place this equals the mean number in an M/M/1 queue and for the think place the mean number in service at the infinite-server stage. The LDES simulation of the QPN matches the exact finite-population result to within simulation error:</p>
+		<div class="code-block">
+		<pre><code class="language-none">AvgTableLDES =                      % SolverLDES simulation of the QPN
+    Station    JobClass     QLen      RespT     Tput
+     CPU         Jobs      1.6189    1.3626    1.1881
+     Think       Jobs      2.3811    2.0040    1.1881
+AvgTableMVA =                       % exact SolverMVA on Delay + M/M/1
+     Think       Jobs      2.3817    2.0000    1.1908
+     CPU         Jobs      1.6183    1.3590    1.1908</code></pre>
+		</div>
+		<p>Queueing places are simulated by the LDES solver, which supports the FCFS, LCFS, SIRO and INF embedded scheduling strategies (single- or multiserver) with exponential, deterministic, immediate and renewal phase-type service. Because a queueing place embeds a service station inside a place, it cannot be represented as a single node in JMT; a queueing-place model is rejected by SolverJMT and must be expanded into a place plus an adjacent queueing station to be simulated there.</p>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html" selected="selected">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-15.html">&larr; Prev: Tutorial 15</a></span><span class="nav-next"><a href="tutorial-17.html">Next: Tutorial 17 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

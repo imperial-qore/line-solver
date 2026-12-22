@@ -1,0 +1,7 @@
+lang.nodes
+==========
+
+.. mat:automodule:: lang.nodes
+   :members:
+   :undoc-members:
+   :show-inheritance:

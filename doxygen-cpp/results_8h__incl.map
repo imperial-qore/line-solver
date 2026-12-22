@@ -1,0 +1,17 @@
+<map id="include/line/opt/results.h" name="include/line/opt/results.h">
+<area shape="rect" id="Node000001" title="What an evaluation and a solve return." alt="" coords="197,5,380,31"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,79,68,104"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="249,33,82,80,81,75,247,28"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="93,79,151,104"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="263,33,163,76,161,71,261,28"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="175,79,226,104"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="276,33,227,72,224,68,273,29"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="250,79,327,104"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="291,31,291,65,286,65,286,31"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="351,79,426,104"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="306,29,363,68,360,73,303,33"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="450,79,509,104"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="320,28,437,72,436,77,318,33"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="533,79,596,104"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="334,28,520,76,519,81,332,33"/>
+</map>

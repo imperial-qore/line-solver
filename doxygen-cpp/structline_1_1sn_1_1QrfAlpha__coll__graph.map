@@ -1,0 +1,15 @@
+<map id="line::sn::QrfAlpha" name="line::sn::QrfAlpha">
+<area shape="rect" id="Node000001" title="The scaling, the utilization normalizer, and why they may not exist." alt="" coords="303,323,437,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="147,212,321,252"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="264,260,308,296,347,320,345,325,304,301,260,264"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="254,109,419,134"/>
+<area shape="poly" id="edge7_Node000001_Node000003" title=" " alt="" coords="349,146,354,165,368,255,372,322,367,323,362,256,349,166,343,148"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="310,144,284,167,248,214,244,210,280,163,307,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,135,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="63,44,53,91,54,117,63,140,82,163,106,183,132,198,160,209,158,214,130,203,103,187,78,167,58,143,49,118,48,91,58,43"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="114,33,307,106,305,111,112,38"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="453,219,540,245"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="473,255,386,325,383,320,470,251"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="443,101,582,141"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="510,156,501,219,496,218,505,155"/>
+</map>

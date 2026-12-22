@@ -1,0 +1,5 @@
+<map id="line::qsys::QsysResult&lt; T &gt;" name="line::qsys::QsysResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of the qsys family, mirroring MATLAB&#39;s [W,rhohat] and the JAR&#39;s Ret.qsys." alt="" coords="5,121,208,147"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="87,5,126,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="109,45,109,121,104,121,104,45"/>
+</map>

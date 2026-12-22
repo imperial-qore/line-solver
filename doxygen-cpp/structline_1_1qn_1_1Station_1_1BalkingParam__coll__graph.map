@@ -1,0 +1,12 @@
+<map id="line::qn::Station&lt; T &gt;::BalkingParam" name="line::qn::Station&lt; T &gt;::BalkingParam">
+<area shape="rect" id="Node000001" title="Per class; strategy == NONE is a class that declares no balking." alt="" coords="104,343,251,383"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="63,232,291,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="180,286,180,342,175,342,175,286"/>
+<area shape="rect" id="Node000003" href="$structline_1_1qn_1_1Station_1_1BalkingThreshold.html" title="One balking threshold: with min_jobs &lt;= n &lt;= max_jobs at the station, an arriving job of the class re..." alt="" coords="5,101,176,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="113,151,150,207,166,230,162,233,146,209,108,154"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="158,5,197,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="156,42,142,56,106,103,102,99,138,53,152,38"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="201,109,330,134"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="205,38,221,53,260,107,256,110,217,56,201,42"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="256,148,219,210,199,234,195,230,215,206,252,145"/>
+</map>

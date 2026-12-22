@@ -1,0 +1,16 @@
+<map id="line::lal::ActionTable" name="line::lal::ActionTable">
+<area shape="rect" id="Node000001" title=" " alt="" coords="44,311,197,336"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="139,200,278,240"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="185,253,133,312,129,309,181,249"/>
+<area shape="rect" id="Node000003" href="$structline_1_1lal_1_1ActionRow.html" title="One row of an action table: Action, Throughput." alt="" coords="114,101,261,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="195,139,207,199,202,200,190,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="84,5,171,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="144,41,182,100,178,103,140,44"/>
+<area shape="rect" id="Node000008" href="$structline_1_1lal_1_1TableAttrs.html" title="The attrs of a LAL result table." alt="" coords="5,151,148,176"/>
+<area shape="poly" id="edge7_Node000008_Node000004" title=" " alt="" coords="101,41,90,56,81,81,77,107,78,151,73,151,72,107,76,79,85,53,97,38"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="285,101,415,127"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="327,138,276,178,240,202,237,198,272,174,324,134"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="331,5,369,31"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="353,45,353,101,347,101,347,45"/>
+<area shape="poly" id="edge6_Node000001_Node000008" title=" " alt="" coords="82,189,91,239,118,310,113,312,86,241,77,190"/>
+</map>

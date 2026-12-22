@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver Project Statistics" />
+	<meta name="keywords" content="LINE solver statistics" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>LINE Solver - Project Statistics</title>
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<style>
+		.stats-grid {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+			gap: 20px;
+			margin: 30px 0;
+		}
+		.stat-card {
+			background: #fff;
+			border: 1px solid #ddd;
+			border-radius: 8px;
+			padding: 24px 20px;
+			text-align: center;
+			box-shadow: 0 2px 4px rgba(0,0,0,0.06);
+			transition: transform 0.2s, box-shadow 0.2s;
+		}
+		.stat-card:hover {
+			transform: translateY(-3px);
+			box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+		}
+		.stat-number {
+			font-size: 2.8em;
+			font-weight: 700;
+			color: #1d72b8;
+			line-height: 1.1;
+			margin-bottom: 6px;
+		}
+		.stat-label {
+			font-size: 0.95em;
+			color: #666;
+			font-weight: 500;
+		}
+		.section-divider {
+			border: 0;
+			border-top: 2px solid #e8e8e8;
+			margin: 40px 0;
+		}
+		.stats-table {
+			width: 100%;
+			border-collapse: collapse;
+			margin: 20px 0;
+			background: #fff;
+			border-radius: 6px;
+			overflow: hidden;
+			box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+		}
+		.stats-table th {
+			background-color: #1d72b8;
+			color: #fff;
+			padding: 12px 16px;
+			text-align: left;
+			font-weight: 600;
+			font-size: 0.95em;
+		}
+		.stats-table td {
+			padding: 10px 16px;
+			border-bottom: 1px solid #eee;
+			font-size: 0.93em;
+		}
+		.stats-table tr:last-child td {
+			border-bottom: none;
+		}
+		.stats-table tr:nth-child(even) {
+			background-color: #f9f9f9;
+		}
+		.stats-table tr:hover {
+			background-color: #f0f4f8;
+		}
+		.stats-table .row-total {
+			font-weight: 700;
+			background-color: #eaf1f9;
+		}
+		.stats-table td.num {
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+			font-family: 'Consolas', 'Monaco', monospace;
+		}
+		.feature-columns {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+			gap: 24px;
+			margin: 20px 0;
+		}
+		.feature-box {
+			background: #fff;
+			border: 1px solid #ddd;
+			border-radius: 6px;
+			padding: 20px;
+			box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+		}
+		.feature-box h3 {
+			color: #1d72b8;
+			margin-top: 0;
+			margin-bottom: 12px;
+			font-size: 1.05em;
+			border-bottom: 1px solid #eee;
+			padding-bottom: 8px;
+		}
+		.feature-box ul {
+			margin: 0;
+			padding-left: 18px;
+			line-height: 1.8;
+		}
+		.feature-box ul li {
+			color: #444;
+			font-size: 0.93em;
+		}
+		.badge {
+			display: inline-block;
+			padding: 2px 8px;
+			border-radius: 10px;
+			font-size: 0.78em;
+			font-weight: 600;
+			margin-left: 6px;
+			vertical-align: middle;
+		}
+		.badge-analytical { background: #e3f2fd; color: #1565c0; }
+		.badge-simulation { background: #e8f5e9; color: #2e7d32; }
+		.badge-meta { background: #fff3e0; color: #e65100; }
+		.badge-external { background: #f3e5f5; color: #7b1fa2; }
+		.category-count {
+			float: right;
+			background: #1d72b8;
+			color: #fff;
+			border-radius: 12px;
+			padding: 1px 10px;
+			font-size: 0.85em;
+			font-weight: 600;
+		}
+		h2 {
+			color: #1d72b8;
+			border-bottom: 2px solid #1d72b8;
+			padding-bottom: 8px;
+		}
+		.note {
+			background: #f8f9fa;
+			border-left: 3px solid #1d72b8;
+			padding: 12px 16px;
+			margin: 20px 0;
+			font-size: 0.92em;
+			color: #555;
+			border-radius: 0 4px 4px 0;
+		}
+	</style>
+</head>
+
+<body>
+
+<div id="wrap">
+
+<div id="header">
+<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+<h1><a href="index.html">LINE Solver</a></h1>
+<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li class="active"><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+
+<!-- ========== AT A GLANCE ========== -->
+<h2>At a Glance</h2>
+
+<div class="stats-grid">
+	<div class="stat-card">
+		<div class="stat-number">1.95M</div>
+		<div class="stat-label">Lines of Code</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">15</div>
+		<div class="stat-label">Solvers</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">44</div>
+		<div class="stat-label">Distributions</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">39</div>
+		<div class="stat-label">Scheduling Strategies</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">14</div>
+		<div class="stat-label">Node Types</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">35</div>
+		<div class="stat-label">Analyses</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">1296</div>
+		<div class="stat-label">Example Models</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-number">5</div>
+		<div class="stat-label">Languages</div>
+	</div>
+</div>
+
+<hr class="section-divider" />
+
+<!-- ========== CODEBASE SIZE ========== -->
+<h2>Codebase Size</h2>
+
+<table class="stats-table">
+	<tr>
+		<th>Codebase</th>
+		<th>Language</th>
+		<th style="text-align:right;">Source Files</th>
+		<th style="text-align:right;">Lines of Code</th>
+		<th>Status</th>
+	</tr>
+	<tr>
+		<td>MATLAB (<code>matlab/src/</code>)</td>
+		<td>MATLAB</td>
+		<td class="num">2,572</td>
+		<td class="num">373,677</td>
+		<td>Stable (reference)</td>
+	</tr>
+	<tr>
+		<td>Java (<code>jar/src/main/</code>)</td>
+		<td>Java 8+</td>
+		<td class="num">2,500</td>
+		<td class="num">664,818</td>
+		<td>Stable</td>
+	</tr>
+	<tr>
+		<td>Python Native (<code>python/line_solver/</code>)</td>
+		<td>Python</td>
+		<td class="num">862</td>
+		<td class="num">444,108</td>
+		<td>Stable</td>
+	</tr>
+	<tr>
+		<td>C++ (<code>cpp/include/</code>, <code>cpp/src/</code>)</td>
+		<td>C++17</td>
+		<td class="num">1,197</td>
+		<td class="num">461,771</td>
+		<td>Stable</td>
+	</tr>
+	<tr>
+		<td>R (<code>r/linesolver/</code>, <code>r/capi/</code>)</td>
+		<td>R, C API</td>
+		<td class="num">19</td>
+		<td class="num">5,604</td>
+		<td>Beta</td>
+	</tr>
+	<tr class="row-total">
+		<td>Total</td>
+		<td></td>
+		<td class="num">7,150</td>
+		<td class="num">1,949,978</td>
+		<td></td>
+	</tr>
+</table>
+
+<hr class="section-divider" />
+
+<!-- ========== SOLVERS ========== -->
+<h2>Solvers</h2>
+
+<table class="stats-table">
+	<tr>
+		<th>Solver</th>
+		<th>Full Name</th>
+		<th>Type</th>
+		<th>Method</th>
+	</tr>
+	<tr>
+		<td>AG</td>
+		<td>Agent-Based Solver</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>RCAT fixed point over per-station agents</td>
+	</tr>
+	<tr>
+		<td>AUTO</td>
+		<td>Automatic Solver Selection</td>
+		<td><span class="badge badge-meta">Meta</span></td>
+		<td>Selects best solver for a given model</td>
+	</tr>
+	<tr>
+		<td>BA</td>
+		<td>Bound Analysis</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>ABA, BJB, PB, GB, bound hierarchies, LP and network-calculus bounds</td>
+	</tr>
+	<tr>
+		<td>CTMC</td>
+		<td>Continuous-Time Markov Chain</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>State-space enumeration, MDD storage</td>
+	</tr>
+	<tr>
+		<td>ENV</td>
+		<td>Environment Solver</td>
+		<td><span class="badge badge-meta">Meta</span></td>
+		<td>Random environment stage integration</td>
+	</tr>
+	<tr>
+		<td>FLD</td>
+		<td>Fluid Analysis</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>ODE mean-field, DAE closures, Ko-Pender diffusion limit</td>
+	</tr>
+	<tr>
+		<td>JMT</td>
+		<td>Java Modelling Tools</td>
+		<td><span class="badge badge-external">External</span></td>
+		<td>Integration with JMT simulator</td>
+	</tr>
+	<tr>
+		<td>LDES</td>
+		<td>LINE discrete-event simulator</td>
+		<td><span class="badge badge-simulation">Simulation</span></td>
+		<td>Native C++ engine, with the SSJ-based Java engine as fallback</td>
+	</tr>
+	<tr>
+		<td>LN</td>
+		<td>Layered Network Solver</td>
+		<td><span class="badge badge-meta">Meta</span></td>
+		<td>Decomposition into submodels</td>
+	</tr>
+	<tr>
+		<td>LQNS</td>
+		<td>LQN Solver</td>
+		<td><span class="badge badge-external">External</span></td>
+		<td>Integration with LQNS analytical solver, and with the LQNS qnsolver on ordinary networks</td>
+	</tr>
+	<tr>
+		<td>MAM</td>
+		<td>Matrix Analytic Methods</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>QBD and ETAQA for PH/MAP/MMAP/BMAP queues, decomposition</td>
+	</tr>
+	<tr>
+		<td>MVA</td>
+		<td>Mean Value Analysis</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>Exact &amp; approximate MVA, linearizer, AMVA, QNA, robust queueing</td>
+	</tr>
+	<tr>
+		<td>NC</td>
+		<td>Normalizing Constant</td>
+		<td><span class="badge badge-analytical">Analytical</span></td>
+		<td>Convolution, CoMoM, logistic expansions, RGF, MCMC, perfect sampling (cftp) (47 methods)</td>
+	</tr>
+	<tr>
+		<td>SSA</td>
+		<td>Stochastic State-space Analysis</td>
+		<td><span class="badge badge-simulation">Simulation</span></td>
+		<td>Hashing-based state-space exploration</td>
+	</tr>
+	<tr>
+		<td>UQ</td>
+		<td>Uncertainty Quantification</td>
+		<td><span class="badge badge-meta">Meta</span></td>
+		<td>Prior expansion, prior-weighted means and intervals</td>
+	</tr>
+</table>
+
+<hr class="section-divider" />
+
+<!-- ========== MODEL FEATURES ========== -->
+<h2>Model Features</h2>
+
+<div class="feature-columns">
+
+	<div class="feature-box">
+		<h3>Node Types <span class="category-count">14</span></h3>
+		<ul>
+			<li>Source &amp; Sink</li>
+			<li>Queue</li>
+			<li>Delay</li>
+			<li>Fork &amp; Join</li>
+			<li>Router</li>
+			<li>Cache</li>
+			<li>ClassSwitch</li>
+			<li>Logger</li>
+			<li>Matching (FCFM)</li>
+			<li>Place &amp; Transition (SPN)</li>
+			<li>Finite Capacity Region</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Routing Strategies <span class="category-count">8</span></h3>
+		<ul>
+			<li>Probabilistic (PROB)</li>
+			<li>Random (RAND)</li>
+			<li>Round-Robin (RROBIN)</li>
+			<li>Weighted Round-Robin (WRROBIN)</li>
+			<li>Join Shortest Queue (JSQ)</li>
+			<li>Shortest of d queues, SQ(d)</li>
+			<li>State-dependent routing (SDR)</li>
+			<li>SPN Transition Firing</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Cache Replacement Policies <span class="category-count">7</span></h3>
+		<ul>
+			<li>Random Replacement (RR)</li>
+			<li>First In, First Out (FIFO)</li>
+			<li>Strict FIFO (SFIFO)</li>
+			<li>Least Recently Used (LRU)</li>
+			<li>Hierarchical LRU (h-LRU)</li>
+			<li>CLIMB</li>
+			<li>q-LRU</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Blocking &amp; Impatience <span class="category-count">6</span></h3>
+		<ul>
+			<li>Waiting Queue</li>
+			<li>Drop on Full</li>
+			<li>Blocking After Service (BAS)</li>
+			<li>Blocking Before Service (BBS)</li>
+			<li>Retrial orbits</li>
+			<li>Balking &amp; reneging</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Station Features</h3>
+		<ul>
+			<li>Multiserver</li>
+			<li>Heterogeneous server pools</li>
+			<li>Setup and delayoff times</li>
+			<li>Server breakdowns</li>
+			<li>Load-, class- and joint-dependent rates</li>
+			<li>Global dependence</li>
+			<li>Class priorities</li>
+			<li>Cyclic polling with switchover</li>
+			<li>Finite capacity regions</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Arrivals &amp; Workload</h3>
+		<ul>
+			<li>Open, closed and mixed classes</li>
+			<li>Self-looping classes</li>
+			<li>Batch arrivals</li>
+			<li>Marked arrivals (MMAP, MPH)</li>
+			<li>Time-inhomogeneous arrivals (NHPP, MAPt)</li>
+			<li>Trace-driven replay</li>
+			<li>Discrete-time models</li>
+			<li>Random environments</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Layered Constructs</h3>
+		<ul>
+			<li>Layered queueing networks (LQN)</li>
+			<li>Tasks, entries and activities</li>
+			<li>Processor and task replication</li>
+			<li>Layered cache-queueing models (LCQ)</li>
+			<li>Heterogeneous pools with class compatibility</li>
+			<li>Admission constraints on layers</li>
+			<li>Per-entry response-time distributions</li>
+			<li>Activity think time</li>
+		</ul>
+	</div>
+
+</div>
+
+<hr class="section-divider" />
+
+<!-- ========== SCHEDULING ========== -->
+<h2>Scheduling Strategies (39)</h2>
+
+<div class="feature-columns">
+
+	<div class="feature-box">
+		<h3>Order-Based</h3>
+		<ul>
+			<li>FCFS (First-Come-First-Served)</li>
+			<li>LCFS (Last-Come-First-Served)</li>
+			<li>SIRO (Service in Random Order)</li>
+			<li>INF (Infinite Server / Delay)</li>
+			<li>POLLING (cyclic, with switchover)</li>
+			<li>FCFM (First-Come-First-Matched)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Processor Sharing</h3>
+		<ul>
+			<li>PS (Processor Sharing)</li>
+			<li>DPS (Discriminatory PS)</li>
+			<li>GPS (Generalized PS)</li>
+			<li>PSPRIO (PS within priority levels)</li>
+			<li>DPSPRIO (DPS within priority levels)</li>
+			<li>GPSPRIO (GPS within priority levels)</li>
+			<li>LPS (Limited PS)</li>
+			<li>RR (Round Robin with time slice)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Size- &amp; Age-Based</h3>
+		<ul>
+			<li>SJF (Shortest Job First)</li>
+			<li>LJF (Longest Job First)</li>
+			<li>SEPT (Shortest Expected Processing Time)</li>
+			<li>LEPT (Longest Expected Processing Time)</li>
+			<li>SRPT (Shortest Remaining Processing Time)</li>
+			<li>LRPT (Longest Remaining Processing Time)</li>
+			<li>SETF (Shortest Elapsed Time First, also called SET)</li>
+			<li>PSJF (Preemptive SJF)</li>
+			<li>FB (Foreground-Background, also called Least Attained Service or LAS)</li>
+			<li>FSP (Fair Sojourn Protocol)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Priority &amp; Preemption</h3>
+		<ul>
+			<li>HOL (Head-of-Line priority, also called FCFSPRIO)</li>
+			<li>FCFSPR (FCFS with preemptive resume)</li>
+			<li>FCFSPI (FCFS with preemptive independent service)</li>
+			<li>FCFSPRPRIO (FCFS with preemptive-resume priority)</li>
+			<li>FCFSPIPRIO (FCFS with preemptive-independent priority)</li>
+			<li>LCFSPR (LCFS with preemptive resume)</li>
+			<li>LCFSPI (LCFS with preemptive independent service)</li>
+			<li>LCFSPRIO (LCFS within priority levels)</li>
+			<li>LCFSPRPRIO (LCFS with preemptive-resume priority)</li>
+			<li>LCFSPIPRIO (LCFS with preemptive-independent priority)</li>
+			<li>SRPTPRIO (SRPT within priorities)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Deadline &amp; Order-Independent</h3>
+		<ul>
+			<li>EDD (Earliest Due Date)</li>
+			<li>EDF (Earliest Deadline First)</li>
+			<li>PAS (Pass-and-Swap)</li>
+			<li>OI (Order-Independent queue)</li>
+		</ul>
+	</div>
+
+</div>
+
+<hr class="section-divider" />
+
+<!-- ========== DISTRIBUTIONS ========== -->
+<h2>Supported Distributions (44)</h2>
+
+<div class="feature-columns">
+
+	<div class="feature-box">
+		<h3>Continuous</h3>
+		<ul>
+			<li>Exponential (Exp)</li>
+			<li>Erlang</li>
+			<li>Hyperexponential (HyperExp)</li>
+			<li>Deterministic (Det)</li>
+			<li>Uniform</li>
+			<li>Gamma</li>
+			<li>Weibull</li>
+			<li>Pareto</li>
+			<li>Lognormal</li>
+			<li>Log-logistic (LogLogistic)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Phase-Type &amp; Markovian</h3>
+		<ul>
+			<li>PH (Phase-Type)</li>
+			<li>APH (Acyclic Phase-Type)</li>
+			<li>Coxian</li>
+			<li>Cox2 (two-phase Coxian)</li>
+			<li>ME (Matrix Exponential)</li>
+			<li>RAP (Rational Arrival)</li>
+			<li>MAP (Markovian Arrival Process)</li>
+			<li>MMPP (Markov-modulated Poisson process)</li>
+			<li>MMPP2 (two-state MMPP)</li>
+			<li>DMAP (discrete-time MAP)</li>
+			<li>BMAP (batch MAP)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Marked &amp; Time-Inhomogeneous</h3>
+		<ul>
+			<li>MMAP (marked MAP)</li>
+			<li>MPH (marked phase-type)</li>
+			<li>NHPP (nonhomogeneous Poisson)</li>
+			<li>NNPP (nonstationary non-Poisson)</li>
+			<li>MAPt (time-inhomogeneous MAP)</li>
+			<li>PHt (time-inhomogeneous PH)</li>
+			<li>MMAPt (time-inhomogeneous marked MAP)</li>
+			<li>MPHt (time-inhomogeneous marked phase-type)</li>
+			<li>BMMAPt (batch marked MAPt)</li>
+		</ul>
+	</div>
+
+	<div class="feature-box">
+		<h3>Discrete &amp; Special</h3>
+		<ul>
+			<li>Binomial</li>
+			<li>Bernoulli (single trial)</li>
+			<li>Geometric</li>
+			<li>Poisson</li>
+			<li>Discrete Uniform</li>
+			<li>Zipf (power-law)</li>
+			<li>Prior (uncertainty over model parameters or distributions)</li>
+			<li>DiscreteSampler (values with assigned probabilities)</li>
+			<li>Empirical CDF</li>
+			<li>Immediate (zero duration)</li>
+			<li>Disabled (no event)</li>
+			<li>Defective (probability mass at infinity)</li>
+			<li>MassAtOrigin (probability mass at zero)</li>
+			<li>Replayer (also called Trace)</li>
+		</ul>
+	</div>
+
+</div>
+
+<hr class="section-divider" />
+
+<!-- ========== EXAMPLES (section commented out) ==========
+<h2>Examples &amp; Tests</h2>
+
+<table class="stats-table">
+	<tr>
+		<th>Category</th>
+		<th style="text-align:right;">MATLAB</th>
+		<th style="text-align:right;">Python</th>
+		<th style="text-align:right;">C++</th>
+	</tr>
+	<tr>
+		<td>Basic models</td>
+		<td class="num">146</td>
+		<td class="num">146</td>
+		<td class="num">146</td>
+	</tr>
+	<tr>
+		<td>Advanced models</td>
+		<td class="num">94</td>
+		<td class="num">93</td>
+		<td class="num">91</td>
+	</tr>
+	<tr>
+		<td>Gallery models</td>
+		<td class="num">71</td>
+		<td class="num">71</td>
+		<td class="num">71</td>
+	</tr>
+	<tr>
+		<td>Gallery regression</td>
+		<td class="num">61</td>
+		<td class="num">61</td>
+		<td class="num">56</td>
+	</tr>
+	<tr>
+		<td>Inference</td>
+		<td class="num">17</td>
+		<td class="num">17</td>
+		<td class="num">17</td>
+	</tr>
+	<tr>
+		<td>Getting started</td>
+		<td class="num">19</td>
+		<td class="num">19</td>
+		<td class="num">19</td>
+	</tr>
+	<tr>
+		<td>Optimization</td>
+		<td class="num">10</td>
+		<td class="num">11</td>
+		<td class="num">11</td>
+	</tr>
+	<tr>
+		<td>Discrete time</td>
+		<td class="num">6</td>
+		<td class="num">6</td>
+		<td class="num">6</td>
+	</tr>
+	<tr>
+		<td>JSON interchange</td>
+		<td class="num">6</td>
+		<td class="num">6</td>
+		<td class="num">6</td>
+	</tr>
+	<tr>
+		<td>Solver usage</td>
+		<td class="num">3</td>
+		<td class="num">5</td>
+		<td class="num">5</td>
+	</tr>
+	<tr class="row-total">
+		<td>Total</td>
+		<td class="num">433</td>
+		<td class="num">435</td>
+		<td class="num">428</td>
+	</tr>
+</table>
+
+<hr class="section-divider" />
+-->
+
+<!-- ========== PERFORMANCE METRICS ========== -->
+<h2>Analyses &amp; Metrics</h2>
+
+<div class="feature-columns">
+	<div class="feature-box">
+		<h3>Mean Measures</h3>
+		<ul>
+			<li>Throughput (Tput)</li>
+			<li>Response Time (RespT)</li>
+			<li>Residence Time (ResidT)</li>
+			<li>Waiting Time (WaitT)</li>
+			<li>Queue Length (QLen)</li>
+			<li>Utilization (Util)</li>
+			<li>Arrival Rate (ArvR)</li>
+			<li>Drop and region-loss rates</li>
+			<li>Retrial Rate (RetrR)</li>
+			<li>Cache hit/miss and item metrics</li>
+			<li>System-wide and per-chain aggregates</li>
+		</ul>
+	</div>
+	<div class="feature-box">
+		<h3>Distributions &amp; Transient</h3>
+		<ul>
+			<li>Response-time CDF and percentiles</li>
+			<li>Passage-time CDF</li>
+			<li>Transient means and transient CDFs</li>
+			<li>State probabilities (joint, marginal, aggregate)</li>
+			<li>Simulated state samples</li>
+			<li>Markov reward measures</li>
+			<li>Busy periods of stations and subnetworks</li>
+			<li>Normalizing constants</li>
+			<li>Sensitivities and gradients</li>
+			<li>Bounds and prior-weighted intervals</li>
+			<li>Deadline and tardiness measures</li>
+		</ul>
+	</div>
+	<div class="feature-box">
+		<h3>Formats &amp; Interfaces</h3>
+		<ul>
+			<li>Input: LINE JSON, JMT <code>.jsimg</code>, LQN <code>.lqnx</code>, PNML, <code>.mat</code>, <code>.pkl</code></li>
+			<li>Output: readable tables, JSON, CSV, <code>.mat</code>, pickle</li>
+			<li><code>line-cli</code> (C++) and <code>LineCLI</code> (Java) command lines</li>
+			<li>MCP server with 20 tools</li>
+			<li>REST API with 21 routes, streaming jobs and Prometheus metrics</li>
+			<li>Symbolic backend via SageMath</li>
+			<li>Cross-backend dispatch (<code>lang</code> = matlab, java, python, cpp)</li>
+		</ul>
+	</div>
+</div>
+
+
+	<div class="back-link">
+		<a href="index.html">&larr; Back to Home</a>
+	</div>
+
+</div><!-- /content -->
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div><!-- /wrap -->
+
+</body>
+</html>

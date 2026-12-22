@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 17: A colored generalized stochastic Petri net" />
+	<meta name="keywords" content="LINE solver, tutorials, colored Petri net, generalized stochastic Petri net, GSPN, immediate transition, firing weight, inhibitor arc, CTMC, SSA" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 17: A colored generalized stochastic Petri net - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html" selected="selected">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-16.html">&larr; Prev: Tutorial 16</a></span><span class="nav-next"><a href="tutorial-18.html">Next: Tutorial 18 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-17" class="tutorial-section">
+	<h2>Tutorial 17: A colored generalized stochastic Petri net</h2>
+	<p class="tutorial-subtitle">A generalized stochastic Petri net (GSPN) admits two kinds of transition: timed ones, which fire after a random delay, and immediate ones, which fire as soon as they are enabled and consume no time at all. It becomes colored when the tokens carry a type. In LINE a token color is simply a job class, so a place holds one marking per color and a transition declares one mode per color it serves, with its own firing law, enabling arcs and inhibitor arcs.</p>
+
+	<p>This tutorial builds the smallest net that uses all of it. Two colors, Gold and Silver, two tokens of each, circulate between a Buffer place and a Server place. The immediate transition <code>admit</code> has one mode per color and moves a waiting token into the server; both of its modes carry inhibitor arcs on <em>both</em> colors, so a token is admitted only into an empty server and the server becomes a mutual-exclusion resource. When both colors are waiting, which here is always, the conflict is resolved by the firing weights: Gold carries weight 2 against 1 for Silver. The timed transition <code>serve</code> also has one mode per color and returns the token to the buffer at a color-dependent rate, 3 for Gold against 1.5 for Silver.</p>
+
+	<p>One ordering matters: every node is declared before any of it is parameterized. The enabling, inhibiting and firing matrices a mode carries are indexed by (node, class) and are sized against the node count of the model as it stands, so declaring a place after setting the conditions of a transition leaves those conditions a row short.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut17_cgspn_network.png" alt="Colored GSPN Diagram" style="max-width: 560px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">model = Network(&#x27;ColoredGSPN&#x27;);
+% Block 1: declare every node before parameterizing any of it -- the enabling,
+% inhibiting and firing matrices are indexed by (node, class)
+buf   = Place(model, &#x27;Buffer&#x27;);
+srv   = Place(model, &#x27;Server&#x27;);
+admit = Transition(model, &#x27;admit&#x27;);
+serve = Transition(model, &#x27;serve&#x27;);
+% Block 2: two token colors, both starting in the buffer
+gold   = ClosedClass(model, &#x27;Gold&#x27;,   2, buf, 0);
+silver = ClosedClass(model, &#x27;Silver&#x27;, 2, buf, 0);
+% Block 3: the immediate transition, one mode per color. The inhibitor arcs on
+% BOTH colors make the server exclusive; the weights set the color mix
+mg = admit.addMode(&#x27;gold&#x27;, TimingStrategy.IMMEDIATE);
+admit.setEnablingConditions(mg, gold, buf, 1);
+admit.setInhibitingConditions(mg, gold, srv, 1);
+admit.setInhibitingConditions(mg, silver, srv, 1);
+admit.setFiringOutcome(mg, gold, srv, 1);
+admit.setFiringWeights(mg, 2.0);
+ms = admit.addMode(&#x27;silver&#x27;, TimingStrategy.IMMEDIATE);
+admit.setEnablingConditions(ms, silver, buf, 1);
+admit.setInhibitingConditions(ms, gold, srv, 1);
+admit.setInhibitingConditions(ms, silver, srv, 1);
+admit.setFiringOutcome(ms, silver, srv, 1);
+admit.setFiringWeights(ms, 1.0);
+% Block 4: the timed transition, one mode per color, color-dependent rates
+sg = serve.addMode(&#x27;gold&#x27;, TimingStrategy.TIMED, Exp(3.0));
+serve.setEnablingConditions(sg, gold, srv, 1);
+serve.setFiringOutcome(sg, gold, buf, 1);
+ss = serve.addMode(&#x27;silver&#x27;, TimingStrategy.TIMED, Exp(1.5));
+serve.setEnablingConditions(ss, silver, srv, 1);
+serve.setFiringOutcome(ss, silver, buf, 1);
+% Block 5: topology and initial marking
+P = model.initRoutingMatrix();
+for c = {gold, silver}
+    P.set(c{1}, c{1}, buf,   admit, 1.0);
+    P.set(c{1}, c{1}, admit, srv,   1.0);
+    P.set(c{1}, c{1}, srv,   serve, 1.0);
+    P.set(c{1}, c{1}, serve, buf,   1.0);
+end
+model.link(P);
+buf.setState([2, 2]);
+srv.setState([0, 0]);
+% Block 6: exact solution, and a simulation cross-check
+AvgTableCTMC = SolverCTMC(model, &#x27;cutoff&#x27;, 4).avgTable()
+AvgTableSSA = SolverSSA(model, &#x27;seed&#x27;, 23000, &#x27;samples&#x27;, 2e5).avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Network model = new Network(&quot;ColoredGSPN&quot;);
+// Block 1: declare every node before parameterizing any of it -- the enabling,
+// inhibiting and firing matrices are indexed by (node, class)
+Place buf = new Place(model, &quot;Buffer&quot;);
+Place srv = new Place(model, &quot;Server&quot;);
+Transition admit = new Transition(model, &quot;admit&quot;);
+Transition serve = new Transition(model, &quot;serve&quot;);
+// Block 2: two token colors, both starting in the buffer
+ClosedClass gold = new ClosedClass(model, &quot;Gold&quot;, 2, buf, 0);
+ClosedClass silver = new ClosedClass(model, &quot;Silver&quot;, 2, buf, 0);
+// Block 3: the immediate transition, one mode per color. The inhibitor arcs on
+// BOTH colors make the server exclusive; the weights set the color mix
+Mode mg = admit.addMode(&quot;gold&quot;, TimingStrategy.IMMEDIATE);
+admit.setEnablingConditions(mg, gold, buf, 1);
+admit.setInhibitingConditions(mg, gold, srv, 1);
+admit.setInhibitingConditions(mg, silver, srv, 1);
+admit.setFiringOutcome(mg, gold, srv, 1);
+admit.setFiringWeights(mg, 2.0);
+Mode ms = admit.addMode(&quot;silver&quot;, TimingStrategy.IMMEDIATE);
+admit.setEnablingConditions(ms, silver, buf, 1);
+admit.setInhibitingConditions(ms, gold, srv, 1);
+admit.setInhibitingConditions(ms, silver, srv, 1);
+admit.setFiringOutcome(ms, silver, srv, 1);
+admit.setFiringWeights(ms, 1.0);
+// Block 4: the timed transition, one mode per color, color-dependent rates
+Mode sg = serve.addMode(&quot;gold&quot;, TimingStrategy.TIMED, new Exp(3.0));
+serve.setEnablingConditions(sg, gold, srv, 1);
+serve.setFiringOutcome(sg, gold, buf, 1);
+Mode ss = serve.addMode(&quot;silver&quot;, TimingStrategy.TIMED, new Exp(1.5));
+serve.setEnablingConditions(ss, silver, srv, 1);
+serve.setFiringOutcome(ss, silver, buf, 1);
+// Block 5: topology and initial marking
+RoutingMatrix P = model.initRoutingMatrix();
+for (JobClass c : new JobClass[]{gold, silver}) {
+    P.set(c, c, buf, admit, 1.0);
+    P.set(c, c, admit, srv, 1.0);
+    P.set(c, c, srv, serve, 1.0);
+    P.set(c, c, serve, buf, 1.0);
+}
+model.link(P);
+Matrix marking = new Matrix(1, 2);
+marking.set(0, 0, 2);
+marking.set(0, 1, 2);
+buf.setState(marking);
+srv.setState(new Matrix(1, 2));
+// Block 6: exact solution, and a simulation cross-check
+new CTMC(model, &quot;cutoff&quot;, 4).getAvgTable().print();
+new SSA(model, &quot;seed&quot;, 23000, &quot;samples&quot;, 200000).getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">model = Network(&#x27;ColoredGSPN&#x27;)
+# Block 1: declare every node before parameterizing any of it -- the enabling,
+# inhibiting and firing matrices are indexed by (node, class)
+buf = Place(model, &#x27;Buffer&#x27;)
+srv = Place(model, &#x27;Server&#x27;)
+admit = Transition(model, &#x27;admit&#x27;)
+serve = Transition(model, &#x27;serve&#x27;)
+# Block 2: two token colors, both starting in the buffer
+gold = ClosedClass(model, &#x27;Gold&#x27;, 2, buf, 0)
+silver = ClosedClass(model, &#x27;Silver&#x27;, 2, buf, 0)
+# Block 3: the immediate transition, one mode per color. The inhibitor arcs on
+# BOTH colors make the server exclusive; the weights set the color mix
+mg = admit.add_mode(&#x27;gold&#x27;, TimingStrategy.IMMEDIATE)
+admit.set_enabling_conditions(mg, gold, buf, 1)
+admit.set_inhibiting_conditions(mg, gold, srv, 1)
+admit.set_inhibiting_conditions(mg, silver, srv, 1)
+admit.set_firing_outcome(mg, gold, srv, 1)
+admit.set_firing_weights(mg, 2.0)
+ms = admit.add_mode(&#x27;silver&#x27;, TimingStrategy.IMMEDIATE)
+admit.set_enabling_conditions(ms, silver, buf, 1)
+admit.set_inhibiting_conditions(ms, gold, srv, 1)
+admit.set_inhibiting_conditions(ms, silver, srv, 1)
+admit.set_firing_outcome(ms, silver, srv, 1)
+admit.set_firing_weights(ms, 1.0)
+# Block 4: the timed transition, one mode per color, color-dependent rates
+sg = serve.add_mode(&#x27;gold&#x27;, TimingStrategy.TIMED, Exp(3.0))
+serve.set_enabling_conditions(sg, gold, srv, 1)
+serve.set_firing_outcome(sg, gold, buf, 1)
+ss = serve.add_mode(&#x27;silver&#x27;, TimingStrategy.TIMED, Exp(1.5))
+serve.set_enabling_conditions(ss, silver, srv, 1)
+serve.set_firing_outcome(ss, silver, buf, 1)
+# Block 5: topology and initial marking
+P = model.init_routing_matrix()
+for c in (gold, silver):
+    P.set(c, c, buf, admit, 1.0)
+    P.set(c, c, admit, srv, 1.0)
+    P.set(c, c, srv, serve, 1.0)
+    P.set(c, c, serve, buf, 1.0)
+model.link(P)
+buf.set_state([2, 2])
+srv.set_state([0, 0])
+# Block 6: exact solution, and a simulation cross-check
+print(SolverCTMC(model, cutoff=4).avg_table())
+print(SolverSSA(model, seed=23000, samples=200000).avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;vector&gt;
+#include &quot;line/lang/qn/network_builder.h&quot;
+#include &quot;line/lang/qn/nodes.h&quot;
+#include &quot;line/lang/distributions.h&quot;
+#include &quot;line/solvers/solver.h&quot;
+using namespace line;
+using namespace lang;
+
+Network model(&quot;ColoredGSPN&quot;);
+// Block 1: declare every node before parameterizing any of it -- the enabling,
+// inhibiting and firing matrices are indexed by (node, class)
+Place buf(model, &quot;Buffer&quot;);
+Place srv(model, &quot;Server&quot;);
+Transition admit(model, &quot;admit&quot;);
+Transition serve(model, &quot;serve&quot;);
+// Block 2: two token colors, both starting in the buffer
+ClosedClass gold(model, &quot;Gold&quot;, 2, buf, 0);
+ClosedClass silver(model, &quot;Silver&quot;, 2, buf, 0);
+// Block 3: the immediate transition, one mode per color. The inhibitor arcs on
+// BOTH colors make the server exclusive; the weights set the color mix
+const std::size_t mg = admit.add_mode(&quot;gold&quot;, TimingStrategy::IMMEDIATE);
+admit.set_enabling_conditions(mg, gold, buf, 1);
+admit.set_inhibiting_conditions(mg, gold, srv, 1);
+admit.set_inhibiting_conditions(mg, silver, srv, 1);
+admit.set_firing_outcome(mg, gold, srv, 1);
+admit.set_firing_weights(mg, 2.0);
+const std::size_t ms = admit.add_mode(&quot;silver&quot;, TimingStrategy::IMMEDIATE);
+admit.set_enabling_conditions(ms, silver, buf, 1);
+admit.set_inhibiting_conditions(ms, gold, srv, 1);
+admit.set_inhibiting_conditions(ms, silver, srv, 1);
+admit.set_firing_outcome(ms, silver, srv, 1);
+admit.set_firing_weights(ms, 1.0);
+// Block 4: the timed transition, one mode per color, color-dependent rates
+const std::size_t sg = serve.add_mode(&quot;gold&quot;, TimingStrategy::TIMED, Exp(3.0));
+serve.set_enabling_conditions(sg, gold, srv, 1);
+serve.set_firing_outcome(sg, gold, buf, 1);
+const std::size_t ss = serve.add_mode(&quot;silver&quot;, TimingStrategy::TIMED, Exp(1.5));
+serve.set_enabling_conditions(ss, silver, srv, 1);
+serve.set_firing_outcome(ss, silver, buf, 1);
+// Block 5: topology and initial marking
+Routing P;
+for (const ClosedClass* c : {&amp;gold, &amp;silver}) {
+    P.set(*c, *c, buf, admit, 1.0);
+    P.set(*c, *c, admit, srv, 1.0);
+    P.set(*c, *c, srv, serve, 1.0);
+    P.set(*c, *c, serve, buf, 1.0);
+}
+model.link(P);
+buf.set_initial_marking(std::vector&lt;double&gt;{2.0, 2.0});
+srv.set_initial_marking(std::vector&lt;double&gt;{0.0, 0.0});
+// Block 6: exact solution, and a simulation cross-check
+SolverCTMC(model, SolverOptions().set_cutoff(4)).avg_table().print();
+SolverSSA(model, SolverOptions().set_seed(23000).set_samples(200000)).avg_table().print();</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<p>The immediate transition is removed before the chain is solved: stochastic complementation eliminates the vanishing markings, here 136 of them, and leaves 8 tangible states that SolverCTMC solves exactly. The simulation reproduces them:</p>
+		<div class="code-block">
+		<pre><code class="language-none">AvgTableCTMC =                      % exact, by stochastic complementation
+    Station    JobClass    QLen    RespT      Tput
+    _______    ________    ____    _______    ____
+     Buffer     Gold        1.5          1     1.5
+     Buffer     Silver      1.5          2    0.75
+     Server     Gold        0.5    0.33333     1.5
+     Server     Silver      0.5    0.66667    0.75
+AvgTableSSA =                       % 2e5 samples, seed 23000
+     Buffer     Gold     1.5003     1.0007    1.4992
+     Buffer     Silver   1.4997     1.9987   0.75038
+     Server     Gold    0.49975    0.33333    1.4992
+     Server     Silver  0.50025    0.66667   0.75038</code></pre>
+		</div>
+		<p>Every number here can be checked by hand, which is the point of building the net this way. Admission costs no time, so the server is never idle and the two utilizations sum to one. Both colors always have a token waiting, so every admission is a weighted draw and the completions split in the ratio of the firing weights, twice as many Gold as Silver. The mean service time is therefore (2/3)(1/3) + (1/3)(2/3) = 4/9, so the two colors complete at 9/4 = 2.25 jobs per unit time in total, 1.5 Gold and 0.75 Silver, and each color holds the server half the time. What remains, 1.5 tokens of each color, is waiting in the buffer. Change one firing weight and the whole table moves with it: at equal weights the two colors complete at 1 each instead, and the buffer holds 1.667 Gold against 1.333 Silver.</p>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html" selected="selected">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-16.html">&larr; Prev: Tutorial 16</a></span><span class="nav-next"><a href="tutorial-18.html">Next: Tutorial 18 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

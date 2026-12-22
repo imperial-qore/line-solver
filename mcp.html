@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - MCP Integration for LLM-driven Queueing Analysis" />
+	<meta name="keywords" content="LINE solver, MCP, Model Context Protocol, Claude, LLM, queueing analysis" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>MCP Integration - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="css/line-solver.css" />
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+	<script type="module">
+		import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+		mermaid.initialize({ startOnLoad: true, securityLevel: 'strict' });
+	</script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			// Handle hash navigation for subsections
+			$('.sidebar-nav .submenu a[href^="#"]').click(function(e){
+				var hash = $(this).attr('href');
+				if (hash && $(hash).length) {
+					$('html, body').animate({
+						scrollTop: $(hash).offset().top - 20
+					}, 300);
+				}
+			});
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li class="active"><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="mcp-page">
+	<h2>MCP Integration</h2>
+
+	<p>LINE provides a Model Context Protocol (MCP) server that lets clients such as Claude build, solve, and analyze queueing models using LINE tools.</p>
+	<p>For example, you can ask: &ldquo;Analyze an M/M/1 queue with arrival rate 2 and service rate 5, then sweep the arrival rate from 0.5 to 4.5.&rdquo;</p>
+
+	<h3 id="setup">Setup</h3>
+
+	<p>Install the LINE Python package, which includes the MCP server and the <code>line-mcp</code> command:</p>
+	<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-bash">pip install line-solver</code></pre>
+	</div>
+
+	<p>The server speaks MCP over stdin and stdout and is meant to be launched by the MCP client, not run interactively. To install from source instead:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">git clone https://github.com/imperial-qore/line-solver.git
+cd line-solver/python
+pip install -e .</code></pre>
+	</div>
+
+	<h4>Claude Desktop Configuration</h4>
+	<p>Add the following to your <code>claude_desktop_config.json</code>:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-json">{
+  "mcpServers": {
+    "line-solver": {
+      "command": "line-mcp"
+    }
+  }
+}</code></pre>
+	</div>
+
+	<h4>Claude Code Configuration</h4>
+	<p>For Claude Code (CLI) the shortest route is the command line:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">claude mcp add line-solver -- line-mcp</code></pre>
+	</div>
+
+	<p>If <code>line-mcp</code> is not on the path Claude Code sees, as is usual after installing into a virtual environment, give its absolute path (for instance the one <code>which line-mcp</code> prints):</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">claude mcp add line-solver -s local -- [YOUR_PATH]/line-mcp/.venv/bin/line-mcp</code></pre>
+	</div>
+
+	<p><code>-s local</code> keeps the entry private to you in the current project, <code>-s user</code> makes it available in every project, and <code>-s project</code> shares it through a <code>.mcp.json</code> file at the project root:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-json">{
+  "mcpServers": {
+    "line-solver": {
+      "type": "stdio",
+      "command": "line-mcp"
+    }
+  }
+}</code></pre>
+	</div>
+
+	<p>Claude Code does <em>not</em> read <code>mcpServers</code> from <code>.claude/settings.json</code>, and ignores a server declared there without a warning. Run <code>claude mcp list</code> to confirm the server was picked up; a server from <code>.mcp.json</code> stays pending until approved once in an interactive session. From a source checkout without installing, use <code>"command": "python"</code> with <code>"args": ["/path/to/line-solver/python/mcp_server.py"]</code>.</p>
+
+	<h3 id="tools">Available Tools</h3>
+
+	<table class="format-table">
+	<tr><th>Tool</th><th>Description</th><th>Code Required</th></tr>
+	<tr><td><code>build_network</code></td><td>Build ANY network from a description: open, closed or mixed, many stations, many classes</td><td>No</td></tr>
+	<tr><td><code>build_topology</code></td><td>Build a multistation network from a demand matrix, with no routing</td><td>No</td></tr>
+	<tr><td><code>build_from_gallery</code></td><td>Build one of the 71 ready-made gallery models</td><td>No</td></tr>
+	<tr><td><code>list_gallery</code></td><td>The gallery catalogue, with the arguments of each model</td><td>No</td></tr>
+	<tr><td><code>convert_model</code></td><td>Convert a model to LINE json, JMT, PNML, .lqnx, LQNS SRVN or Python</td><td>No</td></tr>
+	<tr><td><code>sweep_model</code></td><td>Sweep any field of any model description</td><td>No</td></tr>
+	<tr><td><code>analyze_queue</code></td><td>Build and solve ONE station from arguments: open, closed or mixed</td><td>No</td></tr>
+	<tr><td><code>analyze_network</code></td><td>Build and solve a multistation network from a demand matrix</td><td>No</td></tr>
+	<tr><td><code>sweep_parameter</code></td><td>Sweep one parameter of a single station and collect metrics</td><td>No</td></tr>
+	<tr><td><code>solve_model_file</code></td><td>Solve a model document: the whole <code>line-cli</code> command line</td><td>No</td></tr>
+	<tr><td><code>find_solver</code></td><td>Which solvers and methods can analyze a model, and why not</td><td>No</td></tr>
+	<tr><td><code>list_solvers</code></td><td>The vocabulary: solvers, analyses, input and output formats</td><td>No</td></tr>
+	<tr><td><code>solve_line_model</code></td><td>Execute arbitrary LINE Python code (sandboxed)</td><td>Yes</td></tr>
+	<tr><td><code>compare_solvers</code></td><td>Run the same model with multiple solvers side-by-side</td><td>No</td></tr>
+	<tr><td><code>visualize_model</code></td><td>Generate a Mermaid diagram of a queueing network</td><td>No</td></tr>
+	<tr><td><code>list_examples</code></td><td>Browse available example models by category</td><td>No</td></tr>
+	<tr><td><code>get_example_code</code></td><td>Retrieve source code of a named example</td><td>No</td></tr>
+	<tr><td><code>check_install</code></td><td>Environment check: which optional backends are reachable</td><td>No</td></tr>
+	<tr><td><code>get_version</code></td><td>LINE version, interpreter and examples directory</td><td>No</td></tr>
+	<tr><td><code>clear_session</code></td><td>Remove a persistent code session</td><td>No</td></tr>
+	</table>
+
+	<h3 id="building">Building Models Without Code</h3>
+
+	<p>The analyze tools build a model and answer with its numbers. The builders below instead register one, reaching shapes no demand matrix expresses (explicit routing, fork/join, class switching), and return a <code>model_id</code> to pass to <code>solve_model_file</code>, <code>find_solver</code>, <code>visualize_model</code>, <code>compare_solvers</code> or <code>convert_model</code>.</p>
+
+	<p><code>build_network</code> takes stations, classes, service and routing, with open and closed classes freely mixed:</p>
+
+<pre><code class="language-python">build_network(
+  stations='[{"name":"Src","type":"Source"},'
+           '{"name":"Q1","type":"Queue","scheduling":"PS"},'
+           '{"name":"Q2","type":"Queue"},'
+           '{"name":"Snk","type":"Sink"},'
+           '{"name":"Think","type":"Delay"}]',
+  classes='[{"name":"web","type":"Open"},'
+          '{"name":"batch","type":"Closed","population":4,"refstation":"Think"}]',
+  service='{"Q1":{"web":"exp(4.0)","batch":"exp(2.0)"},'
+          '"Q2":{"web":"exp(3.0)","batch":"exp(2.5)"},'
+          '"Think":{"batch":"exp(0.5)"}}',
+  arrival='{"web":"exp(1.0)"}',
+  routing='[["Src","Q1","web",1.0],["Q1","Q2","web",1.0],["Q2","Snk","web",1.0],'
+          '["Think","Q1","batch",1.0],["Q1","Q2","batch",1.0],["Q2","Think","batch",1.0]]')</code></pre>
+
+	<p>A station may carry <code>scheduling</code>, <code>servers</code> and <code>capacity</code>; a Join also names the Fork it closes in <code>fork</code>, since nested fork-join pairs cannot be paired from the routing. A class may carry a <code>priority</code>. A routing hop is <code>[from, to, class, prob]</code>, or <code>[from, to, from_class, to_class, prob]</code> to switch class. <code>arrival</code> is keyed station &rarr; class &rarr; distribution, or by class alone when there is one Source.</p>
+
+	<p>Distributions are written <code>name(args)</code>, e.g. <code>exp(2.0)</code>, <code>erlang(3.0, 2)</code>, <code>hyperexp(0.5, 1.0, 4.0)</code>, <code>det(0.25)</code> or <code>replayer('trace.txt')</code>, and any distribution class LINE publishes is accepted. A bare number is refused, since a rate and a mean are not the same thing.</p>
+
+	<p><code>build_topology</code> skips routing entirely and takes a demand matrix, which is the textbook <em>(N, Z, D)</em> input:</p>
+
+<pre><code class="language-python">build_topology(kind="cluster_mixed", demands='[[0.4, 0.5], [0.3, 0.2]]',
+               population='[3]', think_time='[2.0]', arrival_rates='[1.0]',
+               scheduling="PS")</code></pre>
+
+	<p><code>kind</code> is <code>tandem</code> (open chain), <code>cyclic</code> (closed loop), <code>cluster</code> (open fan-out), <code>cluster_closed</code> or <code>cluster_mixed</code>. <code>population</code> and <code>think_time</code> are per closed class, <code>arrival_rates</code> per open class; <code>scheduling</code> (default PS) and <code>servers</code> also take per-station JSON lists.</p>
+
+	<p><code>list_gallery</code> catalogues the 71 ready-made models in <code>line_solver.gallery</code>, from fork-join and caches to layered networks, finite-capacity regions and random environments:</p>
+
+<pre><code class="language-python">list_gallery()
+build_from_gallery(name="cqn", params='{"M": 3}')</code></pre>
+
+	<p><code>sweep_model</code> varies any field of the arguments of any builder, named by a dotted path; give <code>values</code> as a range or, for a nonnumeric field, as a JSON list:</p>
+
+<pre><code class="language-python">sweep_model(param="population.0", values="2:20:2", builder="topology",
+            args='{"kind":"cyclic","demands":[[0.5],[0.2]],"population":[2]}')
+
+sweep_model(param="service.Q.c", values='["exp(2.0)", "exp(4.0)", "exp(8.0)"]',
+            builder="network", args='{...}')</code></pre>
+
+	<p><code>builder</code> is <code>network</code>, <code>topology</code> or <code>gallery</code>, and <code>args</code> holds its arguments as one JSON object. Each point is solved with <code>solver</code> (default <code>auto</code>) and reported under <code>analysis</code> (default <code>avg</code>).</p>
+
+	<p><code>convert_model</code> renders a model as LINE json, JMT <code>.jsimg</code>, PNML, layered <code>.lqnx</code>, layered LQNS SRVN text (<code>target="srvn"</code>) or a Python script. The json round-trips: passed back to <code>solve_model_file</code> as <code>content</code>, it solves identically.</p>
+
+<pre><code class="language-python">convert_model(target="json", model_id="m1")
+convert_model(target="python", model_id="m1", name="my_model")</code></pre>
+
+	<h3 id="modelfiles">Solving Model Files</h3>
+
+	<p><code>solve_model_file</code> is the <code>line-cli</code> surface: it reads a model <em>document</em>, picks a solver by method name and runs any analysis the library publishes, with no code.</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">solve_model_file(file="model.json", solver="mva", analysis="avg")
+solve_model_file(file="webapp.jsimg", solver="ctmc", analysis="prob", node=1, state="2")
+solve_model_file(file="database.lqnx", solver="ln", analysis="avg", output="json")
+solve_model_file(content=document_text, solver="nc", analysis="normconst")</code></pre>
+	</div>
+
+	<p>The model comes as <code>file</code> (a path), <code>content</code> (the document itself) or the <code>model_id</code> of a model built this session. Accepted formats are <code>json</code> (the LINE interchange format, for a Network, LayeredNetwork or Environment), <code>jsim</code>/<code>jsimg</code>/<code>jsimw</code> (JMT), <code>lqnx</code>/<code>xml</code> (layered), <code>pnml</code> (place/transition nets), and <code>mat</code>/<code>pkl</code> by path; the format is detected unless <code>input_format</code> states it.</p>
+
+	<p><code>analysis</code> takes one name or a comma-separated list, covering the average, system, stage, chain and node tables; cache, retrial, loss and deadline-miss tables; the normalizing constant and busy period; response- and passage-time distributions and percentiles; transient tables; state probabilities; sample paths; rewards; sensitivities; and the SolverUQ interval. Every numeric control of the command line is an argument, and other <code>SolverOptions</code> go in <code>options</code> as a JSON object. Targeted analyses take <code>node</code>, <code>state</code>, <code>class_idx</code>, <code>events</code>, <code>percentiles</code> or <code>reward_name</code>.</p>
+
+	<p>When it is not obvious which solver fits, <code>find_solver</code> reports one row per (solver, method) pair: whether it runs, whether it is exact, approximate, a bound or a simulation, and which measures it answers (<code>show_all=True</code> also lists the refused pairs and why). Its <code>Method</code> column can be passed straight to <code>solve_model_file</code>, and <code>list_solvers</code> prints the full vocabulary.</p>
+
+	<h3 id="quickstart">Quick-Start Examples</h3>
+	<p>These tools build, solve and discard a model in one call, with no code. They are not a reduced world: any distribution, any scheduling discipline, any number of open, closed or mixed classes, and the same <code>solver</code>, <code>method</code>, <code>analysis</code>, <code>seed</code>, <code>samples</code>, <code>cutoff</code>, <code>timespan</code> and <code>options</code> as <code>solve_model_file</code>. The default solver is <code>auto</code>, and the header names the one that ran.</p>
+
+	<h4>One Station</h4>
+	<p>Prompt: &ldquo;Analyze an M/M/1 queue with arrival rate 2 and service rate 5.&rdquo;</p>
+	<p>The LLM calls <code>analyze_queue(arrival_rate=2.0, service_rate=5.0)</code> and returns:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">Model: M/M/1
+  scheduling        = FCFS
+  servers (k)       = 1
+  class Class1      = open, arrival exp(2.0), service exp(5.0)
+  utilization (rho) = 0.400000
+  solver            = auto -&gt; MVA
+Station  JobClass     QLen  Util    RespT   ResidT  ArvR  Tput
+Queue    Class1    0.66667   0.4  0.33333  0.33333     2     2
+Source   Class1          0     0        0        0     0     2</code></pre>
+	</div>
+
+	<p>A class with an arrival is open and fed by a Source; a class with a population is closed and cycles through a Delay holding its think time. A closed system is therefore the same tool, given a population instead of an arrival:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python"># "10 users, 5 seconds think time, service rate 2":
+analyze_queue(population=10, think_time=5.0, service_rate=2.0)</code></pre>
+	</div>
+
+	<p>Several classes go in a JSON list, open and closed together, each with its own distribution:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">analyze_queue(
+  classes='[{"name":"web","arrival_rate":1.0,"service_rate":4.0},'
+          '{"name":"batch","population":4,"think_time":2.0,'
+          '"service":"erlang(2.0, 3)"}]',
+  scheduling="PS")</code></pre>
+	</div>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">Model: mixed queue, 2 classes, k=1
+  scheduling        = PS
+  servers (k)       = 1
+  class web         = open, arrival exp(1.0), service exp(4.0)
+  class batch       = closed, N=4, think exp(0.5), service erlang(2.0, 3)
+  utilization (rho) = 0.250000
+  solver            = auto -&gt; CTMC
+Station  JobClass     QLen     Util   RespT  ResidT     ArvR     Tput
+Queue    web        1.3379  0.24997   1.338   1.338  0.99988  0.99988
+Queue    batch      3.0153  0.73849  6.1247  6.1247  0.49233  0.49233
+Source   web             0        0       0       0        0  0.99988
+Think    batch     0.98465  0.98465       2       2  0.49233  0.49233</code></pre>
+	</div>
+
+	<h4>Several Stations</h4>
+	<p>Prompt: &ldquo;Eight jobs circulating between two stations with demands 0.5 and 0.3.&rdquo;</p>
+	<p><code>analyze_network</code> takes the textbook (N, Z, D) input, one demand per station and class, with <code>kind</code> supplying the routing as in <code>build_topology</code>.</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">analyze_network(kind="cyclic", demands="[[0.5],[0.3]]", population="[8]")</code></pre>
+	</div>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-bash">Model: cyclic(D=2x1)
+  kind           = cyclic
+  stations       = 2
+  classes        = 1
+  scheduling     = PS
+  population (N) = [8]
+  solver         = auto -&gt; MVA
+Station  JobClass    QLen     Util   RespT  ResidT    ArvR    Tput
+Queue1   Class1    6.5916  0.99321  3.3183  3.3183  1.9864  1.9864
+Queue2   Class1    1.4084  0.59593   0.709   0.709  1.9864  1.9864</code></pre>
+	</div>
+
+	<h4>Parameter Sweep</h4>
+	<p>Prompt: &ldquo;How does queue length change as arrival rate goes from 0.5 to 2.5 in steps of 0.5, with service rate 5?&rdquo;</p>
+	<p><code>sweep_parameter</code> varies one of <code>arrival_rate</code>, <code>service_rate</code>, <code>servers</code>, <code>population</code>, <code>think_time</code> or <code>queue_capacity</code> over the <code>analyze_queue</code> model, taking all its other arguments. Failed points are listed with their reason under the table.</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">sweep_parameter(param="arrival_rate", values="0.5:2.5:0.5", service_rate=5.0)</code></pre>
+	</div>
+
+	<h3 id="custom">Custom Models</h3>
+	<p>The <code>solve_line_model</code> tool executes arbitrary LINE Python code in a sandboxed environment with <code>from line_solver import *</code>, <code>numpy</code>, and <code>pandas</code> pre-loaded.</p>
+
+	<h4>Open Network</h4>
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">model = Network('M/M/1')
+source = Source(model, 'Source')
+queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+sink = Sink(model, 'Sink')
+
+oclass = OpenClass(model, 'Class1')
+source.setArrival(oclass, Exp(1.0))
+queue.setService(oclass, Exp(2.0))
+
+model.link(Network.serial_routing([source, queue, sink]))
+avg_table = MVA(model).avg_table()
+print(avg_table)</code></pre>
+	</div>
+
+	<h4>Closed Network</h4>
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">model = Network('ClosedQN')
+delay = Delay(model, 'Think')
+queue = Queue(model, 'Queue', SchedStrategy.PS)
+
+cclass = ClosedClass(model, 'Users', 5, delay)
+delay.setService(cclass, Exp(1.0))
+queue.setService(cclass, Exp(3.0))
+
+model.link(Network.serial_routing([delay, queue]))
+avg_table = MVA(model).avg_table()
+print(avg_table)</code></pre>
+	</div>
+
+	<h3 id="advanced">Advanced Tools</h3>
+
+	<h4>Solver Comparison</h4>
+	<p><code>compare_solvers</code> runs a model, given as code like the examples above, with several solvers (e.g. <code>solvers="MVA,NC,MAM"</code>) and compares the results side by side.</p>
+
+	<h4>Model Visualization</h4>
+	<p><code>visualize_model</code> generates a Mermaid diagram of the network topology, node types and classes:</p>
+
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-python">model = Network('WebApp')
+source = Source(model, 'Arrivals')
+lb = Queue(model, 'LoadBalancer', SchedStrategy.PS)
+app = Queue(model, 'AppServer', SchedStrategy.FCFS)
+sink = Sink(model, 'Departures')
+oclass = OpenClass(model, 'Requests')
+source.setArrival(oclass, Exp(5.0))
+lb.setService(oclass, Exp(100.0))
+app.setService(oclass, Exp(10.0))
+P = model.initRoutingMatrix()
+P.set(oclass, oclass, source, lb, 1.0)
+P.set(oclass, oclass, lb, app, 1.0)
+P.set(oclass, oclass, app, sink, 1.0)
+model.link(P)</code></pre>
+	</div>
+
+	<p>It returns Mermaid source, which GitHub, Notion, the Mermaid Live Editor and other tools render as:</p>
+
+	<pre class="mermaid">graph LR
+    N0(["Arrivals"])
+    N1["LoadBalancer"]
+    N2["AppServer"]
+    N3(["Departures"])
+    N0 --&gt; N1
+    N1 --&gt; N2
+    N2 --&gt; N3
+    style N1,N2 fill:#2196F3,color:#fff,stroke:#2196F3
+    style N3 fill:#F44336,color:#fff,stroke:#F44336
+    style N0 fill:#4CAF50,color:#fff,stroke:#4CAF50
+
+    %% Classes: Requests (open)</pre>
+
+	<p>Node shape shows node type: a stadium for a Source or Sink, a rectangle for a Queue or ClassSwitch, a rounded box for a Delay or Router, a hexagon for a Fork or Join, a cylinder for a Cache. Station labels add <code>(k=N)</code> for a multiserver or <code>(IS)</code> for an infinite server, and a trailing comment lists each class with <code>(open)</code> or <code>(N=...)</code>.</p>
+
+	<p>Routing is set per hop with <code>P.set(from_class, to_class, from_node, to_node, prob)</code>, or per class by assigning a node-by-node matrix to <code>P[jobclass, jobclass]</code>; <code>Network.serial_routing([...])</code> builds a plain chain. Node indexing such as <code>P[jobclass, src, dst] = p</code> raises <code>ValueError</code>.</p>
+
+	<h4>Example Gallery</h4>
+	<p><code>list_examples()</code> lists the built-in examples of LINE by category (open queues, closed networks, layered QN, fork-join, caches, random environments), and <code>get_example_code("gallery_mm1")</code> retrieves the source of one.</p>
+
+	<h3 id="solvers">Solver Guide</h3>
+
+	<table class="solver-table">
+	<tr><th>Solver</th><th>Best For</th></tr>
+	<tr><td>MVA</td><td>Product-form networks with exponential service (fast, exact)</td></tr>
+	<tr><td>NC</td><td>Closed networks needing exact normalizing-constant analysis</td></tr>
+	<tr><td>CTMC</td><td>Small state-space models; supports non-product-form features</td></tr>
+	<tr><td>MAM</td><td>Phase-type / MAP service distributions (matrix analytic)</td></tr>
+	<tr><td>SSA</td><td>Stochastic simulation; works for any supported model</td></tr>
+	<tr><td>FLD</td><td>Fluid / ODE approximation for transient and large models</td></tr>
+	<tr><td>LDES</td><td>the native LINE discrete-event engine; the widest feature set in simulation</td></tr>
+	<tr><td>JMT</td><td>Simulation through Java Modelling Tools (needs a Java runtime)</td></tr>
+	<tr><td>LN</td><td>Layered queueing networks, with the per-layer engine named as <code>ln.mva</code>, <code>ln.nc</code> or <code>ln.comom</code></td></tr>
+	<tr><td>LQNS</td><td>Layered models through the external <code>lqns</code>/<code>lqsim</code> binaries; on a flat Network, <code>lqns.qns</code> (or <code>lqns.qns.&lt;variant&gt;</code>, e.g. <code>lqns.qns.conway</code>) runs the <code>qnsolver</code> binary</td></tr>
+	<tr><td>ENV</td><td>Models in a random environment; <code>stage_solver</code> names the engine run at each stage</td></tr>
+	<tr><td>UQ</td><td>Uncertainty quantification and the <code>interval</code> analysis; <code>uq_solver</code> names the engine run at each design point</td></tr>
+	<tr><td>AG</td><td>Agent-based (RCAT) analysis</td></tr>
+	<tr><td>BA</td><td>Bounding analysis: asymptotic, balanced-job and LP bounds</td></tr>
+	<tr><td>AUTO</td><td>Picks for you, as do the names <code>line</code>, <code>sim</code>, <code>exact</code>, <code>fast</code> and <code>accurate</code></td></tr>
+	</table>
+
+	<p><code>solve_model_file</code>, <code>sweep_model</code>, <code>analyze_queue</code>, <code>analyze_network</code> and <code>sweep_parameter</code> accept every name in the table, plus <code>solver.method</code>, and <code>find_solver</code> reports which of them can analyze a given model. <code>compare_solvers</code> takes only MVA, CTMC, NC, SSA, FLD and MAM.</p>
+
+	<h3 id="output">Output Formats</h3>
+
+	<p>Most tools accept a <code>format</code> parameter:</p>
+	<ul>
+		<li><code>text</code> (default): a human-readable table with a model summary header</li>
+		<li><code>json</code>: structured JSON with <code>metadata</code> and <code>results</code> keys</li>
+	</ul>
+
+	<p><code>compare_solvers</code>, <code>visualize_model</code>, <code>list_examples</code>, <code>get_example_code</code> and <code>clear_session</code> have no <code>format</code> and answer with their single rendering. <code>solve_model_file</code> takes <code>output</code> instead: <code>readable</code> (the default), <code>json</code>, <code>csv</code>, or <code>pickle</code> and <code>mat</code> written to <code>output_file</code>. In <code>json</code> mode an error (rejected input, unstable system, solver failure) also comes back as JSON, <code>{"error": "..."}</code>, so a caller that parses the reply reads the reason.</p>
+
+	<h4>JSON Output Example</h4>
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-json">{
+  "results": [
+    {
+      "Station": "Source",
+      "JobClass": "Class1",
+      "QLen": 0.0,
+      "Util": 0.0,
+      "RespT": 0.0,
+      "ResidT": 0.0,
+      "ArvR": 0.0,
+      "Tput": 2.0
+    },
+    {
+      "Station": "Queue",
+      "JobClass": "Class1",
+      "QLen": 0.6666666666666666,
+      "Util": 0.4,
+      "RespT": 0.3333333333333333,
+      "ResidT": 0.3333333333333333,
+      "ArvR": 2.0,
+      "Tput": 2.0
+    }
+  ],
+  "metadata": {
+    "model": "M/M/1",
+    "arrival_rate": 2.0,
+    "service_rate": 5.0,
+    "servers": 1,
+    "utilization": 0.4,
+    "solver": "MVA"
+  }
+}</code></pre>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html">&larr; Back to Home</a>
+	</div>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

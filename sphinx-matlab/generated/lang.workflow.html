@@ -1,0 +1,886 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lang.workflow &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.aoi" href="api.aoi.html" />
+    <link rel="prev" title="lang.sections" href="lang.sections.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">lang.workflow</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/lang.workflow.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.sections.html" class="btn btn-neutral float-left" title="lang.sections" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.aoi.html" class="btn btn-neutral float-right" title="api.aoi" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="lang-workflow">
+<h1>lang.workflow<a class="headerlink" href="#lang-workflow" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-lang.workflow">
+<dt class="sig sig-object mat" id="Workflow">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Workflow</span></span><a class="headerlink" href="#Workflow" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#Model" title="Model"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Model</span></code></a></p>
+<p>Workflow - A computational workflow that can be converted to a PH distribution.</p>
+<p>Workflow allows declaring computational workflows using the same
+activity graph syntax as LayeredNetwork. The workflow can then be
+converted to an equivalent phase-type (PH) distribution via explicit
+CTMC construction.</p>
+<dl class="simple">
+<dt>Supported precedence patterns:</dt><dd><ul class="simple">
+<li><p>Serial: Sequential execution</p></li>
+<li><p>AndFork/AndJoin: Parallel execution with synchronization. A join
+with quorum K of N branches (a partial join) releases its successor
+when the K-th branch completes, so its law is the K-th order
+statistic of the branch completion times; the N-K stragglers
+still run but delay nothing downstream</p></li>
+<li><p>OrFork/OrJoin: Probabilistic branching</p></li>
+<li><p>Loop: Geometric repetition, with the same semantics as the
+LayeredNetwork POST_LOOP precedence: the loop body is executed a
+geometric number of times of mean COUNT when COUNT&gt;=1, and is
+executed at most once, with probability COUNT, when COUNT&lt;1</p></li>
+</ul>
+</dd>
+</dl>
+<p>A workflow whose precedence graph is series-parallel is reduced exactly,
+by recursive composition of the series-parallel tree; the reduction
+handles arbitrary nesting (a fork inside a loop, a branch of a fork that
+is itself a fork-join). Graphs that are not series-parallel fall back to
+the block-based composition, which is a heuristic.</p>
+<p>Activities model both local computation and, when the workflow stands for
+an LQN entry, a synchronous call: the call is an activity whose host
+demand is the fitted call-response law. Asynchronous calls contribute no
+time and are simply omitted by the builder.</p>
+<p class="rubric">Example</p>
+<p>wf = Workflow(‘myWorkflow’);
+A = wf.addActivity(‘A’, Exp.fitMean(1.0));
+B = wf.addActivity(‘B’, Exp.fitMean(2.0));
+wf.addPrecedence(Workflow.Serial(A, B));
+ph = wf.toPH();</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.Workflow">
+<span class="sig-name descname"><span class="pre">Workflow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.Workflow" title="Link to this definition"></a></dt>
+<dd><p>WORKFLOW Create a new Workflow instance</p>
+<p>SELF = WORKFLOW(NAME)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>name - Name for the workflow</strong></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Workflow.activities">
+<span class="sig-name descname"><span class="pre">activities</span></span><a class="headerlink" href="#Workflow.activities" title="Link to this definition"></a></dt>
+<dd><p>Cell array of WorkflowActivity objects</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Workflow.activityMap">
+<span class="sig-name descname"><span class="pre">activityMap</span></span><a class="headerlink" href="#Workflow.activityMap" title="Link to this definition"></a></dt>
+<dd><p>Map from activity name to index</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Workflow.precedences">
+<span class="sig-name descname"><span class="pre">precedences</span></span><a class="headerlink" href="#Workflow.precedences" title="Link to this definition"></a></dt>
+<dd><p>Array of ActivityPrecedence objects</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.AndFork">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">AndFork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.AndFork" title="Link to this definition"></a></dt>
+<dd><p>ANDFORK Create AND-fork precedence</p>
+<p>AP = WORKFLOW.ANDFORK(PREACT, {POSTACT1, POSTACT2, …})</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.AndJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">AndJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preActs</span></em>, <em class="sig-param"><span class="pre">postAct</span></em>, <em class="sig-param"><span class="pre">quorum</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.AndJoin" title="Link to this definition"></a></dt>
+<dd><p>ANDJOIN Create AND-join precedence</p>
+<p>AP = WORKFLOW.ANDJOIN({PREACT1, PREACT2, …}, POSTACT)
+AP = WORKFLOW.ANDJOIN({PREACT1, PREACT2, …}, POSTACT, QUORUM)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.Loop">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Loop</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">counts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.Loop" title="Link to this definition"></a></dt>
+<dd><p>LOOP Create loop precedence</p>
+<p>AP = WORKFLOW.LOOP(PREACT, {LOOPACT, ENDACT}, COUNT)
+AP = WORKFLOW.LOOP(PREACT, LOOPACT, ENDACT, COUNT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.OrFork">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">OrFork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.OrFork" title="Link to this definition"></a></dt>
+<dd><p>ORFORK Create OR-fork (probabilistic) precedence</p>
+<p>AP = WORKFLOW.ORFORK(PREACT, {POSTACT1, POSTACT2, …}, [P1, P2, …])</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.OrJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">OrJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preActs</span></em>, <em class="sig-param"><span class="pre">postAct</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.OrJoin" title="Link to this definition"></a></dt>
+<dd><p>ORJOIN Create OR-join precedence</p>
+<p>AP = WORKFLOW.ORJOIN({PREACT1, PREACT2, …}, POSTACT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.Serial">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Serial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.Serial" title="Link to this definition"></a></dt>
+<dd><p>SERIAL Create serial precedence</p>
+<p>AP = WORKFLOW.SERIAL(A1, A2, …)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.Xor">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Xor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.Xor" title="Link to this definition"></a></dt>
+<dd><p>XOR Create XOR precedence (alias for OrFork)</p>
+<p>AP = WORKFLOW.XOR(PREACT, {POSTACT1, POSTACT2, …}, [P1, P2, …])</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.addActivity">
+<span class="sig-name descname"><span class="pre">addActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">hostDemand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.addActivity" title="Link to this definition"></a></dt>
+<dd><p>ADDACTIVITY Add an activity to the workflow</p>
+<p>ACT = ADDACTIVITY(SELF, NAME, HOSTDEMAND)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>name       - Activity name</strong> (<em>string</em>)</p></li>
+<li><p><strong>hostDemand - Service time distribution or numeric mean</strong></p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>act - WorkflowActivity object</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.addPrecedence">
+<span class="sig-name descname"><span class="pre">addPrecedence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">prec</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.addPrecedence" title="Link to this definition"></a></dt>
+<dd><p>ADDPRECEDENCE Add precedence constraints to the workflow</p>
+<p>SELF = ADDPRECEDENCE(SELF, PREC)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>prec - ActivityPrecedence object or cell array</strong> (<em>from Serial</em>)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.buildCTMC">
+<span class="sig-name descname"><span class="pre">buildCTMC</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.buildCTMC" title="Link to this definition"></a></dt>
+<dd><p>BUILDCTMC Build the CTMC representation of the workflow</p>
+<p>[ALPHA, T] = BUILDCTMC(SELF)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>alpha - Initial probability vector
+T     - Subgenerator matrix</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeLoopGeometric">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeLoopGeometric</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">count</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeLoopGeometric" title="Link to this definition"></a></dt>
+<dd><p>COMPOSELOOPGEOMETRIC Geometric repetition of a PH law</p>
+<p>[ALPHA_OUT, T_OUT] = COMPOSELOOPGEOMETRIC(ALPHA, T, COUNT)</p>
+<p>Implements the LayeredNetwork POST_LOOP semantics, in which the
+number of executions of the loop body is geometric of mean
+COUNT. For COUNT&gt;=1 the body runs at least once and repeats on
+absorption with probability P = 1-1/COUNT, so</p>
+<blockquote>
+<div><p>T_OUT = T + P/D * (-T*e)*ALPHA,   ALPHA_OUT = ALPHA/D</p>
+</div></blockquote>
+<p>with D = 1 - P*(1-ALPHA*e) the correction for an atom at zero in
+ALPHA. The order of the law is that of the body, unlike the
+COUNT-fold convolution COMPOSEREPEAT, and the mean is COUNT
+times the mean of the body in both cases.</p>
+<p>For COUNT&lt;1 the body is executed at most once, with probability
+COUNT, which is how a fractional loop count is read when the LQN
+activity graph is built; the skipped branch is an immediate
+phase, the representation of a zero-time activity used
+throughout this class.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeMixture">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeMixture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alphas</span></em>, <em class="sig-param"><span class="pre">Ts</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeMixture" title="Link to this definition"></a></dt>
+<dd><p>COMPOSEMIXTURE Probabilistic mixture of several PH laws</p>
+<p>[ALPHA_OUT, T_OUT] = COMPOSEMIXTURE(ALPHAS, TS, PROBS)</p>
+<p>Block-diagonal generator whose initial vector picks branch I
+with probability PROBS(I). This is aph_simplify pattern 3
+generalised to any number of branches.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeOrderStatistic">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeOrderStatistic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alphas</span></em>, <em class="sig-param"><span class="pre">Ts</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeOrderStatistic" title="Link to this definition"></a></dt>
+<dd><p>COMPOSEORDERSTATISTIC K-th order statistic of independent PH laws</p>
+<p>[ALPHA_OUT, T_OUT] = COMPOSEORDERSTATISTIC(ALPHAS, TS, K)</p>
+<p>Time until K of the N branches (ALPHAS{i}, TS{i}), started
+together, have absorbed: the law of a partial AND-join of quorum
+K, the minimum for K=1 and the maximum for K=N. The chain is the
+product of the branch chains, with a branch either in one of its
+phases or done, restricted to the tuples with fewer than K done
+branches; it absorbs on the K-th completion.</p>
+<p>A state is the tuple (s_1,…,s_N), s_i in 1..n_i an active
+phase and s_i = n_i+1 the done marker, listed in lexicographic
+order with s_1 the slowest digit. A defective ALPHAS{i} starts
+branch i done with probability 1-sum(ALPHAS{i}); the mass on
+tuples that start with K or more done branches is the atom at
+zero of the result.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeParallel">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeParallel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha1</span></em>, <em class="sig-param"><span class="pre">T1</span></em>, <em class="sig-param"><span class="pre">alpha2</span></em>, <em class="sig-param"><span class="pre">T2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeParallel" title="Link to this definition"></a></dt>
+<dd><p>COMPOSEPARALLEL Parallel fork-join composition</p>
+<p>Models two PH distributions running in parallel with synchronization
+at completion (AND-join). The resulting PH represents the time until
+BOTH activities complete (i.e., the maximum).</p>
+<dl class="simple">
+<dt>State space:</dt><dd><ul class="simple">
+<li><p>States (i,j) where both are active: i=1..n1, j=1..n2</p></li>
+<li><p>States where only activity 1 is active (2 completed): i=1..n1</p></li>
+<li><p>States where only activity 2 is active (1 completed): j=1..n2</p></li>
+</ul>
+</dd>
+</dl>
+<p>Absorption occurs only when both have completed.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeRepeat">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeRepeat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">count</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeRepeat" title="Link to this definition"></a></dt>
+<dd><p>COMPOSEREPEAT Repeat a PH distribution count times (convolution)</p>
+<p>Equivalent to serial composition of the same PH count times, so
+COUNT is a deterministic number of executions. The POST_LOOP
+precedence of an activity graph is instead geometric; use
+COMPOSELOOPGEOMETRIC for it.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.composeSerial">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">composeSerial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha1</span></em>, <em class="sig-param"><span class="pre">T1</span></em>, <em class="sig-param"><span class="pre">alpha2</span></em>, <em class="sig-param"><span class="pre">T2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.composeSerial" title="Link to this definition"></a></dt>
+<dd><p>COMPOSESERIAL Serial composition of two PH distributions</p>
+<p>The second PH starts when the first one absorbs.</p>
+<dl class="simple">
+<dt>T_serial = [T1,  -T1*e*alpha2]</dt><dd><p>[0,   T2         ]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.fromWfCommons">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromWfCommons</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jsonFile</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.fromWfCommons" title="Link to this definition"></a></dt>
+<dd><p>FROMWFCOMMONS Load a workflow from a WfCommons JSON file.</p>
+<p>WF = WORKFLOW.FROMWFCOMMONS(JSONFILE)
+WF = WORKFLOW.FROMWFCOMMONS(JSONFILE, OPTIONS)</p>
+<p>Loads a workflow trace from the WfCommons format
+(<a class="reference external" href="https://github.com/wfcommons/workflow-schema">https://github.com/wfcommons/workflow-schema</a>) into a
+LINE Workflow object for queueing analysis.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>jsonFile - Path to WfCommons JSON file</strong></p></li>
+<li><p><strong>options  - Optional struct with</strong> – .distributionType - ‘exp’ (default), ‘det’, ‘aph’, ‘hyperexp’
+.defaultSCV       - Default SCV for APH/HyperExp (default: 1.0)
+.defaultRuntime   - Default runtime when missing (default: 1.0)
+.useExecutionData - Use execution data if available (default: true)
+.storeMetadata    - Store WfCommons metadata (default: true)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>wf - Workflow object</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>wf = Workflow.fromWfCommons(‘montage-workflow.json’);
+ph = wf.toPH();
+fprintf(‘Mean execution time: %.2fn’, ph.getMean());</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.getActivity">
+<span class="sig-name descname"><span class="pre">getActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.getActivity" title="Link to this definition"></a></dt>
+<dd><p>GETACTIVITY Get activity by name</p>
+<p>ACT = GETACTIVITY(SELF, NAME)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>name - Activity name</strong> (<em>string</em>)</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>act - WorkflowActivity object</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.getActivityIndex">
+<span class="sig-name descname"><span class="pre">getActivityIndex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.getActivityIndex" title="Link to this definition"></a></dt>
+<dd><p>GETACTIVITYINDEX Get activity index by name</p>
+<p>IDX = GETACTIVITYINDEX(SELF, NAME)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.invalidateBranch">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">invalidateBranch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tree</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.invalidateBranch" title="Link to this definition"></a></dt>
+<dd><p>INVALIDATEBRANCH Invalidate a node and all its ancestors</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.isAcyclicGenerator">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isAcyclicGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">T</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.isAcyclicGenerator" title="Link to this definition"></a></dt>
+<dd><p>ISACYCLICGENERATOR True if the phase graph of T has no cycle</p>
+<p>TF = ISACYCLICGENERATOR(T)</p>
+<p>A geometric loop over a body of two or more phases closes a
+cycle, so the composed law is a PH and not an APH.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.refreshPH">
+<span class="sig-name descname"><span class="pre">refreshPH</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.refreshPH" title="Link to this definition"></a></dt>
+<dd><p>REFRESHPH Recompose the workflow law after a demand change</p>
+<p>PH = REFRESHPH(SELF)</p>
+<p>Recomposes only the series-parallel nodes on the path from a
+dirty leaf to the root; nodes whose subtree is unchanged keep
+their cached (alpha,T). The topology is not rebuilt. When the
+workflow is not series-parallel this degrades to a full
+recomposition through the block path.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.setActivityDemand">
+<span class="sig-name descname"><span class="pre">setActivityDemand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">hostDemand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.setActivityDemand" title="Link to this definition"></a></dt>
+<dd><p>SETACTIVITYDEMAND Change the host demand of one activity</p>
+<p>SELF = SETACTIVITYDEMAND(SELF, NAME, HOSTDEMAND)</p>
+<p>Marks only that leaf dirty, so that the next TOPH/REFRESHPH
+recomposes the path from the leaf to the root and reuses every
+other cached block. This is the entry point used by iterative
+solvers that update call-response laws at each iteration.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.setActivityDemandMean">
+<span class="sig-name descname"><span class="pre">setActivityDemandMean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">meanValue</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.setActivityDemandMean" title="Link to this definition"></a></dt>
+<dd><p>SETACTIVITYDEMANDMEAN Change only the mean of one activity</p>
+<p>SELF = SETACTIVITYDEMANDMEAN(SELF, NAME, MEANVALUE)</p>
+<p>Rescales the activity law in time, so its SCV and its whole
+shape are preserved. The leaf keeps its order and its initial
+probability vector, and the cached series-parallel tree keeps
+its shape.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Workflow.spExecutionCounts">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">spExecutionCounts</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tree</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.spExecutionCounts" title="Link to this definition"></a></dt>
+<dd><p>SPEXECUTIONCOUNTS Expected executions of each node per run</p>
+<p>EXECS = SPEXECUTIONCOUNTS(TREE)</p>
+<p>Serial and parallel children inherit the count of their parent,
+an OR branch is weighted by its probability, and a loop body is
+weighted by the loop count. This is the weight by which a layer
+result is split back over entries, activities and calls.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.toPH">
+<span class="sig-name descname"><span class="pre">toPH</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.toPH" title="Link to this definition"></a></dt>
+<dd><p>TOPH Convert workflow to phase-type distribution</p>
+<p>PH = TOPH(SELF)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><dl class="simple">
+<dt>ph - APH distribution representing the workflow execution</dt><dd><p>time, or PH when the composed generator is cyclic, which
+a geometric loop over a multi-phase body makes it</p>
+</dd>
+</dl>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Workflow.validate">
+<span class="sig-name descname"><span class="pre">validate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Workflow.validate" title="Link to this definition"></a></dt>
+<dd><p>VALIDATE Validate workflow structure</p>
+<p>[ISVALID, MSG] = VALIDATE(SELF)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>isValid - true if workflow is valid
+msg     - Error message if invalid</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="WorkflowActivity">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WorkflowActivity</span></span><a class="headerlink" href="#WorkflowActivity" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#Element" title="Element"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Element</span></code></a></p>
+<p>A computational activity in a Workflow.</p>
+<p>WorkflowActivity represents a stage of computation in a standalone
+workflow model. Unlike Activity in LayeredNetwork, it carries no call
+list: an external call is represented as an activity whose host demand
+is the law of the call response time, so that a synchronous call and a
+local computation compose in the same way. An asynchronous call blocks
+the caller for no time and is simply left out of the workflow.</p>
+<p>Each activity has a service time distribution that can be any
+phase-type compatible distribution (Exp, Erlang, APH, HyperExp, etc.).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowActivity.WorkflowActivity">
+<span class="sig-name descname"><span class="pre">WorkflowActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">workflow</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">hostDemand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowActivity.WorkflowActivity" title="Link to this definition"></a></dt>
+<dd><p>WORKFLOWACTIVITY Create a workflow activity</p>
+<p>OBJ = WORKFLOWACTIVITY(WORKFLOW, NAME, HOSTDEMAND)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>workflow   - Parent Workflow object</strong></p></li>
+<li><p><strong>name       - Activity name</strong> (<em>string</em>)</p></li>
+<li><p><strong>hostDemand - Service time distribution or numeric mean</strong></p></li>
+</ul>
+</dd>
+</dl>
+<p>If hostDemand is numeric, it is treated as the mean of an
+exponential distribution.</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.DetPhases">
+<span class="sig-name descname"><span class="pre">DetPhases</span></span><a class="headerlink" href="#WorkflowActivity.DetPhases" title="Link to this definition"></a></dt>
+<dd><p>Order of the Erlang surrogate of a deterministic host demand, the
+default nonmkvorder of sn_nonmarkov_toph</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.hostDemand">
+<span class="sig-name descname"><span class="pre">hostDemand</span></span><a class="headerlink" href="#WorkflowActivity.hostDemand" title="Link to this definition"></a></dt>
+<dd><p>Distribution object (Exp, APH, Erlang, etc.)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.hostDemandMean">
+<span class="sig-name descname"><span class="pre">hostDemandMean</span></span><a class="headerlink" href="#WorkflowActivity.hostDemandMean" title="Link to this definition"></a></dt>
+<dd><p>double - mean service time</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.hostDemandSCV">
+<span class="sig-name descname"><span class="pre">hostDemandSCV</span></span><a class="headerlink" href="#WorkflowActivity.hostDemandSCV" title="Link to this definition"></a></dt>
+<dd><p>double - squared coefficient of variation</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.index">
+<span class="sig-name descname"><span class="pre">index</span></span><a class="headerlink" href="#WorkflowActivity.index" title="Link to this definition"></a></dt>
+<dd><p>Index in the workflow’s activity list</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.metadata">
+<span class="sig-name descname"><span class="pre">metadata</span></span><a class="headerlink" href="#WorkflowActivity.metadata" title="Link to this definition"></a></dt>
+<dd><p>Optional struct for external metadata (e.g., WfCommons)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowActivity.workflow">
+<span class="sig-name descname"><span class="pre">workflow</span></span><a class="headerlink" href="#WorkflowActivity.workflow" title="Link to this definition"></a></dt>
+<dd><p>Reference to parent Workflow</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowActivity.getNumberOfPhases">
+<span class="sig-name descname"><span class="pre">getNumberOfPhases</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowActivity.getNumberOfPhases" title="Link to this definition"></a></dt>
+<dd><p>GETNUMBEROFPHASES Get the number of phases</p>
+<p>N = GETNUMBEROFPHASES(OBJ)</p>
+<p>Returns the number of phases in the PH representation.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowActivity.getPHRepresentation">
+<span class="sig-name descname"><span class="pre">getPHRepresentation</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowActivity.getPHRepresentation" title="Link to this definition"></a></dt>
+<dd><p>GETPHREPRESENTATION Get the phase-type representation</p>
+<p>[ALPHA, T] = GETPHREPRESENTATION(OBJ)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>alpha - Initial probability vector (1 x n)
+T     - Subgenerator matrix (n x n)</p>
+</dd>
+</dl>
+<p>For Markovian distributions, extracts the PH representation.
+For other distributions, fits an APH from the first two moments.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowActivity.setHostDemand">
+<span class="sig-name descname"><span class="pre">setHostDemand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">hostDemand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowActivity.setHostDemand" title="Link to this definition"></a></dt>
+<dd><p>SETHOSTDEMAND Set the service time distribution</p>
+<p>OBJ = SETHOSTDEMAND(OBJ, HOSTDEMAND)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>hostDemand - Distribution object or numeric mean</strong></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowActivity.setHostDemandMean">
+<span class="sig-name descname"><span class="pre">setHostDemandMean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">meanValue</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowActivity.setHostDemandMean" title="Link to this definition"></a></dt>
+<dd><p>SETHOSTDEMANDMEAN Change the mean, preserving the shape</p>
+<p>OBJ = SETHOSTDEMANDMEAN(OBJ, MEANVALUE)</p>
+<p>Scales the current law in time rather than refitting it, so the
+SCV, the skewness and the order are preserved and the cached
+series-parallel tree keeps its shape. Falls back to a plain
+exponential when the current law has no usable mean.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.sections.html" class="btn btn-neutral float-left" title="lang.sections" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.aoi.html" class="btn btn-neutral float-right" title="api.aoi" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

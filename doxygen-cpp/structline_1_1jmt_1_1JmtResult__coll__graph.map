@@ -1,0 +1,13 @@
+<map id="line::jmt::JmtResult&lt; T &gt;" name="line::jmt::JmtResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The result of a JMT solve: the shared AvgResult plus what only JMT reports." alt="" coords="5,328,191,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="104,217,268,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="162,270,110,330,106,326,158,266"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="167,5,205,31"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="161,41,112,88,89,118,71,152,65,176,63,201,69,251,82,296,95,327,90,329,77,297,63,252,57,201,59,175,66,150,84,115,108,84,158,37"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="189,44,189,217,183,217,183,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="280,101,415,127"/>
+<area shape="poly" id="edge5_Node000004_Node000003" title=" " alt="" coords="214,36,274,75,322,99,320,104,271,80,211,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="322,137,213,219,210,215,319,133"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="328,5,367,31"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="350,45,350,101,345,101,345,45"/>
+</map>

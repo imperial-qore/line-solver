@@ -1,0 +1,713 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Utilities and Constants &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="API Reference" href="../generated/index.html" />
+    <link rel="prev" title="Core Modules" href="core_reference.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../generated/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Utilities and Constants</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/pages/constants_reference.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="core_reference.html" class="btn btn-neutral float-left" title="Core Modules" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="../generated/index.html" class="btn btn-neutral float-right" title="API Reference" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="utilities-and-constants">
+<h1>Utilities and Constants<a class="headerlink" href="#utilities-and-constants" title="Link to this heading"></a></h1>
+<p><em>Constants and enumerations</em></p>
+<p>These modules provide utility functions, constants, and enumerations.</p>
+<section id="constants-and-enumerations-matlab-src-lang-constant">
+<h2>Constants and Enumerations (matlab/src/lang/constant/)<a class="headerlink" href="#constants-and-enumerations-matlab-src-lang-constant" title="Link to this heading"></a></h2>
+<p>The constants module defines enumerations and global constants used throughout
+the LINE Solver package.</p>
+<section id="scheduling-strategies-schedstrategy">
+<h3>Scheduling Strategies (SchedStrategy)<a class="headerlink" href="#scheduling-strategies-schedstrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">FCFS</span></code></dt><dd><p>First-Come First-Served</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LCFS</span></code></dt><dd><p>Last-Come First-Served (non-preemptive)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LCFSPR</span></code></dt><dd><p>Last-Come First-Served Preemptive-Resume</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LCFSPI</span></code></dt><dd><p>Last-Come First-Served Preemptive-Independent</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PS</span></code></dt><dd><p>Processor Sharing (egalitarian)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DPS</span></code></dt><dd><p>Discriminatory Processor Sharing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">GPS</span></code></dt><dd><p>Generalized Processor Sharing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">INF</span></code></dt><dd><p>Infinite Server (delay station)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">HOL</span></code></dt><dd><p>Head-of-Line priority (non-preemptive)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SJF</span></code></dt><dd><p>Shortest Job First</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LJF</span></code></dt><dd><p>Longest Job First</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SEPT</span></code></dt><dd><p>Shortest Expected Processing Time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LEPT</span></code></dt><dd><p>Longest Expected Processing Time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SIRO</span></code></dt><dd><p>Service In Random Order</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">POLLING</span></code></dt><dd><p>Polling-based service</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">EXT</span></code></dt><dd><p>External (arrivals from outside)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FORK</span></code></dt><dd><p>Fork behavior</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">REF</span></code></dt><dd><p>Reference (for reference stations)</p>
+</dd>
+</dl>
+</section>
+<section id="routing-strategies-routingstrategy">
+<h3>Routing Strategies (RoutingStrategy)<a class="headerlink" href="#routing-strategies-routingstrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">DISABLED</span></code></dt><dd><p>Routing disabled</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FIRING</span></code></dt><dd><p>Petri net transition firing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">JSQ</span></code></dt><dd><p>Join Shortest Queue</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">KCHOICES</span></code></dt><dd><p>Power of k choices</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PROB</span></code></dt><dd><p>Probabilistic routing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RAND</span></code></dt><dd><p>Random (uniform) routing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RROBIN</span></code></dt><dd><p>Round-robin routing</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">WRROBIN</span></code></dt><dd><p>Weighted round-robin</p>
+</dd>
+</dl>
+</section>
+<section id="process-types-processtype">
+<h3>Process Types (ProcessType)<a class="headerlink" href="#process-types-processtype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">EXP</span></code></dt><dd><p>Exponential</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ERLANG</span></code></dt><dd><p>Erlang</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">HYPEREXP</span></code></dt><dd><p>Hyperexponential</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">APH</span></code></dt><dd><p>Acyclic Phase-Type</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PH</span></code></dt><dd><p>Phase-Type</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">COXIAN</span></code></dt><dd><p>Coxian</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DET</span></code></dt><dd><p>Deterministic</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">UNIFORM</span></code></dt><dd><p>Uniform</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">GAMMA</span></code></dt><dd><p>Gamma</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PARETO</span></code></dt><dd><p>Pareto</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">WEIBULL</span></code></dt><dd><p>Weibull</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LOGNORMAL</span></code></dt><dd><p>Log-normal</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MAP</span></code></dt><dd><p>Markovian Arrival Process</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MMPP2</span></code></dt><dd><p>Two-state MMPP</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">REPLAYER</span></code></dt><dd><p>Trace replayer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TRACE</span></code></dt><dd><p>Generic trace</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DISABLED</span></code></dt><dd><p>Disabled process</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">IMMEDIATE</span></code></dt><dd><p>Instantaneous</p>
+</dd>
+</dl>
+</section>
+<section id="node-types-nodetype">
+<h3>Node Types (NodeType)<a class="headerlink" href="#node-types-nodetype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SOURCE</span></code></dt><dd><p>Arrival source</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SINK</span></code></dt><dd><p>Departure sink</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">QUEUE</span></code></dt><dd><p>Service queue</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DELAY</span></code></dt><dd><p>Infinite server station</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ROUTER</span></code></dt><dd><p>Routing node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FORK</span></code></dt><dd><p>Fork node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">JOIN</span></code></dt><dd><p>Join node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">CACHE</span></code></dt><dd><p>Cache station</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">CLASSSWITCH</span></code></dt><dd><p>Class-switching node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LOGGER</span></code></dt><dd><p>Logging node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PLACE</span></code></dt><dd><p>Petri net place</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TRANSITION</span></code></dt><dd><p>Petri net transition</p>
+</dd>
+</dl>
+</section>
+<section id="job-class-types-jobclasstype">
+<h3>Job Class Types (JobClassType)<a class="headerlink" href="#job-class-types-jobclasstype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">OPEN</span></code></dt><dd><p>Open class (external arrivals)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">CLOSED</span></code></dt><dd><p>Closed class (fixed population)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DISABLED</span></code></dt><dd><p>Disabled class</p>
+</dd>
+</dl>
+</section>
+<section id="service-strategies-servicestrategy">
+<h3>Service Strategies (ServiceStrategy)<a class="headerlink" href="#service-strategies-servicestrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">LI</span></code></dt><dd><p>Load-Independent service</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LD</span></code></dt><dd><p>Load-Dependent service</p>
+</dd>
+</dl>
+</section>
+<section id="solver-types-solvertype">
+<h3>Solver Types (SolverType)<a class="headerlink" href="#solver-types-solvertype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">MVA</span></code></dt><dd><p>Mean Value Analysis</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">CTMC</span></code></dt><dd><p>Continuous-Time Markov Chain</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FLUID</span></code></dt><dd><p>Fluid approximation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MAM</span></code></dt><dd><p>Matrix-Analytic Methods</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">NC</span></code></dt><dd><p>Normalizing Constant</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SSA</span></code></dt><dd><p>Stochastic Simulation Algorithm</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">JMT</span></code></dt><dd><p>Java Modelling Tools</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">AUTO</span></code></dt><dd><p>Automatic selection</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LQNS</span></code></dt><dd><p>Layered QN Solver</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LN</span></code></dt><dd><p>Layered Network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ENV</span></code></dt><dd><p>Random Environment</p>
+</dd>
+</dl>
+</section>
+<section id="metric-types-metrictype">
+<h3>Metric Types (MetricType)<a class="headerlink" href="#metric-types-metrictype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">ArvR</span></code></dt><dd><p>Arrival rate</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DropRate</span></code></dt><dd><p>Drop rate</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FCRMemOcc</span></code></dt><dd><p>FCR memory occupation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FCRWeight</span></code></dt><dd><p>FCR total weight</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FJQLen</span></code></dt><dd><p>Fork-join number of customers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FJRespT</span></code></dt><dd><p>Fork-join response time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">QLen</span></code></dt><dd><p>Number of customers (queue length)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">QueueT</span></code></dt><dd><p>Queue time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ResidT</span></code></dt><dd><p>Residence time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RespT</span></code></dt><dd><p>Response time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RespTSink</span></code></dt><dd><p>Response time per sink</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SysQLen</span></code></dt><dd><p>System number of customers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SysRespT</span></code></dt><dd><p>System response time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SysTput</span></code></dt><dd><p>System throughput</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Tput</span></code></dt><dd><p>Throughput</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TputSink</span></code></dt><dd><p>Throughput per sink</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TranQLen</span></code></dt><dd><p>Transient number of customers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TranRespT</span></code></dt><dd><p>Transient response time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TranTput</span></code></dt><dd><p>Transient throughput</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TranUtil</span></code></dt><dd><p>Transient utilization</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Util</span></code></dt><dd><p>Utilization</p>
+</dd>
+</dl>
+</section>
+<section id="drop-strategies-dropstrategy">
+<h3>Drop Strategies (DropStrategy)<a class="headerlink" href="#drop-strategies-dropstrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">WAITQ</span></code></dt><dd><p>Waiting queue (infinite buffer)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DROP</span></code></dt><dd><p>Drop arriving customers when full</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">BAS</span></code></dt><dd><p>Blocking after service</p>
+</dd>
+</dl>
+</section>
+<section id="replacement-strategies-replacementstrategy">
+<h3>Replacement Strategies (ReplacementStrategy)<a class="headerlink" href="#replacement-strategies-replacementstrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">LRU</span></code></dt><dd><p>Least Recently Used</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FIFO</span></code></dt><dd><p>First-In First-Out</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RR</span></code></dt><dd><p>Random Replacement</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SFIFO</span></code></dt><dd><p>Static FIFO</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MRU</span></code></dt><dd><p>Most Recently Used</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LFU</span></code></dt><dd><p>Least Frequently Used</p>
+</dd>
+</dl>
+</section>
+<section id="join-strategies-joinstrategy">
+<h3>Join Strategies (JoinStrategy)<a class="headerlink" href="#join-strategies-joinstrategy" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">STD</span></code></dt><dd><p>Standard join (wait for all)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PARTIAL</span></code></dt><dd><p>Partial join (k-of-n)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">GUARD</span></code></dt><dd><p>Guarded join</p>
+</dd>
+</dl>
+</section>
+<section id="call-types-calltype">
+<h3>Call Types (CallType)<a class="headerlink" href="#call-types-calltype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SYNC</span></code></dt><dd><p>Synchronous call</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ASYNC</span></code></dt><dd><p>Asynchronous call</p>
+</dd>
+</dl>
+</section>
+<section id="activity-precedence-types-activityprecedencetype">
+<h3>Activity Precedence Types (ActivityPrecedenceType)<a class="headerlink" href="#activity-precedence-types-activityprecedencetype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">PRE_SEQ</span></code></dt><dd><p>Sequential precedence</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PRE_AND</span></code></dt><dd><p>AND split/join</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PRE_OR</span></code></dt><dd><p>OR split/join</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">POST_SEQ</span></code></dt><dd><p>Post-sequential</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">POST_AND</span></code></dt><dd><p>Post-AND</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">POST_OR</span></code></dt><dd><p>Post-OR</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">POST_LOOP</span></code></dt><dd><p>Post-loop</p>
+</dd>
+</dl>
+</section>
+<section id="polling-types-pollingtype">
+<h3>Polling Types (PollingType)<a class="headerlink" href="#polling-types-pollingtype" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">EXHAUSTIVE</span></code></dt><dd><p>Exhaustive polling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">GATED</span></code></dt><dd><p>Gated polling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">KLIMITED</span></code></dt><dd><p>K-limited polling</p>
+</dd>
+</dl>
+</section>
+<section id="verbose-levels-verboselevel">
+<h3>Verbose Levels (VerboseLevel)<a class="headerlink" href="#verbose-levels-verboselevel" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SILENT</span></code></dt><dd><p>No output</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">STD</span></code></dt><dd><p>Standard output</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DEBUG</span></code></dt><dd><p>Debug output</p>
+</dd>
+</dl>
+</section>
+</section>
+<section id="globalconstants">
+<h2>GlobalConstants<a class="headerlink" href="#globalconstants" title="Link to this heading"></a></h2>
+<p>The GlobalConstants class provides global configuration options:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">CoarseTol</span></code></dt><dd><p>Coarse tolerance for comparisons (default: 1e-3)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FineTol</span></code></dt><dd><p>Fine tolerance for comparisons (default: 1e-6)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Zero</span></code></dt><dd><p>Near-zero threshold (default: 1e-14)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Immediate</span></code></dt><dd><p>Immediate service rate (default: Inf)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MaxInt</span></code></dt><dd><p>Maximum integer value (default: 2147483647)</p>
+</dd>
+</dl>
+</section>
+<section id="usage-examples">
+<h2>Usage Examples<a class="headerlink" href="#usage-examples" title="Link to this heading"></a></h2>
+<section id="setting-scheduling-strategy">
+<h3>Setting Scheduling Strategy<a class="headerlink" href="#setting-scheduling-strategy" title="Link to this heading"></a></h3>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">model</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Network</span><span class="p">(</span><span class="s">'Example'</span><span class="p">);</span>
+<span class="n">queue</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Queue</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Queue1'</span><span class="p">,</span><span class="w"> </span><span class="n">SchedStrategy</span><span class="p">.</span><span class="n">PS</span><span class="p">);</span><span class="w">  </span><span class="c">% Processor Sharing</span>
+</pre></div>
+</div>
+</section>
+<section id="setting-routing-strategy">
+<h3>Setting Routing Strategy<a class="headerlink" href="#setting-routing-strategy" title="Link to this heading"></a></h3>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">model</span><span class="p">.</span><span class="n">link</span><span class="p">(</span><span class="n">Network</span><span class="p">.</span><span class="n">serialRouting</span><span class="p">(</span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">queue</span><span class="p">,</span><span class="w"> </span><span class="n">sink</span><span class="p">));</span>
+<span class="c">% or use probabilistic routing</span>
+<span class="n">P</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">initRoutingMatrix</span><span class="p">();</span>
+<span class="n">P</span><span class="p">{</span><span class="n">class1</span><span class="p">}(</span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">queue</span><span class="p">)</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">;</span>
+<span class="n">P</span><span class="p">{</span><span class="n">class1</span><span class="p">}(</span><span class="n">queue</span><span class="p">,</span><span class="w"> </span><span class="n">sink</span><span class="p">)</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">;</span>
+<span class="n">model</span><span class="p">.</span><span class="n">link</span><span class="p">(</span><span class="n">P</span><span class="p">);</span>
+</pre></div>
+</div>
+</section>
+<section id="setting-distribution-type">
+<h3>Setting Distribution Type<a class="headerlink" href="#setting-distribution-type" title="Link to this heading"></a></h3>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">queue</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">jobclass</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">1.0</span><span class="p">));</span><span class="w">       </span><span class="c">% Exponential</span>
+<span class="n">queue</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">jobclass</span><span class="p">,</span><span class="w"> </span><span class="n">Erlang</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mf">0.5</span><span class="p">));</span><span class="w"> </span><span class="c">% Erlang</span>
+<span class="n">queue</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">jobclass</span><span class="p">,</span><span class="w"> </span><span class="n">HyperExp</span><span class="p">([</span><span class="mf">0.5</span><span class="w"> </span><span class="mf">0.5</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mf">1.0</span><span class="w"> </span><span class="mf">2.0</span><span class="p">]));</span><span class="w"> </span><span class="c">% Hyperexponential</span>
+</pre></div>
+</div>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="core_reference.html" class="btn btn-neutral float-left" title="Core Modules" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="../generated/index.html" class="btn btn-neutral float-right" title="API Reference" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

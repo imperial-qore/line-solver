@@ -1,0 +1,7 @@
+api.lqn
+=======
+
+.. mat:automodule:: api.lqn
+   :members:
+   :undoc-members:
+   :show-inheritance:

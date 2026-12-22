@@ -1,0 +1,1094 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>io.+jlinebridge &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="io.+linemodel" href="io.%2Blinemodel.html" />
+    <link rel="prev" title="io.+cppbridge" href="io.%2Bcppbridge.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">io.+jlinebridge</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/io.+jlinebridge.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="io.%2Bcppbridge.html" class="btn btn-neutral float-left" title="io.+cppbridge" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.html" class="btn btn-neutral float-right" title="io.+linemodel" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="io-jlinebridge">
+<h1>io.+jlinebridge<a class="headerlink" href="#io-jlinebridge" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-io.+jlinebridge">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Solvers</span></span><a class="headerlink" href="#jlinebridge.Solvers" title="Link to this definition"></a></dt>
+<dd><p>JAR solver construction and options marshalling (lang=’java’), and
+the bridge’s refusals. Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverAG">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverAG</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverAG" title="Link to this definition"></a></dt>
+<dd><p>The agent-based (RCAT) solver. Its options carry the truncation
+level of an open agent and the execution backend, neither of which
+SolverOptions(‘MAM’) has, so it builds AGOptions rather than the
+generic container.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverAuto">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverAuto</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverAuto" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverBA">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverBA</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverBA" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverCTMC">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverCTMC</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverCTMC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverFluid">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverFluid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverFluid" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverJMT">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverJMT</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverJMT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverLDES">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverLDES</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverLDES" title="Link to this definition"></a></dt>
+<dd><p>Create LDES-specific options object</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverLN">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverLN</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">layered_network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">layerSolverType</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverLN" title="Link to this definition"></a></dt>
+<dd><p>LN = SOLVERLN(LAYERED_NETWORK_OBJECT, OPTIONS, LAYERSOLVERTYPE)</p>
+<p>LAYERSOLVERTYPE is the JAR SolverType of the LAYER solvers the
+caller asked for. Without it the JAR falls back to its own
+DefaultSolverFactory, which is SolverMVA at every layer, so
+LN(model, &#64;(l)NC(l,…)) under lang=’java’ silently answered with
+MVA layers – the same defect the python bridge carries a fix for
+in PYLINE.SolverLN. The layer solver is what the fixed point is a
+fixed point OF, so substituting one answers a different question.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverLQNS">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverLQNS</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverLQNS" title="Link to this definition"></a></dt>
+<dd><p>A flat Network, solved by the JAR SolverLQNS through its qns methods.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverMAM">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverMAM</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverMAM" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverMVA">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverMVA</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverMVA" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverNC">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverNC</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverNC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.SolverSSA">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverSSA</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network_object</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.SolverSSA" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.StreamingOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">StreamingOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.StreamingOptions" title="Link to this definition"></a></dt>
+<dd><p>STREAMINGOPTIONS Create Java StreamingOptions for SSA/LDES stream() method</p>
+<p>&#64;brief Creates StreamingOptions for streaming simulation metrics</p>
+<dl class="simple">
+<dt>&#64;param varargin Name-value pairs for options:</dt><dd><p>‘transport’ - ‘http’ (recommended) or ‘grpc’ (default: ‘http’)
+‘endpoint’ - Receiver endpoint (default: ‘localhost:8080/metrics’ for HTTP)
+‘mode’ - ‘sampled’ or ‘time_window’ (default: ‘sampled’)
+‘sampleFrequency’ - Push every N events in sampled mode (default: 100)
+‘timeWindowSeconds’ - Window duration in time_window mode (default: 1.0)
+‘serviceName’ - Service identifier (default: ‘line-stream’)
+‘includeQueueLength’ - Include queue length metrics (default: true)
+‘includeUtilization’ - Include utilization metrics (default: true)
+‘includeThroughput’ - Include throughput metrics (default: true)
+‘includeResponseTime’ - Include response time metrics (default: true)
+‘includeArrivalRate’ - Include arrival rate metrics (default: true)</p>
+</dd>
+</dl>
+<p>&#64;return streamOpts Java StreamingOptions object</p>
+<p>Example:
+&#64;code
+streamOpts = JLINE.StreamingOptions(‘transport’, ‘http’, ‘sampleFrequency’, 50);
+&#64;endcode</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.applyConfig">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">applyConfig</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverOptions</span></em>, <em class="sig-param"><span class="pre">config</span></em>, <em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">handled</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.applyConfig" title="Link to this definition"></a></dt>
+<dd><p>APPLYCONFIG(SOLVEROPTIONS, CONFIG, SOLVERNAME, HANDLED)
+Set every options.config key whose value differs from the MATLAB
+default on the JAR options, through jline.solvers.ConfigValidator,
+which places it by the schema java column (typed Config field,
+additionalParams entry, or an options field such as
+LDESOptions.numThreads) and refuses what the JAR does not implement.
+HANDLED names the keys the caller already translated by hand.
+Internal keys are LINE plumbing the JAR recomputes, so they never cross.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.configValue">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">configValue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em>, <em class="sig-param"><span class="pre">nm</span></em>, <em class="sig-param"><span class="pre">typed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.configValue" title="Link to this definition"></a></dt>
+<dd><p>JV = CONFIGVALUE(V, NM, TYPED)
+A MATLAB config value in a form ConfigValidator converts. A scalar
+bound for an untyped additionalParams entry crosses as text, which
+ConfigValidator reads as the schema default’s type (Integer, Double).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.getFeatureSet">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getFeatureSet</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.getFeatureSet" title="Link to this definition"></a></dt>
+<dd><p>FEATSUPPORTED = GETFEATURESET()</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.getSymbolicGenerator">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getSymbolicGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ctmc</span></em>, <em class="sig-param"><span class="pre">invertSymbol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.getSymbolicGenerator" title="Link to this definition"></a></dt>
+<dd><p>[INFGEN, EVENTFILT, SYNCINFO, STATESPACE, NODESTATESPACE] = GETSYMBOLICGENERATOR(CTMC, INVERTSYMBOL)
+Symbolic infinitesimal generator of a JLINE SolverCTMC object, with
+each event filtration normalized by its minimum positive rate and
+scaled by a symbolic variable x1..xE, as in the native
+SolverCTMC.getSymbolicGenerator. Coefficient matrices are computed
+by the JAR; symbolic objects are rebuilt with the Symbolic Toolbox.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.get_jar_location">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">get_jar_location</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.get_jar_location" title="Link to this definition"></a></dt>
+<dd><p>Get jline.jar location, downloading if necessary.
+Re-checks on each call, so deleted JAR triggers re-download.
+Treats lang=’java’ as a wrapper that auto-downloads jline.jar if absent.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.javaUnsupported">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">javaUnsupported</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">reason</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.javaUnsupported" title="Link to this definition"></a></dt>
+<dd><p>JAVAUNSUPPORTED(SOLVERNAME, METHOD, REASON)
+Refuse a getter this bridge cannot serve, naming the getter and
+the reason. The twin of CPPLINE.CPPUNSUPPORTED and
+PYLINE.PYUNSUPPORTED, in the same words: all three bridges refuse
+alike, so a caller (and the parity harness, which tells a refusal
+from a crash by the sentence) reads one contract and not three.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.lnLayerSolverType">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">lnLayerSolverType</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solver</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.lnLayerSolverType" title="Link to this definition"></a></dt>
+<dd><p>LAYERSOLVERTYPE = LNLAYERSOLVERTYPE(SOLVER)
+Resolve the JAR SolverType of the layer solver a MATLAB SolverLN
+was built with, refusing anything the JAR has no layer factory
+for. Empty means “no factory recorded”, i.e. the caller kept the
+default and the JAR may keep its own. The factory is probed on a
+throwaway network, the same resolution CPPLINE.lnLayerSolver and
+PYLINE.lnLayerSolverName perform: under lang=’java’ no MATLAB
+layer is constructed, so there is no self.solvers to read it off.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.parseSolverOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">parseSolverOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverOptions</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.parseSolverOptions" title="Link to this definition"></a></dt>
+<dd><p>SOLVEROPTIONS = PARSESOLVEROPTIONS(SOLVEROPTIONS, OPTIONS, SOLVERNAME)
+Copy a MATLAB options struct onto a JAR SolverOptions. SOLVERNAME
+(‘MVA’, ‘LN’, …) selects the MATLAB defaults that config keys are
+compared against when deciding what crosses (JLINE.applyConfig).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.runFluidAnalyzer">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">runFluidAnalyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.runFluidAnalyzer" title="Link to this definition"></a></dt>
+<dd><p>RUNFLUIDANALYZER Run JLINE fluid analyzer and return results</p>
+<p>[QN, UN, RN, TN, CN, XN, T, QNT, UNT, TNT, XVEC] = JLINE.runFluidAnalyzer(NETWORK, OPTIONS)</p>
+<p>Runs the JLINE fluid solver on the given network and converts
+results back to MATLAB data structures.</p>
+<dl>
+<dt>Input:</dt><dd><p>network - LINE Network model
+options - Solver options structure with fields:</p>
+<blockquote>
+<div><p>.method - solver method
+.stiff  - use stiff ODE solver</p>
+</div></blockquote>
+</dd>
+<dt>Output:</dt><dd><p>QN, UN, RN, TN - Steady-state metrics [M x K]
+CN, XN         - System metrics [1 x K]
+t              - Time vector [Tmax x 1]
+QNt, UNt, TNt  - Transient metrics {M x K} cells
+xvec           - State vector structure</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Solvers.supports">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Solvers.supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="jlinebridge.Result">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Result</span></span><a class="headerlink" href="#jlinebridge.Result" title="Link to this definition"></a></dt>
+<dd><p>JAR results back into MATLAB: the sn/lsn structs, average tables,
+events and sample paths. Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.arrayListToResults">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">arrayListToResults</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.arrayListToResults" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.convertSampleResult">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">convertSampleResult</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jresult</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.convertSampleResult" title="Link to this definition"></a></dt>
+<dd><p>CONVERTSAMPLERESULT Convert a Java sample result to a MATLAB struct</p>
+<p>&#64;brief Converts jline.io.Ret.SampleResult (SolverSSA/SolverCTMC/
+SolverLDES sample*) or jline.solvers.ssa.SampleNodeState to the
+struct the MATLAB sample* getters return.</p>
+<p>A SampleResult carries its events as a 6-column matrix
+[t, node, code, class, jobId, phase] with 0-based node and class,
+jobId -1 when untracked and phase 0 when not applicable; the code
+is the wire code, which IS the MATLAB EventType value (2026-11-14).
+A SampleNodeState carries jline.lang.Event objects, mapped by name.</p>
+<p>&#64;param jresult Java SampleResult or SampleNodeState object
+&#64;return result struct with fields t, state, event, isaggregate</p>
+<blockquote>
+<div><p>(plus nodeIndex and numEvents for a SampleResult)</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.eventFromJava">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">eventFromJava</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jev</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.eventFromJava" title="Link to this definition"></a></dt>
+<dd><p>EV = EVENTFROMJAVA(JEV) build the MATLAB Event of a jline.lang.Event.</p>
+<p>The Java and MATLAB EventType numberings disagree (Java ordinals
+start at INIT = 0, MATLAB at INIT = -1), so the two are matched by
+NAME, as the rest of the codebase does. Every member of the Java
+enum is listed: an unmapped one must raise rather than leave the
+synchronization silently unassigned.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.from_jline_struct">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_struct</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jnetwork</span></em>, <em class="sig-param"><span class="pre">jsn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.from_jline_struct" title="Link to this definition"></a></dt>
+<dd><p>lst and rtfun are Java lambdas: they are carried back as MATLAB
+handles that call the Java function (lst_handle_from_java,
+rtfun_handle_from_java), so the struct stays tied to the JAR model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.from_jline_struct_layered">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_struct_layered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jlayerednetwork</span></em>, <em class="sig-param"><span class="pre">jlsn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.from_jline_struct_layered" title="Link to this definition"></a></dt>
+<dd><p>JLINE indexes LayeredNetworkStruct elements from 0 and carries no
+padding row or column; MATLAB indexes them from 1. This is the only
+seam between the two conventions, so every element index crossing it
+is shifted by one here: map keys are looked up at key-1, and index
+VALUES (parent, callpair, tasksof/entriesof/actsof/callsof) come back
++1. Java’s -1 “unset” parent becomes MATLAB’s 0.
+See _kb/04-networkstruct.md and _kb/07-cross-language-parity.md.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.lst_eval_java">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">lst_eval_java</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jfun</span></em>, <em class="sig-param"><span class="pre">z</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.lst_eval_java" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.lst_handle_from_java">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">lst_handle_from_java</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jfun</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.lst_handle_from_java" title="Link to this definition"></a></dt>
+<dd><p>H = LST_HANDLE_FROM_JAVA(JFUN)
+MATLAB handle s -&gt; E[exp(-sS)] onto a Java SerializableFunction&lt;Complex,Complex&gt;.
+It admits a complex argument and evaluates element by element, as the
+MATLAB evalLST handles do for an array s. [] when the JAR holds no transform.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.rtfun_handle_from_java">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">rtfun_handle_from_java</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jrtfun</span></em>, <em class="sig-param"><span class="pre">jnodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.rtfun_handle_from_java" title="Link to this definition"></a></dt>
+<dd><p>H = RTFUN_HANDLE_FROM_JAVA(JRTFUN, JNODES)
+MATLAB handle (state_before, state_after) -&gt; stateful-lumped routing
+matrix onto the JAR’s Function&lt;Pair&lt;Map&lt;Node,Matrix&gt;,Map&lt;Node,Matrix&gt;&gt;,Matrix&gt;.
+A state argument is a cell with one entry per node of the model, as in
+MATLAB’s refreshSync (cellzeros(nnodes,1,0,0)); entry k is the state of
+node k and [] means no state.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Result.rtfun_state_map">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">rtfun_state_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">state</span></em>, <em class="sig-param"><span class="pre">jnodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Result.rtfun_state_map" title="Link to this definition"></a></dt>
+<dd><p>java.util.HashMap&lt;Node,Matrix&gt; from a per-node cell of states</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="jlinebridge.Process">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Process</span></span><a class="headerlink" href="#jlinebridge.Process" title="Link to this definition"></a></dt>
+<dd><p>Distributions, signal removal and function handles (rewards, PAS,
+class dependence) to and from their JAR forms. Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.call_java_cdscaling">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">call_java_cdscaling</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jfun</span></em>, <em class="sig-param"><span class="pre">ni</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.call_java_cdscaling" title="Link to this definition"></a></dt>
+<dd><p>CALL_JAVA_CDSCALING Call a Java SerializableFunction for class dependence</p>
+<p>Converts a MATLAB vector to a Java Matrix and calls
+the Java function’s apply() method.</p>
+<p>&#64;param jfun Java SerializableFunction&lt;Matrix, Double&gt; object
+&#64;param ni MATLAB vector representing the state (jobs per class)
+&#64;return result The scaling factor returned by the Java function</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.enumerate_states">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">enumerate_states</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">serfun</span></em>, <em class="sig-param"><span class="pre">maxPop</span></em>, <em class="sig-param"><span class="pre">currentState</span></em>, <em class="sig-param"><span class="pre">classIdx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.enumerate_states" title="Link to this definition"></a></dt>
+<dd><p>ENUMERATE_STATES Recursively enumerate all state combinations</p>
+<p>&#64;param handle MATLAB function handle
+&#64;param serfun Java PrecomputedCDFunction object to populate
+&#64;param maxPop Maximum population per class
+&#64;param currentState Current state being built
+&#64;param classIdx Current class index being enumerated</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.from_jline_distribution">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_distribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jdist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.from_jline_distribution" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.from_jline_signal_removal">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_signal_removal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.from_jline_signal_removal" title="Link to this definition"></a></dt>
+<dd><p>FROM_JLINE_SIGNAL_REMOVAL Read back a JAR signal’s batch-removal
+distribution and policy for the MATLAB signal constructors.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.from_line_distribution">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_distribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_dist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.from_line_distribution" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.from_line_signal_removal">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_signal_removal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.from_line_signal_removal" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_SIGNAL_REMOVAL Marshal a signal class’s batch-removal
+distribution and removal policy. Returns empties when the class
+uses the defaults (remove exactly 1, RANDOM policy), so callers
+can keep using the short JAR constructors in that case.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.handle_to_serializablefun">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">handle_to_serializablefun</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.handle_to_serializablefun" title="Link to this definition"></a></dt>
+<dd><p>HANDLE_TO_SERIALIZABLEFUN Convert MATLAB function handle to Java SerializableFunction</p>
+<p>Pre-computes the function values for all possible state
+combinations and creates a Java PrecomputedCDFunction object.</p>
+<p>&#64;param handle MATLAB function handle that takes a vector ni and returns a scalar
+&#64;param sn Network struct containing njobs (population per class)
+&#64;return serfun Java PrecomputedCDFunction object</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.pas_enumerate_seqs">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pas_enumerate_seqs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">serfun</span></em>, <em class="sig-param"><span class="pre">nclasses</span></em>, <em class="sig-param"><span class="pre">cap</span></em>, <em class="sig-param"><span class="pre">prefix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.pas_enumerate_seqs" title="Link to this definition"></a></dt>
+<dd><p>PAS_ENUMERATE_SEQS Recursively enumerate ordered class sequences
+(1-based, length 1..cap) and store mu(prefix) under the matching
+0-based key expected by the JAR.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.pas_handle_to_serializablefun">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pas_handle_to_serializablefun</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">nclasses</span></em>, <em class="sig-param"><span class="pre">cap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.pas_handle_to_serializablefun" title="Link to this definition"></a></dt>
+<dd><p>PAS_HANDLE_TO_SERIALIZABLEFUN Convert a PAS service rate function
+mu(c) (MATLAB handle of the ordered class list) to a Java
+SerializableFunction by pre-computing mu over every ordered prefix
+up to the queue capacity.</p>
+<p>The JAR queries mu(c) with the ordered prefix as a row vector of
+0-based class indices (jline.lang.state.AfterEventStation), and the
+PrecomputedRateFunction keys on the stringified vector, so values
+are stored under the matching 0-based key.</p>
+<p>&#64;param handle   MATLAB mu(c) handle taking a 1-based ordered class list
+&#64;param nclasses Number of classes
+&#64;param cap      Station capacity (max ordered-list length)
+&#64;return serfun  Java PrecomputedCDFunction</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.reward_enum_capped">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">reward_enum_capped</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">caps</span></em>, <em class="sig-param"><span class="pre">budget</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.reward_enum_capped" title="Link to this definition"></a></dt>
+<dd><p>REWARD_ENUM_CAPPED All integer row vectors v (1 x M) with
+0 &lt;= v(i) &lt;= caps(i) and sum(v) &lt;= budget.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Process.reward_handle_to_tabulatedfun">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">reward_handle_to_tabulatedfun</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rewardFn</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Process.reward_handle_to_tabulatedfun" title="Link to this definition"></a></dt>
+<dd><p>REWARD_HANDLE_TO_TABULATEDFUN Convert a MATLAB reward function
+handle to a Java TabulatedRewardFunction by pre-computing its
+value over an enumerable superset of the aggregated state space.</p>
+<p>The domain per class r is: all per-station count vectors with
+sum &lt;= njobs(r) for closed classes, and per-station counts capped
+by classcap(i,r) (or the default CTMC cutoff of 100 when
+infinite) for open classes. The JAR reward analyzer evaluates the
+function only on reachable stateSpaceAggr rows, which are a
+subset of this domain; unseen states raise a descriptive error.</p>
+<p>&#64;param rewardFn MATLAB reward handle &#64;(state) or &#64;(state, sn)
+&#64;param sn Network struct
+&#64;return jfun Java jline.lang.reward.TabulatedRewardFunction</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="jlinebridge.Model">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Model</span></span><a class="headerlink" href="#jlinebridge.Model" title="Link to this definition"></a></dt>
+<dd><p>Network &lt;-&gt; jline.lang.Network: nodes, classes, service and routing,
+plus workflows and random environments. Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_jline_class">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_class</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jclass</span></em>, <em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_jline_class" title="Link to this definition"></a></dt>
+<dd><p>Check signal classes first (their base classes would match below)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_jline_links">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">jnetwork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_jline_links" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_jline_node">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_node</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jline_node</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">job_classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_jline_node" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_jline_routing">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_routing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">jnetwork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_jline_routing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_class">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_class</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_class</span></em>, <em class="sig-param"><span class="pre">jnetwork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_class" title="Link to this definition"></a></dt>
+<dd><p>Check signal classes first (before their base classes)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_environment">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_environment</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_env</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_environment" title="Link to this definition"></a></dt>
+<dd><p>Convert a MATLAB Environment to a JAR Environment.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_links">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">jmodel</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_links" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_network">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_network" title="Link to this definition"></a></dt>
+<dd><p>w = warning;
+warning(‘off’);</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_node">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_node</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">jnetwork</span></em>, <em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">forkNode</span></em>, <em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_node" title="Link to this definition"></a></dt>
+<dd><p>Handle optional sn argument</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.from_line_workflow">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_workflow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_wf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.from_line_workflow" title="Link to this definition"></a></dt>
+<dd><p>Convert a MATLAB Workflow to a JAR Workflow.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.is_custom_handle">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">is_custom_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">funCell</span></em>, <em class="sig-param"><span class="pre">e</span></em>, <em class="sig-param"><span class="pre">h</span></em>, <em class="sig-param"><span class="pre">defaultStr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.is_custom_handle" title="Link to this definition"></a></dt>
+<dd><p>IS_CUSTOM_HANDLE True if funCell{e,h} is a function handle that
+differs from the given identity default (whitespace-insensitive
+func2str comparison).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.jline_to_line">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">jline_to_line</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jnetwork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.jline_to_line" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.jline_uses_links">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">jline_uses_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jnetwork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.jline_uses_links" title="Link to this definition"></a></dt>
+<dd><p>True when jline_to_line restores the routing with link(rtorig).
+State-dependent routing (RROBIN, WRROBIN, JSQ, SQ) cannot go
+through link(P), which overwrites every strategy with PROB, and a
+model with no rtorig was never linked in the first place.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.line_to_jline">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">line_to_jline</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.line_to_jline" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.pas_serializablefun_to_handle">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pas_serializablefun_to_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jmuFun</span></em>, <em class="sig-param"><span class="pre">nodeName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.pas_serializablefun_to_handle" title="Link to this definition"></a></dt>
+<dd><p>MUFUN = PAS_SERIALIZABLEFUN_TO_HANDLE(JMUFUN, NODENAME)
+The MATLAB mu(c) handle (1-based ordered class list) of a JAR PAS/OI
+service rate function. A jline.util.PrecomputedRateFunction is a
+TABLE, not the function: pas_handle_to_serializablefun stores every
+ordered sequence of length 1..cap and the table answers its default
+0.0 for anything else, which would read as a silent zero service
+rate. Its coverage is recovered exactly from the table itself
+(size = sum_{k=1..cap} K^k), and the handle refuses a list outside
+it instead of returning that default. Any other JAR function is
+evaluated directly.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.pas_table_lookup">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pas_table_lookup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jmuFun</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">cap</span></em>, <em class="sig-param"><span class="pre">nodeName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.pas_table_lookup" title="Link to this definition"></a></dt>
+<dd><p>VAL = PAS_TABLE_LOOKUP(JMUFUN, C, K, CAP, NODENAME)
+mu(c) read off a precomputed JAR rate table covering every ordered
+list of length 1..CAP over classes 1..K; a list outside it is an error.
+The empty list is an idle station, whose rate is 0 by definition
+(as pas_swap2order states), not a table lookup.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.set_csMatrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_csMatrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">jnode</span></em>, <em class="sig-param"><span class="pre">jclasses</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.set_csMatrix" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.set_delayoff">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_delayoff</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">jnode</span></em>, <em class="sig-param"><span class="pre">job_classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.set_delayoff" title="Link to this definition"></a></dt>
+<dd><p>Transfer setup and delayoff times from MATLAB Queue to Java Queue</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.set_derived_routing">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_derived_routing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jrt_matrix</span></em>, <em class="sig-param"><span class="pre">jclasses</span></em>, <em class="sig-param"><span class="pre">jnodes</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">connections</span></em>, <em class="sig-param"><span class="pre">matlab2java_node_idx</span></em>, <em class="sig-param"><span class="pre">i</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.set_derived_routing" title="Link to this definition"></a></dt>
+<dd><p>Routing entries for a (node,class) pair whose strategy the JAR
+DERIVES from its connection matrix rather than from declared
+probabilities: RAND, JSQ and SQ.</p>
+<p>link() builds that connection matrix out of the entries it is
+given and nothing else, so a pair contributing none leaves the
+node with NO outgoing arc: getRoutingMatrix then writes an
+all-zero row for it and every solver reads the model as
+degenerate – an empty AvgTable, or the whole closed population
+parked at one station. The probabilities are MATLAB’s own
+resolution (sn.rtnodes), which already excludes the Sink for a
+closed class and routes nothing out of a Source; the JAR
+re-derives the same uniform split once the strategy is
+re-declared after link().</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.set_line_service">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_line_service</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jline_node</span></em>, <em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">job_classes</span></em>, <em class="sig-param"><span class="pre">line_classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.set_line_service" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.set_service">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_service</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">jnode</span></em>, <em class="sig-param"><span class="pre">job_classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.set_service" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Model.to_jline_sched_strategy">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">to_jline_sched_strategy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">schedId</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Model.to_jline_sched_strategy" title="Link to this definition"></a></dt>
+<dd><p>Convert MATLAB SchedStrategy id to jline SchedStrategy enum</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Matrix</span></span><a class="headerlink" href="#jlinebridge.Matrix" title="Link to this definition"></a></dt>
+<dd><p>MATLAB matrices &lt;-&gt; jline.util.matrix.Matrix and Java collections.
+Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.arraylist_to_matrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">arraylist_to_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jline_matrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.arraylist_to_matrix" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.from_jline_matrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jline_matrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.from_jline_matrix" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.from_jline_matrix_list">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_matrix_list</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jlist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.from_jline_matrix_list" title="Link to this definition"></a></dt>
+<dd><p>java.util.List&lt;Matrix&gt; -&gt; 1-by-n cell of double matrices</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.from_jline_matrixcell">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_jline_matrixcell</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jcell</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.from_jline_matrixcell" title="Link to this definition"></a></dt>
+<dd><p>jline.util.matrix.MatrixCell -&gt; 1-by-n cell of double matrices</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.from_line_matrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">matrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.from_line_matrix" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Matrix.shift_idx">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">shift_idx</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">idxs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Matrix.shift_idx" title="Link to this definition"></a></dt>
+<dd><p>Convert JLINE 0-based element (or call) indices to MATLAB 1-based
+ones. Java marks “unset” with -1, which MATLAB spells as 0, so the
+same +1 carries both. An empty input stays empty.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="jlinebridge.Layered">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">jlinebridge.</span></span><span class="sig-name descname"><span class="pre">Layered</span></span><a class="headerlink" href="#jlinebridge.Layered" title="Link to this definition"></a></dt>
+<dd><p>LayeredNetwork -&gt; jline.lang.layered.LayeredNetwork. Part of the JLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.enumerate_layered_states">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">enumerate_layered_states</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">serfun</span></em>, <em class="sig-param"><span class="pre">opMax</span></em>, <em class="sig-param"><span class="pre">Nmax</span></em>, <em class="sig-param"><span class="pre">state</span></em>, <em class="sig-param"><span class="pre">idx</span></em>, <em class="sig-param"><span class="pre">used</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.enumerate_layered_states" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.from_line_layered_network">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_layered_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_layered_network</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.from_line_layered_network" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.from_line_lqn_dist">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_lqn_dist</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ptype</span></em>, <em class="sig-param"><span class="pre">dmean</span></em>, <em class="sig-param"><span class="pre">dscv</span></em>, <em class="sig-param"><span class="pre">dparams</span></em>, <em class="sig-param"><span class="pre">dproc</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.from_line_lqn_dist" title="Link to this definition"></a></dt>
+<dd><p>JDIST = FROM_LINE_LQN_DIST(PTYPE, DMEAN, DSCV, DPROC)
+Rebuild a JAR distribution from the LayeredNetworkStruct fields of
+an LQN distribution, keeping its variability. Passing the mean
+alone to a setSomething(double) overload rebuilds it as Exp(1/mean)
+with SCV 1, which silently discards everything above the first
+moment: an Erlang setup and an exponential one of the same mean
+would reach the JAR as the same process.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.layered_handle_to_serializablefun">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">layered_handle_to_serializablefun</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">handle</span></em>, <em class="sig-param"><span class="pre">opMax</span></em>, <em class="sig-param"><span class="pre">Nmax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.layered_handle_to_serializablefun" title="Link to this definition"></a></dt>
+<dd><p>LAYERED_HANDLE_TO_SERIALIZABLEFUN Tabulate handle over bounded operand simplex.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.layered_pop_bound">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">layered_pop_bound</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">eidx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.layered_pop_bound" title="Link to this definition"></a></dt>
+<dd><p>LAYERED_POP_BOUND Finite operand-population domain for host/task EIDX.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.set_layered_lincon">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_layered_lincon</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jelem</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">eidx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.set_layered_lincon" title="Link to this definition"></a></dt>
+<dd><p>SET_LAYERED_LINCON(JELEM, SN, EIDX)</p>
+<p>Admission constraint A*n &lt;= b of a Host or a Task. SN.LINCON holds
+the resolved positional form, columns in the tasksof/entriesof order
+that the JAR uses as well, so the named rows of ADDCONSTRAINT cross
+already merged into A.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.set_layered_pools">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_layered_pools</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jelem</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">eidx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.set_layered_pools" title="Link to this definition"></a></dt>
+<dd><p>SET_LAYERED_POOLS(JELEM, SN, EIDX)</p>
+<p>Heterogeneous server pools of a Host or a Task. SN.POOLS{EIDX}
+holds the resolved compatibility matrix, columns in the
+tasksof/entriesof order, so each pool crosses with its operands
+BY NAME and the JAR resolves them again in its own getStruct.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="jlinebridge.Layered.set_layered_rate_dependence">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_layered_rate_dependence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jelem</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">eidx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#jlinebridge.Layered.set_layered_rate_dependence" title="Link to this definition"></a></dt>
+<dd><p>SET_LAYERED_RATE_DEPENDENCE(JELEM, SN, EIDX)</p>
+<p>Load dependence is a numeric vector and crosses to the JAR. Class-
+and joint-dependent scalings are MATLAB function handles: when the
+layered model has a bounded population (closed reference tasks with
+finite multiplicities, synchronous calls only, no open arrivals),
+tabulate the handle over the reachable operand simplex into a
+PrecomputedCDFunction; otherwise refuse with LINE:unsupported:Backend.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="io.%2Bcppbridge.html" class="btn btn-neutral float-left" title="io.+cppbridge" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.html" class="btn btn-neutral float-right" title="io.+linemodel" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -1,0 +1,1468 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.NC &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.SSA" href="solvers.SSA.html" />
+    <link rel="prev" title="solvers.MVA" href="solvers.MVA.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.NC</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.NC.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.MVA.html" class="btn btn-neutral float-left" title="solvers.MVA" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.SSA.html" class="btn btn-neutral float-right" title="solvers.SSA" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-nc">
+<h1>solvers.NC<a class="headerlink" href="#solvers-nc" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.NC">
+<dt class="sig sig-object mat" id="solver_nc_marg_mixed">
+<span class="sig-name descname"><span class="pre">solver_nc_marg_mixed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_marg_mixed" title="Link to this definition"></a></dt>
+<dd><p>PMARG = SOLVER_NC_MARG_MIXED(SN, IST, TOL)</p>
+<p>Total queue-length distribution at station IST of an OPEN or MIXED
+product-form network, the open-class arm of &#64;SolverNC/getProbMarg.</p>
+<p>The open chains enter through their utilizations rho_j = sum_c lambda_c
+L(j,c). Summing the open count out of every station leaves the closed network
+with the single-server demands deflated to L/(1-rho_j) and a constant
+1/(1-rho_j) per station (exp(rho_j) at an infinite server). Station IST keeps
+its open count, so with G the deflated normalizing constant over the
+closed-chain lattice</p>
+<blockquote>
+<div><dl class="simple">
+<dt>single server:   P(n) = (1-rho_i) sum_c n!/(prod c_r! (n-<a href="#id1"><span class="problematic" id="id2">|c|</span></a>)!)</dt><dd><p>prod L_ir^c_r rho_i^(n-<a href="#id3"><span class="problematic" id="id4">|c|</span></a>) <a href="#id19"><span class="problematic" id="id20">G_</span></a>-i(N-c)/G(N)</p>
+</dd>
+<dt>infinite server: P(n) = exp(-rho_i) sum_c prod(L_ir^c_r/c_r!)</dt><dd><p>rho_i^(n-<a href="#id5"><span class="problematic" id="id6">|c|</span></a>)/(n-<a href="#id7"><span class="problematic" id="id8">|c|</span></a>)! <a href="#id21"><span class="problematic" id="id22">G_</span></a>-i(N-c)/G(N)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>The support is unbounded: PMARG(n+1) = P(n) stops at the first n where the
+remaining mass falls below TOL (default 1e-12) and is NOT renormalized. A
+station with an open class and several servers or a load-dependent rate has
+no such closed form and is refused, as is a non-product-form FCFS station.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_matching_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_matching_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_matching_analyzer" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSD&gt;
+[QN,UN,RN,TN,CN,XN,LG,RUNTIME,ITER,METHOD,MATCH] = SOLVER_NC_MATCHING_ANALYZER(SN, OPTIONS)</p>
+<p>Exact analysis of an open model Source -&gt; Matching -&gt; Sink, the FCFM
+stochastic matching model of Comte (2022), through QSYS_MATCH_FCFM: the
+order-independent product form over the independent sets of the
+compatibility graph, renormalized over the words of length &lt;= cap when the
+node has a finite capacity.</p>
+<dl class="simple">
+<dt>Measures at the Matching station (row QIST):</dt><dd><p>QN(r) mean number of waiting class-r jobs
+TN(r) rate at which class-r jobs leave matched
+RN(r) QN(r) / accepted class-r arrival rate (0 for an immediate match)
+UN    0 (no server)</p>
+</dd>
+</dl>
+<p>The Source row carries the offered rates. When the node has no capacity
+and the stability condition NCond fails, QN and RN are Inf (getAvg
+convention) and lG is Inf. MATCH is the QSYS_MATCH_FCFM result struct.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sn_matching_refusal">
+<span class="sig-name descname"><span class="pre">sn_matching_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sn_matching_refusal" title="Link to this definition"></a></dt>
+<dd><p>WHY = SN_MATCHING_REFUSAL(SN)</p>
+<p>Empty when a model with a Matching node (SchedStrategy.FCFM) fits the exact
+product-form route of SOLVER_NC_MATCHING_ANALYZER, otherwise the reason it
+does not. The route needs:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>open classes only, with Poisson (Exp) arrivals from the Source;</p></li>
+<li><p>a single station besides the Source, the Matching node;</p></li>
+<li><p>every class that visits the node leaving it to the Sink, without
+class switching;</p></li>
+<li><p>no patience (reneging) at the node: that model is not product form and
+is solved by SolverCTMC;</p></li>
+<li><p>every visiting class compatible with at least one class.</p></li>
+</ul>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sn_is_matching_model">
+<span class="sig-name descname"><span class="pre">sn_is_matching_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sn_is_matching_model" title="Link to this definition"></a></dt>
+<dd><p>[ISMATCH, QIST] = SN_IS_MATCHING_MODEL(SN)</p>
+<p>True when the model contains a Matching node (SchedStrategy.FCFM). QIST is
+the index of the first such station, [] if none. The structural premises
+of the analytical route (an open model fed by Poisson arrivals at a single
+Matching node, every class leaving to the Sink, no patience) are checked
+by SN_MATCHING_REFUSAL.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_open_cdfrespt">
+<span class="sig-name descname"><span class="pre">solver_nc_open_cdfrespt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_open_cdfrespt" title="Link to this definition"></a></dt>
+<dd><p>RD = SOLVER_NC_OPEN_CDFRESPT(SN, OPTIONS)</p>
+<p>Per-visit response-time distributions of an OPEN product-form (BCMP /
+Jackson) network with no order-independent station, the getCdfRespT route
+of SolverNC for all-open models that NC_IS_OI_MODEL does not claim.</p>
+<p>TWO FACTS CARRY THE LAWS. In an open product-form network an arriving job
+sees the time-average state (the open arrival theorem), WITH or without
+feedback; and on a route that never returns to a station, the arrivals
+that follow a tagged job are a Poisson stream independent of the state it
+found (Burke’s output theorem applied upstream of the station), so the
+station is the isolated queue fed by Poisson traffic of rate lambda_ir.</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>FCFS, c servers, one exponential rate mu for every class: the M/M/c
+sojourn, Exp(mu) plus an Erlang-C-weighted Exp(c*mu - lambda). A FCFS
+job’s sojourn depends only on the jobs ahead of it, so this holds at
+EVERY visit, feedback included.</p></li>
+<li><p>INF: the class’s own (phase-type) service law, at every visit.</p></li>
+<li><p>PS, one server, NO FEEDBACK to the station: the M/PH/1-PS law of
+QSYS_MG1_PS (Ott 1984), the requirement being the traffic-weighted mix
+of the class laws and class r’s law the conditional sojourn V(x)
+averaged over class r’s own requirement (‘tagalpha’).</p></li>
+<li><p>LCFS-PR, one server, NO FEEDBACK: the per-class sojourn of the
+MMAP[K]/G[K]/1 LCFS-PR queue fed by K independent Poisson streams,
+QSYS_MMAPGK1_LCFSPR (Takine 2002), i.e. the busy period started by the
+tagged job.</p></li>
+</ul>
+</div></blockquote>
+<p>A PS or LCFS-PR sojourn depends on the jobs that arrive AFTER the tagged
+one, and with feedback those arrivals are correlated with the state it
+found, so a fed-back PS or LCFS-PR station is refused rather than
+approximated. Anything outside product form is refused by name: a
+non-Poisson source, a finite buffer, a class-dependent or non-exponential
+FCFS station, a multiserver PS or LCFS-PR station, SIRO, a fork, a
+state-dependent rate.</p>
+<p>RD{ist,r} is [F(t) t] on a common logarithmic grid of 100 points from two
+decades below the largest mean sojourn Tm up to the first of 10*Tm, …,
+1e4*Tm by which every law holds 1 - FineTol; Source rows and classes with
+no traffic at a station are empty.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="oi_open_traffic">
+<span class="sig-name descname"><span class="pre">oi_open_traffic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#oi_open_traffic" title="Link to this definition"></a></dt>
+<dd><p>[L, LAM] = OI_OPEN_TRAFFIC(SN)</p>
+<p>Station traffic of an OPEN network: LAM(r) is the class-r arrival rate at
+its Source and L(i,r) = LAM(r) * V(i,r) the class-r traffic offered to
+station i, with the visits normalized to the Source. Shared by
+SOLVER_OI_OPEN_ANALYZER and SOLVER_OI_OPEN_CDFRESPT.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_oi_mixed">
+<span class="sig-name descname"><span class="pre">solver_nc_oi_mixed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_oi_mixed" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,LG,RUNTIME,ITER,ACTUALMETHOD] = SOLVER_NC_OI_MIXED(SN, OPTIONS)</p>
+<p>Exact normalizing-constant analysis of a MIXED (open and closed) queueing
+network of order-independent (OI) and BCMP product-form stations. OI queues
+are quasi-reversible (Berezner, Kriel, Krzesinski 1995), so the joint law is
+a product of station factors f_i(c_i, o_i) over closed counts c and open
+counts o. Summing each factor over its open counts gives a closed-lattice
+station table</p>
+<blockquote>
+<div><p>W_i(c) = sum_o f_i(c, o),</p>
+</div></blockquote>
+<p>after which the closed chains are analyzed by the lattice convolution of the
+closed analyzer, G = conv_i W_i over 0 &lt;= c &lt;= N:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>OI station: PFQN_OI_MIXED (open coordinates summed exactly by the
+saturation recursion, closed coordinates kept on the lattice);</p></li>
+<li><p>INF: the open classes are independent Poisson counts, so the closed
+table is the multinomial delay factor prod_r Z_r^{c_r}/c_r!;</p></li>
+<li><p>c-server BCMP queue (PS, LCFS-PR, class-independent FCFS/SIRO): the
+load-dependent factor (<a href="#id9"><span class="problematic" id="id10">|c|+|o|</span></a>)!/(prod c_r! prod o_s!) D^c rho^o /
+prod_{j&lt;=|c|+|o|} min(j, c_srv), summed over o in closed form per <a href="#id11"><span class="problematic" id="id12">|o|</span></a>;
+the series is geometric with ratio rho_open/c_srv beyond c_srv and is
+summed to machine precision.</p></li>
+</ul>
+</div></blockquote>
+<p>Per-class means then follow from the station’s mean-weight tables H_i and the
+complement G_{-i} = conv_{j ~= i} W_j:</p>
+<blockquote>
+<div><p>E[n_ir] = sum_c H_ir(c) G_{-i}(N - c) / G(N),</p>
+</div></blockquote>
+<p>for closed and open classes alike, and closed throughputs are
+X_r = G(N - e_r)/G(N). Open throughputs are lambda_s V_is.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_oi_open_cdfrespt">
+<span class="sig-name descname"><span class="pre">solver_oi_open_cdfrespt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_oi_open_cdfrespt" title="Link to this definition"></a></dt>
+<dd><p>RD = SOLVER_OI_OPEN_CDFRESPT(SN, OPTIONS)</p>
+<p>Per-visit response-time distributions of an OPEN network of
+order-independent (OI) and BCMP stations, the getCdfRespT route of SolverNC
+for the models SOLVER_OI_OPEN_ANALYZER solves. Every station is quasi-
+reversible, so in an open network it sees Poisson traffic of rate
+lambda_ir and its sojourn-time law is that of the isolated station:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>OI station whose rate is a NESTED collaborative pool: the phase-type law
+of PFQN_OI_RESPT (Gardner, Righter 2020, Thm 4.5);</p></li>
+<li><p>INF: the service law;</p></li>
+<li><p>c-server FCFS with a class-independent exponential rate mu: the
+M/M/c sojourn, Exp(mu) plus an Erlang-C-weighted Exp(c*mu - lambda).</p></li>
+</ul>
+</div></blockquote>
+<p>Anything else is refused by name: no response-time theorem is known for a
+general OI rate, PS, LCFS-PR or SIRO companions have no phase-type sojourn
+law of this form, and the OI loss queue and unstable stations have no
+stationary Poisson-fed sojourn.</p>
+<p>RD{ist,r} is [F(t) t] on a common logarithmic grid of 100 points spanning
+two decades below to one above the largest mean sojourn, the layout of
+SolverNC.getCdfRespT on closed FCFS networks; Source rows and classes with
+no traffic at a station are empty.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ncld_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ncld_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ncld_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NCLD_ANALYZER(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ncld">
+<span class="sig-name descname"><span class="pre">solver_ncld</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ncld" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER.METHOD] = SOLVER_NCLD(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_spn_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_spn_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_spn_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,LG,RUNTIME,METHOD,PF] = SOLVER_NC_SPN_ANALYZER(MODEL, SN, OPTIONS)
+Stationary analysis of a PRODUCT-FORM stochastic Petri net by MDD-rec: the
+normalising constant is obtained from one memoised walk of the decision
+diagram holding the reachable set, and every reported measure is a masked
+walk of the same diagram.</p>
+<p>This is the ‘rec’ method of SolverNC, and the first analytical route LINE
+offers for a Petri net – CTMC solves the explicit generator, SSA and LDES
+simulate, FLD fluidises. Three functions do the work and each is the subject
+of its own reference:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>SPN_PF      decides the product form and derives the per-place factors g_l</dt><dd><p>(Coleman-Henderson-Taylor complex balance)</p>
+</dd>
+<dt>MDD_REC     G = sum_S prod_l g_l(s_l) in O(sum_l nodes_l * <a href="#id13"><span class="problematic" id="id14">|S_l|</span></a>) rather</dt><dd><p>than O(<a href="#id15"><span class="problematic" id="id16">|S|</span></a>)                              (Balsamo-Marin-Stojic)</p>
+</dd>
+<dt>SPN_METRICS mean tokens, place and mode utilisation, and throughputs, all</dt><dd><p>from masked walks of the same diagram    (Balsamo-Marin-Stojic)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>WHAT THIS REACHES THAT THE EXPLICIT GENERATOR DOES NOT. The diagram stores the
+reachable set, never the generator, so the cost is set by the number of
+diagram nodes and not by <a href="#id17"><span class="problematic" id="id18">|S|</span></a>. It also does not need the marking to be a
+conserved job population: a mode may consume two tokens and produce one, or
+consume one and produce two, which is the fork-join and batch case that the
+MDD-rec paper exists to serve.</p>
+<p>– Output
+QN,UN,RN,TN : per (Place station, class): mean tokens, utilisation, Little</p>
+<blockquote>
+<div><p>response time and token throughput</p>
+</div></blockquote>
+<p>UN FOLLOWS LINE, NOT THE PAPER. A Place is an INF station, and LINE reports
+U = Q at an infinite server, which is what SolverCTMC returns for the same
+net. The paper’s place utilisation u(P_j) = 1 - P(m_j = 0) is a different
+quantity and is reported separately, as PF.metrics.placeUtil.
+CN,XN       : per class, system response time and throughput at the reference
+LG          : log of the normalising constant
+PF          : the SPN_PF certificate (kind, complexes, deficiency, y, …)</p>
+<p>See also: <a class="reference internal" href="api.spn.html#spn_pf" title="spn_pf"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_pf()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_rec" title="mdd_rec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_rec()</span></code></a>, <a class="reference internal" href="api.spn.html#spn_metrics" title="spn_metrics"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_metrics()</span></code></a>, <a class="reference internal" href="api.spn.html#spn_mdd" title="spn_mdd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_mdd()</span></code></a>, <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverNC</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_sdr_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_sdr_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_sdr_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_SDR_ANALYZER(SN, OPTIONS)</p>
+<p>Exact product-form analysis of a closed multiclass network with the
+state-dependent routing of Krzesinski (1987), “Multiclass Queueing Networks
+with State-Dependent Routing”, Performance Evaluation 7:125-143. The joint
+distribution is eq. (16); the coefficients xi are those of Section 3.2,
+obtained from the state-independent part of the routing matrix.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_oi_open_analyzer">
+<span class="sig-name descname"><span class="pre">solver_oi_open_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_oi_open_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,LG,RUNTIME,ITER,ACTUALMETHOD] = SOLVER_OI_OPEN_ANALYZER(SN, OPTIONS)</p>
+<p>Exact analysis of an OPEN queueing network that mixes order-independent (OI)
+stations with BCMP product-form stations. Shared by SolverNC
+(solver_nc_oi_analyzer) and SolverMVA (solver_mva_oi_analyzer), since an open
+product-form network decomposes station by station and both solvers would
+otherwise carry the same code under two names.</p>
+<p>An OI queue is quasi-reversible (Berezner, Kriel, Krzesinski 1995), so with
+Poisson arrivals and Markov routing the joint law is the product of the
+isolated station marginals, each fed by its traffic-equation load
+lambda_ir = lambda_r * V(i,r):</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>OI station: PFQN_OI_OPEN, exact (saturation recursion) or ‘oi.trunc’;</p></li>
+<li><p>INF: Poisson, Q_ir = lambda_ir / rate_ir;</p></li>
+<li><p>c-server PS / LCFS-PR / class-independent-rate FCFS / SIRO: the
+load-dependent BCMP station with capacity min(k,c), i.e. the Erlang-C
+total queue length split in proportion to the class loads rho_ir.</p></li>
+</ul>
+</div></blockquote>
+<p>An unstable station follows the getAvg instability convention (open-class
+QN/RN Inf, UN split to a station total of 1, TN untouched). OI stations are
+exempt from getAvg’s own rho test, which reads sn.rates, the single-job rate
+mu([r]) of an OI station rather than its saturated rate, so the decision is
+taken here from the OI rate itself.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_pas_is_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_pas_is_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_pas_is_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_PAS_IS_ANALYZER(SN, OPTIONS)</p>
+<p>Importance-sampling (IS) normalizing-constant analysis of a closed two-station
+pass-and-swap (P&amp;S) tandem with a non-empty swap graph (Casale, Comte &amp;
+Dorsman, 2026). With a genuine swap graph the ordered-state chain is reducible
+(Comte &amp; Dorsman, 2021, arXiv:2009.12299); the recurrent communicating class
+carries a per-class product form pi(c) = Phi_1(c_1) Phi_2(c_2)/G_C, and its
+constant G_C is estimated by the auto-normalized IS routine PFQN_PAS_IS. This
+is the Monte-Carlo counterpart of SOLVER_NC_OI_ANALYZER for the case that the
+exact OI convolution does not apply (non-empty swap graph).</p>
+<p>Station 1 is the upstream P&amp;S queue (prefix of the ordering), station 2 the
+downstream queue (reversed suffix); the swap graph is a class-level property
+read from the upstream station. Both stations must be OI/P&amp;S with unit per-
+class visits (the balanced-fairness framework). Mean per-class queue lengths
+come directly from PFQN_PAS_IS (auto-normalized IS, same samples for numerator
+and denominator). Per-class throughput uses the balanced-fairness ratio
+X_r = G(N - e_r)/G(N) with common random numbers across the N and N-e_r runs
+for variance reduction; utilization, response time, and system time follow the
+same conventions as SOLVER_NC_OI_ANALYZER.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_oi_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_oi_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_oi_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_OI_NC_ANALYZER(SN, OPTIONS)</p>
+<p>Exact normalizing-constant analysis of a closed queueing network that mixes
+order-independent (OI) stations with ordinary BCMP product-form stations.
+Supported stations:</p>
+<blockquote>
+<div><ul>
+<li><p>OI stations (SchedStrategy.OI / PAS with an empty swap graph), analyzed
+by the balanced-fairness rank rate mu(supp n) (Bonald &amp; Proutiere 2003);</p></li>
+<li><p>any BCMP product-form station: infinite-server (delay, IS), processor
+sharing (PS), LCFS-PR, and class-independent-rate FCFS, single- or multi-
+server, analyzed by the load-dependent BCMP weight table</p>
+<blockquote>
+<div><p>W_i(n) = (sum n)!/prod(n_r!) * prod_r D_{i,r}^{n_r} / prod_{k=1}^{sum n} beta_i(k),</p>
+</div></blockquote>
+<p>with D_{i,r} = V(i,r)/rate(i,r) the per-class demand and beta_i(k) the
+load-dependent capacity (min(k,c) for a c-server queue, k for IS).</p>
+</li>
+</ul>
+</div></blockquote>
+<p>The full-network normalizing-constant table G(P) over the lattice
+0 &lt;= P &lt;= N is assembled by balanced-fairness convolution of all station
+tables, with the OI stations and the aggregated delay evaluated through
+PFQN_NCOI. The exact per-class mean queue length at any station follows from
+the OI functional-server (FNC) identity of PFQN_OI_FNC (Casale, QEST 2006):</p>
+<blockquote>
+<div><p>E[n_{i,r}] = ( sum_{0&lt;=b&lt;=N} Psi_{i,r}(b) G(N-b) ) / G(N) - 1,</p>
+</div></blockquote>
+<p>Psi_{i,r} being the FNC balance function built from that station’s balance
+table with f(n)=n_r. Per-class throughput X_r = G(N-e_r)/G(N); delay queue
+length and response time follow from Little’s law.</p>
+<p>General per-class visits at the OI stations are supported: they enter the
+v-weighted balanced-fairness balance Phi^v(n)=(1/mu(n)) sum_r v_r Phi^v(n-e_r).
+BCMP-station visits are arbitrary (folded into D).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_mem_supports">
+<span class="sig-name descname"><span class="pre">solver_nc_mem_supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_mem_supports" title="Link to this definition"></a></dt>
+<dd><p>[SUPPORTED, REASON, BLOCKING] = SOLVER_NC_MEM_SUPPORTS(SN)</p>
+<p>Checks whether the Maximum Entropy Method (Kouvatsos 1994) supports the
+model described by the network structure SN. Returns SUPPORTED=true and
+an empty REASON when the model is a plain open queueing network
+(Section 3.2: Source, Queue, Delay and Sink nodes; GE/GE/1, GE/GE/c and
+GE/GE/inf building blocks), a plain closed queueing network
+(Section 3.3: Queue and Delay nodes; G/G/1 and G/G/inf building blocks
+only, so finite multiserver stations are rejected), or a mixed
+open/closed network (composition of the two algorithms; single-server
+and IS stations only), in all cases without class switching and with
+non-priority scheduling disciplines only; otherwise SUPPORTED=false and
+REASON explains the first unsupported feature found.</p>
+<p>An open model with finite station buffers is also supported, provided it
+is single class: it is then solved by the censored GE/GE/c/0;N building
+block of Section 4.1, under loss (drop rule DROP) or transfer blocking
+(drop rule BAS, holding-node expansion of Tahilramani, Manjunath and
+Bose 1999). BLOCKING returns true for such a model, so the caller can
+route it to ME_OQN_BLK instead of ME_OQN. The GE distribution is only
+defined for scv &gt;= 1, so a finite-buffer model with a hypo-exponential
+service or arrival process is rejected rather than approximated.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_mem">
+<span class="sig-name descname"><span class="pre">solver_nc_mem</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_mem" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER,ACTUALMETHOD] = SOLVER_NC_MEM(SN, OPTIONS)</p>
+<p>Maximum Entropy Method (MEM) for Open and Closed Queueing Networks</p>
+<p>Implements the ME algorithms from Kouvatsos (1994) for analyzing
+queueing networks with general arrival and service processes under
+non-priority scheduling disciplines. Open models (Section 3.2) are
+decomposed into GE/GE/1, GE/GE/c and GE/GE/inf building blocks; closed
+models (Section 3.3) are solved by the two-stage pseudo-open network
+plus convolution algorithm on G/G/1 and G/G/inf building blocks; mixed
+models compose the two algorithms by product-form-style conditioning
+(open classes reduce the server capacity seen by the closed classes,
+closed occupancy inflates the open queue lengths).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn - Network structure from getStruct()</strong></p></li>
+<li><p><strong>options - Solver options with MEM-specific fields</strong> –</p>
+<ul>
+<li><p>config.mem_tol: convergence tolerance (default 1e-6)</p></li>
+<li><p>config.mem_maxiter: maximum iterations (default 1000)</p></li>
+<li><p>config.mem_verbose: print iteration info (default false)</p></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><p>QN - Mean queue lengths [M x R matrix]
+UN - Utilizations [M x R matrix]
+RN - Mean response times [M x R matrix]
+TN - Throughputs [M x R matrix]
+CN - System response times per class [1 x R], by Little’s law
+XN - System throughputs per class [1 x R]
+totiter - Number of iterations until convergence
+actualmethod - ‘mem’, or ‘mem.blocking’ when the model carries a finite</p>
+<blockquote>
+<div><p>station buffer and was solved by the censored GE/GE/c/0;N
+building blocks of Section 4.1</p>
+</div></blockquote>
+</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>D.D. Kouvatsos, “Entropy Maximisation and Queueing Network Models”,
+Annals of Operations Research, 48:63-126, 1994.</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_margaggr">
+<span class="sig-name descname"><span class="pre">solver_nc_margaggr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">lG</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_margaggr" title="Link to this definition"></a></dt>
+<dd><p>[PR,G,LG,RUNTIME] = SOLVER_NC_MARGAGGR(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_marg">
+<span class="sig-name descname"><span class="pre">solver_nc_marg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">lG</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_marg" title="Link to this definition"></a></dt>
+<dd><p>[PR,G,RUNTIME] = SOLVER_NC_MARG(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_lossn_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_lossn_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_lossn_analyzer" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_NC_LOSSN_ANALYZER Analyzes open loss networks with FCR</p>
+<p>This analyzer handles open queueing networks with a single multiclass
+Delay node inside a Finite Capacity Region (FCR) with DROP policy.</p>
+<p>The FCR admission rule is A n &lt;= C on the per-class occupancy vector n of
+the region, where the rows of A are assembled from every constraint the
+region declares: the global job cap, the memory budget weighted by the
+per-class sizes, the per-class job caps, and any explicit linear constraint
+set with FiniteCapacityRegion.setConstraint. Rows left unbounded are
+dropped rather than given a surrogate capacity.</p>
+<dl>
+<dt>Method selection (options.method):</dt><dd><dl class="simple">
+<dt>‘exact’ (default)    - Manjunath-Sikdar transform (lossn_manjunath): the</dt><dd><p>normalization constant is obtained exactly as a
+multidimensional contour integral evaluated by
+residues. Requires integer A and C.</p>
+</dd>
+<dt>‘rec’                - MDD-rec (lossn_rec): the same constant as the exact</dt><dd><p>sum over the admissible set, obtained by one
+memoised walk of the decision diagram holding it.
+Places no integrality demand on A or C.</p>
+</dd>
+</dl>
+<p>‘erlangfp’           - Erlang fixed-point (reduced-load) approximation.
+‘asy’                - Large-capacity (Kelly) limit (lossn_asy): link</p>
+<blockquote>
+<div><p>blocking from a convex dual problem, no state
+summation; accurate in heavy traffic and for large
+capacities, zero loss on underloaded links.</p>
+</div></blockquote>
+<dl class="simple">
+<dt>‘mci’                - Monte Carlo importance-sampling summation</dt><dd><p>(Ross-Wang 1992): estimates the normalization
+constant g(C) and class blocking with confidence
+intervals. Set options.samples and options.seed.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>The default is the residue transform on an integral region and MDD-REC on a
+fractional one. It used to fall back to ‘erlangfp’ there, an approximation,
+because the residue argument counts whole units; MDD-rec needs only that the
+admissible set be finite and bounded per coordinate, which it still is, so
+the fractional case is now exact as well.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_lcfsqn">
+<span class="sig-name descname"><span class="pre">solver_nc_lcfsqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">lcfsStat</span></em>, <em class="sig-param"><span class="pre">lcfsprStat</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_lcfsqn" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG] = SOLVER_NC_LCFSQN(SN, OPTIONS, LCFSSTAT, LCFSPRSTAT)
+Specialized NC solver for LCFS + LCFS-PR 2-station networks</p>
+<p>Wraps the pfqn_lcfsqn_ca algorithm and computes performance
+metrics using the convolution approach.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn         - network structure</strong></p></li>
+<li><p><strong>options    - solver options</strong></p></li>
+<li><p><strong>lcfsStat   - index of the LCFS station</strong></p></li>
+<li><p><strong>lcfsprStat - index of the LCFS-PR station</strong></p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Q - queue length matrix (stations x classes)
+U - utilization matrix (stations x classes)
+R - response time matrix (stations x classes)
+T - throughput matrix (stations x classes)
+C - cycle time vector (1 x classes)
+X - throughput vector (1 x classes)
+lG - log of normalizing constant</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_jointmarg">
+<span class="sig-name descname"><span class="pre">solver_nc_jointmarg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">nvec</span></em>, <em class="sig-param"><span class="pre">engine</span></em>, <em class="sig-param"><span class="pre">lG</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_jointmarg" title="Link to this definition"></a></dt>
+<dd><p>[PR,LPR,LG,RUNTIME] = SOLVER_NC_JOINTMARG(SN, OPTIONS, NVEC, ENGINE, LG)</p>
+<p>Joint probability that station I holds NVEC(I) jobs IN TOTAL, all classes
+summed out. This is NOT solver_nc_jointaggr, which fixes the per-class
+population of every station: each state here is the sum of jointaggr over
+the whole fibre of per-class tables with these row sums, and that fibre
+grows combinatorially. The permanent evaluates the sum in closed form
+(pfqn_jointmarg).</p>
+<p>LG, when supplied, is the log normalizing constant of the model, the same
+one that &#64;SolverNC/getProbAggr caches as result.Prob.logNormConstAggr.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_jointaggr_ld">
+<span class="sig-name descname"><span class="pre">solver_nc_jointaggr_ld</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_jointaggr_ld" title="Link to this definition"></a></dt>
+<dd><p>[PR,G,LG,RUNTIME] = SOLVER_NC_JOINTAGGR(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_jointaggr">
+<span class="sig-name descname"><span class="pre">solver_nc_jointaggr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_jointaggr" title="Link to this definition"></a></dt>
+<dd><p>[PR,G,LG,RUNTIME] = SOLVER_NC_JOINTAGGR(QN, OPTIONS)</p>
+<p>LG is the LOG normalizing constant, returned in the same slot as in
+solver_nc_joint so that the two callers can be written alike. It is what the
+analyzer computes; G = exp(LG) is the derived value and underflows first.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_joint">
+<span class="sig-name descname"><span class="pre">solver_nc_joint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_joint" title="Link to this definition"></a></dt>
+<dd><p>[PR,G,LG,RUNTIME] = SOLVER_NC_JOINT(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_dt_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_dt_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_dt_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_DT_ANALYZER(SN, OPTIONS)</p>
+<p>Exact normalizing-constant analysis of a discrete-time (slotted) queueing
+model, selected by OPTIONS.CONFIG.SLOTTED and classified by NC_IS_DT_MODEL.
+Two families are covered, both from Daduna (2001):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>chapter 2  a Bernoulli server fed by a Bernoulli arrival stream, with an</dt><dd><p>unbounded buffer (theorem 2.3, corollary 2.7), a finite buffer
+(corollary 2.8) or a load-dependent service probability
+(example 2.10); evaluated by DQSYS_BERNOULLI1;</p>
+</dd>
+<dt>chapter 3  a closed cycle of Bernoulli servers (theorem 3.2, corollary</dt><dd><p>3.4); evaluated by DPFQN_NC when the service probabilities are
+state independent and by DPFQN_NCLD otherwise.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Every metric is expressed on the slot lattice, which NC_IS_DT_MODEL requires
+to be the unit one: a Geometric(p) is the same law in every solver, so its
+per-slot probability is p only on a slot of length 1 (see
+LINE_SLOTTED_REQUEST). Rates are therefore per-slot probabilities and times
+are numbers of slots, which are also model time units.</p>
+<p>Metrics are SLOT-BOUNDARY values (late arrival with delayed access): the
+state is read after the arrivals of a slot and before its departures, the
+stationary law phi of Chao, Miyazawa and Pinedo (1999), example 12.10. The
+slot-inside law psi gives a smaller queue and a response time one slot
+shorter.</p>
+<p>On the cycle route the per-class split is proportional to the per-class
+population. Service in the cycle is type independent and FCFS forbids
+overtaking, so the cyclic order of the jobs is frozen; the marginal law of
+the queue lengths therefore carries no class information, and the long-run
+share of station j held by chain g is its population share N_g/N. That is
+the sense in which section 3.2 of the reference calls the multichain case a
+direct adaptation of the unichain one.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_dps_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_dps_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_dps_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_DPS_ANALYZER(SN, OPTIONS)</p>
+<p>Heavy-usage asymptotic analysis of the closed two-station network with one
+think (infinite-server) station and one discriminatory processor-sharing
+station, by the generating-function expansion of</p>
+<blockquote>
+<div><p>J.A. Morrison, “Asymptotic analysis of a large closed queueing network
+with discriminatory processor sharing”, Queueing Systems 9 (1991) 191-214.</p>
+</div></blockquote>
+<p>Admitted only on the exact shape NC_IS_DPS_MODEL tests for. The kernel is
+NPFQN_DPS_MORRISON; this function maps the model struct onto it and lifts the
+per-class DPS results into the station-by-class arrays the NC analyzers
+return.</p>
+<p>THERE IS NO NORMALIZING CONSTANT HERE. A DPS station is not product-form –
+that is the premise of the paper – so lG is returned as NaN, as it is on the
+maximum-entropy route. NC hosts this method because NC is where LINE keeps
+the asymptotic expansions of generating functions and normalizing-constant
+integrals (pana, mmint2, le, ble, gleint, rayint), which is the family
+Morrison’s expansion belongs to, not because a constant is being computed.</p>
+<p>Response times come from Little’s law on the queue-length result rather than
+from the expanded RESULT 2 (eq. 4.17), so that Q = R*T holds exactly in the
+returned table; the two agree to the order of the approximation, since
+Morrison derives (4.17) as the ratio (4.11)/(4.15).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cftp_supports">
+<span class="sig-name descname"><span class="pre">solver_nc_cftp_supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cftp_supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON] = SOLVER_NC_CFTP_SUPPORTS(SN, OPTIONS)</p>
+<p>&#64;brief Can the cftp perfect sampler be asked for this model?</p>
+<p>The model-class gate of the cftp method, asked as a predicate rather than
+raised. SOLVER_NC_CFTP calls it to refuse a model it cannot sample, and
+SolverNC.supportsModelMethod calls it so that a CALLER (model.help,
+findSolver, SolverAUTO) sees the same verdict before paying for a run.
+Keeping it in one place is the point: a second copy in the analyzer is how
+the report and the run drift into two different answers.</p>
+<p>The sampler is exact only on the closed single-class product form its
+balance function encodes; anything else must be refused, not approximated.
+What the feature registry CAN name (open classes, non-product-form
+disciplines, non-exponential service, …) is also declared in
+SolverNC.getMethodFeatureSet. The structural rules the registry has no name
+for are the class count, the station count and the steady-state restriction.
+The rest is stated TWICE ON PURPOSE: SolverNC.supportsModelMethod asks this
+predicate BEFORE the feature gate, and the analyzer asks it INSTEAD of the
+feature gate, so a construct declared only in the featset would be sampled
+away by a run with options.enableChecks=false.</p>
+<p>&#64;param sn NetworkStruct of the model
+&#64;param options solver options (read for timespan)
+&#64;return bool true when the cftp sampler may run
+&#64;return reason the refusal, or ‘’ when BOOL is true</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cacheqn_retrieval_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_cacheqn_retrieval_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cacheqn_retrieval_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[…] = SOLVER_NC_CACHEQN_RETRIEVAL_ANALYZER(SN, OPTIONS)</p>
+<p>NC analyzer for a CLOSED integrated cache-queueing model whose Cache node has a
+delayed-hit retrieval system. Delegates to da_cacheqn_retrieval with an NC
+network solve (load-dependent when the coalescing fetch station is present).
+Returns the true cache hit/miss probabilities (hit = P(item cached),
+miss = 1 - hit); the delayed-hit fraction folds into miss (delayedprob = 0).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_conv">
+<span class="sig-name descname"><span class="pre">solver_nc_conv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_conv" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER,METHOD] = SOLVER_NC_CONV(SN, OPTIONS)</p>
+<p>Exact normalizing constant solver for closed networks with Limited
+class-dependent (cdscaling) service rates, using the multichain
+convolution algorithm of Sauer (1983), Section 5.2.</p>
+<p>This solver handles models where some stations have class-dependent scaling
+(e.g., Flow-Equivalent Servers from aggregateFES).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cftp">
+<span class="sig-name descname"><span class="pre">solver_nc_cftp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cftp" title="Link to this definition"></a></dt>
+<dd><p>Draws iid states from the exact stationary distribution with pfqn_cftp and reduces them to the standard mean performance metrics.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn</strong> – Network structure.</p></li>
+<li><p><strong>options</strong> – Solver options (method, samples, seed).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – Mean queue length per station and class.
+UN: Utilization per station and class.
+RN: Response time per station and class.
+TN: Throughput per station and class.
+CN: System response time per class.
+XN: System throughput per class.
+Xs: Sampled states, one per row (samples x stations).
+Ts: Per-sample coalescence horizon or mixing steps.
+pAggr: Empirical probability of each distinct sampled state.
+SSq: Distinct sampled states, aligned with pAggr.</p>
+</dd>
+</dl>
+<p>[QN,UN,RN,TN,CN,XN,XS,TS,PAGGR,SSQ] = SOLVER_NC_CFTP(SN, OPTIONS)</p>
+<p>Perfect-sampling steady-state analysis of a closed single-class
+product-form network. States are drawn iid from the exact stationary
+distribution by monotone Coupling From The Past, so the estimator carries
+Monte Carlo error O(samples^(-1/2)) but never enumerates the state space.</p>
+<p>Reference: S. Kijima and T. Matsui, “Approximate/Perfect Samplers for
+Closed Jackson Networks”, Proc. Winter Simulation Conference, 2005.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cacheqn_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_cacheqn_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cacheqn_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER] = SOLVER_NC_CACHEQN_ANALYZER(SELF, OPTIONS)</p>
+<p>Integrated cache-queueing analyzer: delegates the decomposition-
+aggregation alternation between the isolated caches and the queueing
+network to da_cacheqn, supplying the NC-specific isolated-cache miss
+algorithm (exact recursion or SPM approximation) and network solver.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cache_missrate">
+<span class="sig-name descname"><span class="pre">solver_nc_cache_missrate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">parent</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">ch</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cache_missrate" title="Link to this definition"></a></dt>
+<dd><p>[MISSRATE, PIJ, METHOD, PIJLIST, SIGMA, COSTCAP] = SOLVER_NC_CACHE_MISSRATE(GAMMA, PARENT, M, N, LAMBDA, CH, OPTIONS)</p>
+<p>Miss rates of one isolated cache under OPTIONS.method, honouring the item
+sizes and cost caps in CH: exact recursion, size-tilted SPM, importance
+sampling, or the size-free SPM. Shared by the isolated analyzer and the
+cache-in-network fixed point, so both read item sizes the same way. PARENT
+is the list tree of cache_gamma_lp; the promotion-path check is skipped when
+it is empty. PIJLIST is the genuine per-list occupancy, set on the exact
+branch only.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_cache_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_cache_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_cache_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,PIJ,RUNTIME,METHOD,HITPROBLIST,ITEMPROB,LISTCOST] = SOLVER_NC_CACHE_ANALYZER(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_retrieval_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_retrieval_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_retrieval_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,HITPROB,MISSPROB,DELAYEDPROB,HITPROBLIST,LATENCY,RUNTIME,METHOD] = SOLVER_NC_RETRIEVAL_ANALYZER(SN, OPTIONS)</p>
+<p>Exact analysis of a delayed-hit (retrieval-system) cache via the product-form
+recurrence algorithms: retrieval_nc (normalizing constant) and retrieval_metrics
+(hit / miss / delayed-hit ratios). Latency is left to SolverMVA
+(retrieval_fpi_latency) and returned as NaN here.</p>
+<p>Those recurrences are exponential in the number of items, so OPTIONS.METHOD =
+‘rayint’ selects instead the ray (WKB) approximation of retrieval_rayint, which
+is polynomial. It applies only when every fetch station is infinite-server,
+where the delayed-hit constant factorizes exactly as prod_k D_k times the plain
+cache constant with access factors gamma_{k,j}/D_k; elsewhere it warns and falls
+back to the exact path. Accuracy is that of retrieval_rayint, i.e. roughly
+0.14*(1/min_j m_j + 1/(n - sum_j m_j)) in relative terms.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc">
+<span class="sig-name descname"><span class="pre">solver_nc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_sdr_refusal">
+<span class="sig-name descname"><span class="pre">nc_sdr_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_sdr_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = NC_SDR_REFUSAL(SN)</p>
+<p>May SOLVER_NC_SDR_ANALYZER run on this model? ‘’ when it may, otherwise the
+reason it may not, in the words the analyzer refuses with. A model that
+declares no state-dependent routing is not that route’s business and gets ‘’.</p>
+<p>The product form of Krzesinski (1987), “Multiclass Queueing Networks with
+State-Dependent Routing”, Performance Evaluation 7:125-143, eq. (16), is
+stated over the queue lengths of a CLOSED network whose customers keep their
+class, at BCMP centres whose f_i(n_i) admits chain-dependent rates only at the
+symmetric disciplines. Each clause below is one of those premises.</p>
+<p>ONE PREDICATE, TWO CALLERS. The analyzer asks it first and turns a non-empty
+answer into an error; NC_METHOD_REFUSAL asks it so that MODEL.HELP never
+offers a pair the run refuses. A new rule goes here, not at a call site.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_oi_refusal">
+<span class="sig-name descname"><span class="pre">nc_oi_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">route</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_oi_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = NC_OI_REFUSAL(SN, ROUTE)</p>
+<p>May the order-independent route ROUTE run on this model? ‘’ when it may,
+otherwise the reason it may not, in the words the analyzer refuses with.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>ROUTE = ‘oi’   the exact OI convolution, SOLVER_NC_OI_ANALYZER, reached on</dt><dd><p>the shape NC_IS_OI_MODEL tests for;</p>
+</dd>
+<dt>ROUTE = ‘pas’  the importance sampler of the two-station pass-and-swap</dt><dd><p>tandem, SOLVER_NC_PAS_IS_ANALYZER, reached on the shape
+NC_IS_PAS_MODEL tests for (and on an OI model asked for by
+‘is’ or ‘sampling’).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>The shape predicates say which analyzer a model reaches; this one says what
+that analyzer then refuses. The rank rate mu(supp n) of an OI station is a
+function of the RAW classes present, so a chain that switches class has no
+rank rate; the sampler places one job of each class per position, so it
+needs unit per-class visits; and both routes are intercepted by
+&#64;SolverNC/runAnalyzer AHEAD of the load-dependent and fork-join dispatches
+and build every BCMP station table from the server count alone, so a rate
+lattice would be dropped and a Fork would send the model to an image with
+open auxiliary classes, on which neither shape holds.</p>
+<p>ONE PREDICATE, THREE CALLERS. Each analyzer asks it first and turns a
+non-empty answer into an error; NC_METHOD_REFUSAL asks it so that MODEL.HELP
+never offers a pair the run refuses. A new rule goes here.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_nc_analyzer">
+<span class="sig-name descname"><span class="pre">solver_nc_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_nc_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,METHOD] = SOLVER_NC_ANALYZER(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_method_refusal">
+<span class="sig-name descname"><span class="pre">nc_method_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">forReport</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_method_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = NC_METHOD_REFUSAL(SN, METHOD, OPTIONS, FORREPORT)</p>
+<p>May METHOD run on this model? ‘’ when it may, otherwise the reason it may
+not, in the words the analyzer refuses with.</p>
+<p>FORREPORT (default TRUE) says WHICH QUESTION IS BEING ASKED, and for two
+method names the two questions have different answers:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>true  – “should MODEL.HELP offer this pair?” A pair that comes back as a</dt><dd><p>table of zeros must not be offered, so the answer is no.</p>
+</dd>
+<dt>false – “what does the reference DO when asked for it by name?” For</dt><dd><p>‘mmint2’ and ‘gleint’ outside their shape the reference deliberately
+WARNS AND RETURNS A ZERO TABLE (pfqn_nc.m, case {‘mmint2’,’gleint’}:
+lG = [] and return, unconditionally), and a caller who names the
+method keeps that answer.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>THE ASYMMETRY IS A RULING, NOT AN OVERSIGHT (2026-07-25, reaffirmed when this
+gate was added): the report answers “should this be offered” and the run
+answers “what does the reference do”. ‘comomld’ is NOT in that bucket –
+PFQN_COMOMRM_LD raises ‘The solver accepts at most a single queueing station.’
+natively – so it is refused on both paths.</p>
+<p>ONE PREDICATE, TWO CALLERS. &#64;SolverNC/runAnalyzer asks it once, ahead of the
+dispatch, and turns a non-empty answer into an error; SOLVERNC.SUPPORTSMODELMETHOD
+asks it so that MODEL.HELP and MODEL.FINDSOLVER never offer a (solver,method)
+pair that would raise, and so that SOLVERAUTO never delegates to one. Two
+copies of these rules is precisely how the report and the run drift apart,
+which is the failure this function exists to prevent, so a new rule goes here
+and not at a call site.</p>
+<p>ONLY WHAT THE FEATURE REGISTRY CANNOT NAME LIVES HERE. A feature set says “I
+ACCEPT this construct”, so it can refuse a model for HAVING something and
+never for LACKING it: “no think time” and “closed population only” are
+therefore expressed in SOLVERNC.GETMETHODFEATURESET by dropping
+SchedStrategy_INF and OpenClass, while “requires a cache”, “requires
+state-dependent routing”, “requires a loss network”, “requires exactly two
+stations” and “requires normal usage” have no such form and are decided here.
+So is “THIS ROUTE READS NO METHOD NAME”: the loss network, the M/M/1/K closed
+form, the paired LCFS convolution, the SDR product form and the cache
+analyzers each switch on a few method names and answer every other name with their
+own default, which would come back under the caller’s label.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_multiserver_policy">
+<span class="sig-name descname"><span class="pre">nc_multiserver_policy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_multiserver_policy" title="Link to this definition"></a></dt>
+<dd><p>POLICY = NC_MULTISERVER_POLICY(OPTIONS)</p>
+<p>Resolves options.config.multiserver into the multiserver handling SolverNC
+implements. SolverNC represents a finite multiserver station in one of two
+ways: Seidmann’s approximation (demand L/c plus a delay L(c-1)/c, applied in
+SOLVER_NC) or the exact load-dependent lattice mu(n)=min(n,c), which routes
+the model to SOLVER_NCLD. Returns one of:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>‘default’   the historical dispatch: Seidmann on method ‘default’, the</dt><dd><p>load-dependent lattice on method ‘exact’/’is’/’panald’, and
+the lattice on the 2-station Delay+multiserver topology</p>
+</dd>
+</dl>
+<p>‘seidmann’  Seidmann everywhere, including on ‘exact’
+‘lld’       the load-dependent lattice everywhere it is admissible,</p>
+<blockquote>
+<div><p>including on method ‘default’</p>
+</div></blockquote>
+</div></blockquote>
+<p>options.config.multiserver is a field of the GENERAL SolverOptions, shared
+with SolverMVA, which implements approximations SolverNC has no counterpart
+for (‘softmin’, ‘conway’, ‘krzesinski’, ‘suri’, ‘erlang’). Those are not
+errors here – one options struct is commonly reused across solvers – but
+they are not silently honoured either: they warn and fall back to ‘default’.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_lcfs_refusal">
+<span class="sig-name descname"><span class="pre">nc_lcfs_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_lcfs_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = NC_LCFS_REFUSAL(SN)</p>
+<p>May the paired LCFS / LCFS-PR route of SOLVER_NC run on this model? ‘’ when
+it may, otherwise the reason it may not, in the words SOLVER_NC refuses
+with. A model with no LCFS station is not that route’s business and gets ‘’.</p>
+<p>A non-preemptive LCFS station is served by SOLVER_NC_LCFSQN alone, the
+convolution of Casale (QUESTA 2026) for the closed two-station network of one
+LCFS and one LCFS-PR station; PFQN_LCFSQN_CA reads the two stations’ per-class
+rates and the per-class populations and nothing else, so anything the shape
+does not name is not ignored by accident but has no term in the product form:
+a third station, a self-loop, a server count above one, a rate lattice, a
+class that switches, an open chain (the fork-join image carries the
+parallelism as OPEN auxiliary classes, so a Fork counts as one).</p>
+<p>ONE PREDICATE, TWO CALLERS. SOLVER_NC asks it ahead of the LCFS arm and turns
+a non-empty answer into an error; NC_METHOD_REFUSAL asks it so that
+MODEL.HELP never offers a pair the run refuses. A new rule goes here.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_pas_model">
+<span class="sig-name descname"><span class="pre">nc_is_pas_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_pas_model" title="Link to this definition"></a></dt>
+<dd><p>ISPAS = NC_IS_PAS_MODEL(SN)</p>
+<p>True when the model is a closed two-station pass-and-swap (P&amp;S) tandem: both
+stations are OI/PAS (SchedStrategy.OI or SchedStrategy.PAS) and there is no
+other station. The swap graph may be empty, since an order-independent (OI)
+queue is exactly the P&amp;S specialization with an empty/zero swap graph: the
+importance-sampling analyzer SOLVER_NC_PAS_IS_ANALYZER covers both, as
+PFQN_PAS_IS with H=0 samples all microstates and reduces to PFQN_OI_IS.</p>
+<p>Used to bind the importance-sampling selectors (‘is’, and ‘sampling’ which
+maps to ‘is’ in the presence of OI/PAS stations). Note that a P&amp;S tandem with
+a NON-EMPTY swap graph is reducible (Comte &amp; Dorsman, 2021) and lies outside
+the exact path of NC_IS_OI_MODEL / SOLVER_NC_OI_ANALYZER, so it also takes
+this analyzer on ‘default’; a pure-OI tandem on ‘default’/’exact’ is caught
+earlier by the exact OI analyzer.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_oi_model">
+<span class="sig-name descname"><span class="pre">nc_is_oi_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_oi_model" title="Link to this definition"></a></dt>
+<dd><p>ISOI = NC_IS_OI_NC_MODEL(SN)</p>
+<p>True when the model is a closed, open or mixed queueing network containing at
+least one order-independent (OI) station (SchedStrategy.OI, or PAS with an
+empty swap graph) and every other station is a BCMP product-form station:
+infinite server (delay), PS, LCFS-PR, SIRO, or class-independent-rate FCFS
+(plus the Source of an open or mixed model). Such models are solved exactly
+by SOLVER_NC_OI_ANALYZER (closed: pfqn_ncoi; open: SOLVER_OI_OPEN_ANALYZER
+and pfqn_oi_open; mixed: SOLVER_NC_OI_MIXED and pfqn_oi_mixed).
+The OI requirement keeps pure-BCMP networks on the standard (faster) paths.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_normal_usage">
+<span class="sig-name descname"><span class="pre">nc_is_normal_usage</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">form</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_normal_usage" title="Link to this definition"></a></dt>
+<dd><p>TF = NC_IS_NORMAL_USAGE(SN, FORM)</p>
+<p>Is the closed model in NORMAL USAGE, the domain of the Mitra-McKenna PANACEA
+asymptotic expansion (J. ACM 33(3), 1986)?</p>
+<p>Normal usage asks that every queueing centre be able to absorb the load the
+think stations offer it: with rho_j0 = Ztot(j) the aggregate think demand of
+chain j, r_ij = L_ij / rho_j0 and mu_i(Ntot) the saturation rate,</p>
+<blockquote>
+<div><p>alpha_i = 1 - (sum_j N_j r_ij) / mu_i(Ntot) &gt; 0     for every centre i.</p>
+</div></blockquote>
+<p>Outside it the {phi(n)} series of the expansion DIVERGES, which is why
+PFQN_PANACEALD returns NaN there and PFQN_NCLD turns that NaN into a refusal
+rather than a numerical warning. This is a property of the demands and not of
+a construct the model declares, so it has no feature-registry name and cannot
+live in a feature set; NC_METHOD_REFUSAL is what carries it to the support
+gate.</p>
+<p>The rates are the ones SOLVER_NCLD would build: mu_i(n) = 1 for an ordinary
+single server, min(n,c) for a finite multiserver (the conversion runAnalyzer
+performs on the ‘panald’ arm), and the declared sn.lldscaling row when the
+model sets one. An infinite server is a think station and contributes to
+Ztot rather than to the centres.</p>
+<p>FORM selects which of the two shapes the demands take on the way to the
+expansion. ‘lattice’ (default) is the load-dependent one above, what
+PFQN_PANACEALD receives. ‘seidmann’ is the load-INDEPENDENT one of the
+‘pana’ arm of PFQN_NC, which SOLVER_NC reaches through Seidmann’s
+approximation: a c-server centre enters as demand L/c with mu_i(n) = 1 and its
+remainder L(c-1)/c is added to the think demand, so a multiserver model may be
+in normal usage in one form and not in the other, and the gate has to ask the
+form the run will take.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_lossn_model">
+<span class="sig-name descname"><span class="pre">nc_is_lossn_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_lossn_model" title="Link to this definition"></a></dt>
+<dd><p>[ISLOSSN, HASSHAPE] = NC_IS_LOSSN_MODEL(SN)</p>
+<p>Is this the loss network SOLVER_NC_LOSSN_ANALYZER solves, i.e. an OPEN model
+with a single finite capacity region whose only member is an infinite server,
+and whose admission rule DROPS every class?</p>
+<p>HASSHAPE reports the topology alone, without the DROP demand: a region of
+that shape under WAITQ (or any blocking rule) holds the arrival back instead
+of discarding it, which keeps the job in the region while it waits and is a
+queueing phenomenon the Erlang loss model has no state for. The two answers
+are returned separately because they have different remedies – switching the
+rule to DROP makes the first solvable here, while the second needs a solver
+that carries the region as state.</p>
+<p>Factored out of &#64;SolverNC/runAnalyzer, which decided the same question inline
+and could therefore not be asked it by the support gate; see
+NC_METHOD_REFUSAL.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_dt_model">
+<span class="sig-name descname"><span class="pre">nc_is_dt_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_dt_model" title="Link to this definition"></a></dt>
+<dd><p>DT = NC_IS_DT_MODEL(SN, OPTIONS)</p>
+<p>Classify SN against the two families of discrete-time product-form models
+of Daduna (2001) that SOLVER_NC_DT_ANALYZER can solve exactly. The route is
+requested with OPTIONS.CONFIG.SLOTTED (or TIMESCALE=’discrete’), read by
+LINE_SLOTTED_REQUEST exactly as SolverMAM and SolverLDES read it, and is
+never auto-detected: a Geometric service time is a perfectly ordinary
+continuous-time model unless the caller says the model lives on a slot
+lattice.</p>
+<p>The slot must be the unit one. The slot length is the lattice unit, not a
+rescaling of the laws, and a Geometric(p) steps in whole time units: on a
+slot d &gt; 1 it is off the lattice, and on d = 1/m it spends m slots per step,
+which is no longer the one-step Bernoulli server the product form needs.</p>
+<dl class="simple">
+<dt>Returns a struct with field KIND:</dt><dd><dl class="simple">
+<dt>‘bernoulli1’ - one Bernoulli server fed by a state dependent Bernoulli</dt><dd><p>arrival stream (chapter 2). Fields STATION, ARRIVALPROB,
+SERVICEPROB, CAPACITY.</p>
+</dd>
+<dt>‘cycle’      - closed cycle of Bernoulli servers (chapter 3). Fields</dt><dd><p>ORDER (stations in cycle order), SERVICEPROB (J-by-N
+matrix p_j(n)), POPULATION.</p>
+</dd>
+<dt>‘none’       - not a discrete-time product-form model. Field REASON says</dt><dd><p>why, and the analyzer turns it into an error rather than
+falling back to a continuous-time approximation.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>The admissible feature set is narrow because the discrete-time product form
+is narrow. Beyond the geometric service requirement:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>a cycle is the only topology; Daduna, section 4.1, records that general
+discrete-time topologies of FCFS Bernoulli servers have no product form;</p></li>
+<li><p>every station must be a single server. Pestien and Ramakrishnan, quoted
+in the same reference before example 2.10, proved that a multiserver
+node inside a cycle of geometrical queues destroys the product form for
+any finite server count;</p></li>
+<li><p>class switching is rejected, and a multichain cycle is admitted only
+through the aggregate population (see SOLVER_NC_DT_ANALYZER).</p></li>
+</ul>
+</div></blockquote>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_NC_DT_ANALYZER</span></code>, <code class="docutils literal notranslate"><span class="pre">DPFQN_NC</span></code>, <code class="docutils literal notranslate"><span class="pre">DPFQN_NCLD</span></code>, <code class="docutils literal notranslate"><span class="pre">DQSYS_BERNOULLI1</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_is_dps_model">
+<span class="sig-name descname"><span class="pre">nc_is_dps_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_is_dps_model" title="Link to this definition"></a></dt>
+<dd><p>ISDPS = NC_IS_DPS_MODEL(SN)</p>
+<p>True when the model is the closed two-station network that Morrison’s
+heavy-usage asymptotic expansion is derived for: one infinite-server (think)
+station and one single-server discriminatory-processor-sharing station, with
+exponential service everywhere and every class alternating between the two.
+Such models are solved by SOLVER_NC_DPS_ANALYZER (npfqn_dps_morrison).</p>
+<p>The shape is checked exactly, not approximately: outside it the expansion has
+no derivation behind it, so a model that misses any clause here is left to
+the ordinary NC routes (which refuse DPS) rather than answered wrongly.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="nc_lld_from_nservers">
+<span class="sig-name descname"><span class="pre">nc_lld_from_nservers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">latticeMax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#nc_lld_from_nservers" title="Link to this definition"></a></dt>
+<dd><p>LLDSCALING = NC_LLD_FROM_NSERVERS(SN, LATTICEMAX)</p>
+<p>Represents every finite multiserver station of a closed model as the exact
+load-dependent rate lattice mu(n)=min(n,c), the form SOLVER_NCLD consumes and
+PFQN_NCLD solves exactly. Returns [] when the conversion does not apply, in
+which case the caller keeps Seidmann’s approximation:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>no finite station has more than one server (forcing the lattice on an
+all-single-server model mishandles a self-looping closed chain)</p></li>
+<li><p>the total population is not finite (an open or mixed model) AND a
+LATTICEMAX is given; without one (the ‘exact’ arm) an open or mixed
+model gets a row of width max(closed population, largest finite c)</p></li>
+<li><p>the per-chain population lattice exceeds LATTICEMAX</p></li>
+</ul>
+</div></blockquote>
+<p>LATTICEMAX prices the exact enumeration SOLVER_NCLD performs, whose cost is
+unbounded in N while the multiserver test is topological. Callers pass the
+same 6000-state budget SolverCTMC uses for exact enumeration.</p>
+<p>The server count c is left on sn.nservers: SOLVER_NCLD keeps reading it to
+normalize utilization, and LLD_ENCODES_MULTISERVER recognises the pairing.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.MVA.html" class="btn btn-neutral float-left" title="solvers.MVA" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.SSA.html" class="btn btn-neutral float-right" title="solvers.SSA" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

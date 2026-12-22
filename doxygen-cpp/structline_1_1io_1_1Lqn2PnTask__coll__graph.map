@@ -1,0 +1,10 @@
+<map id="line::io::Lqn2PnTask" name="line::io::Lqn2PnTask">
+<area shape="rect" id="Node000001" title="Where to read a task replica." alt="" coords="5,347,156,372"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="37,95,124,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="80,135,74,211,76,288,82,346,76,347,70,288,69,211,75,134"/>
+<area shape="rect" id="Node000004" href="$structline_1_1io_1_1Lqn2PnCell.html" title="A (place, class) pair of the Petri net, by node and class NAME." alt="" coords="129,211,275,236"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="105,128,192,209,188,212,101,132"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="11,5,150,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="83,59,83,94,78,94,78,59"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="184,248,93,348,89,345,180,244"/>
+</map>

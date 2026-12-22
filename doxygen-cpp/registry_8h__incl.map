@@ -1,0 +1,9 @@
+<map id="include/line/reg/registry.h" name="include/line/reg/registry.h">
+<area shape="rect" id="Node000001" title="Coverage registry of the C++ port." alt="" coords="51,5,237,31"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,79,91,104"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="130,33,76,72,73,68,127,29"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,79,173,104"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="147,31,147,65,141,65,141,31"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="198,79,261,104"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="159,29,207,68,203,72,156,33"/>
+</map>

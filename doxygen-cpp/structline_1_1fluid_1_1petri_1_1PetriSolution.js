@@ -1,0 +1,25 @@
+var structline_1_1fluid_1_1petri_1_1PetriSolution =
+[
+    [ "converged", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a95b179a473ba60ae8eaa751c173c3d18", null ],
+    [ "iters", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a6d82100d105240c3f0a9243d6e074ce7", null ],
+    [ "petri", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#acf1b9cea36ca5fc9cb762df7c1fe443b", null ],
+    [ "QN", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#afbef966de84072a99434852a8f55a757", null ],
+    [ "QNt", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a86d878b1c2ff8251aa0484dc802ae380", null ],
+    [ "QStd", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a2c4fbb1e50480936232904d8940ef4ad", null ],
+    [ "QVar", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a5e6526779168b6a77368bd9684dba7da", null ],
+    [ "resnorm", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a0aec7c91eb78308e42e19ee838f88e6d", null ],
+    [ "RN", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a8a621936784ef8182ea027e907788a15", null ],
+    [ "runtime", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a24ab17bf851851f7e8cd6ec777233219", null ],
+    [ "Sigma", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a8ec1ae57e4795ae74f6eae1bfe068818", null ],
+    [ "Sigmat", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a2055d98a4536a3a7d7e10f5dfe381b09", null ],
+    [ "switches", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#afc7a4bfcfd9dbd3a39fd08fb7cae5c79", null ],
+    [ "t", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#acb0f5b83cd199014cae10aa7f981f6b0", null ],
+    [ "TN", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#ae7b7f6e481fae38889f6f906cf9a6dbb", null ],
+    [ "TNt", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#afe482f49178699ecf9ea55dd3b93e36e", null ],
+    [ "tvar", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#ad69c13b1b3499c9f4ebd777eef36ab65", null ],
+    [ "UN", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a905ce1d952c4309be8710994ebf5c9d0", null ],
+    [ "UNt", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#ae9380fa1a9d877bb9bf5008d1e64c7b6", null ],
+    [ "warnings", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#abfdbabe8cb2578f1e03058b8f42e8667", null ],
+    [ "x", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#a251fa9457cee95315e3c435fcd18a3c4", null ],
+    [ "xvec_t", "structline_1_1fluid_1_1petri_1_1PetriSolution.html#ad04545a91498aa67aa8a6749dc515b54", null ]
+];

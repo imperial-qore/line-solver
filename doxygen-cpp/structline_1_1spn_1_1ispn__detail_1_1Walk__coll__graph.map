@@ -1,0 +1,17 @@
+<map id="line::spn::ispn_detail::Walk" name="line::spn::ispn_detail::Walk">
+<area shape="rect" id="Node000001" title=" " alt="" coords="281,328,437,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="287,225,431,250"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="362,264,362,328,357,328,357,264"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="321,101,451,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="383,141,364,225,359,224,378,139"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="95,217,263,257"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="308,125,248,136,224,144,208,153,196,167,189,184,182,218,177,217,184,182,192,164,204,149,221,139,247,131,307,120"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="455,225,605,250"/>
+<area shape="poly" id="edge8_Node000007_Node000003" title=" " alt="" coords="421,132,446,149,490,188,522,223,518,226,486,192,443,153,418,136"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="367,5,405,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="389,45,389,101,383,101,383,45"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="224,262,329,325,326,330,221,267"/>
+<area shape="rect" id="Node000006" href="$structline_1_1spn_1_1ispn__detail_1_1Arc.html" title=" " alt="" coords="5,101,191,127"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="95,140,94,167,102,192,113,205,127,215,124,219,109,209,97,195,89,167,90,140"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="502,260,390,330,387,326,499,255"/>
+</map>

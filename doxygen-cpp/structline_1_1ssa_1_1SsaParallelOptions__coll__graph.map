@@ -1,0 +1,9 @@
+<map id="line::ssa::SsaParallelOptions" name="line::ssa::SsaParallelOptions">
+<area shape="rect" id="Node000001" title="The replicated engine&#39;s knobs: the serial engine&#39;s, plus the two the reference reads from options...." alt="" coords="5,271,211,296"/>
+<area shape="rect" id="Node000002" href="$structline_1_1ssa_1_1SsaSerialOptions.html" title="The serial engine&#39;s knobs: SsaOptions plus the three the serial path reads and the NRM has no use for..." alt="" coords="11,196,205,221"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="111,236,111,270,105,270,105,236"/>
+<area shape="rect" id="Node000003" href="$structline_1_1ssa_1_1SsaOptions.html" title="Controls, defaulting to SolverOptions(&#39;SSA&#39;) in the reference." alt="" coords="29,121,187,147"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="111,161,111,196,105,196,105,161"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="65,5,151,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="111,45,111,121,105,121,105,45"/>
+</map>

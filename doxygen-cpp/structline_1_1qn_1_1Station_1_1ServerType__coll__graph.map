@@ -1,0 +1,17 @@
+<map id="line::qn::Station&lt; T &gt;::ServerType" name="line::qn::Station&lt; T &gt;::ServerType">
+<area shape="rect" id="Node000001" title="A heterogeneous server pool: count servers that serve only compatible classes, each with its own serv..." alt="" coords="150,343,285,383"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,239,118,265"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,271,194,341,191,345,99,275"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,239,72,239,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,239,292,265"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="220,279,220,343,215,343,215,279"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="250,109,379,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="269,142,252,153,238,167,228,185,223,204,220,239,214,239,218,203,224,183,234,164,249,149,266,138"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="316,232,471,272"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="311,148,310,178,312,193,318,207,329,219,343,230,340,234,325,223,314,209,307,194,305,178,306,147"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="373,5,411,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="377,43,326,110,321,107,373,40"/>
+<area shape="poly" id="edge7_Node000007_Node000006" title=" " alt="" coords="425,34,442,53,454,83,456,108,453,165,457,187,457,197,453,209,443,223,431,234,427,230,439,219,448,207,452,196,452,188,448,165,451,108,449,84,438,56,421,38"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="361,283,305,321,260,345,258,340,303,316,358,278"/>
+</map>

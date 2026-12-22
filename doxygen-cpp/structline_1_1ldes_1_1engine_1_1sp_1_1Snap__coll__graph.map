@@ -1,0 +1,21 @@
+<map id="line::ldes::engine::sp::Snap" name="line::ldes::engine::sp::Snap">
+<area shape="rect" id="Node000001" title="Jobs held everywhere at one instant, indexed by station." alt="" coords="1187,119,1320,159"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="700,17,875,71"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="888,46,979,56,1074,72,1144,93,1206,116,1205,121,1143,98,1073,77,978,61,888,52"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,163,291,189"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="249,151,278,128,314,108,363,90,414,76,518,56,616,45,700,41,700,46,617,50,519,61,415,81,365,95,316,113,281,133,252,156"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="700,96,875,136"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="295,158,314,155,521,131,699,118,700,123,522,136,315,160,296,163"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="899,164,1073,204"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="305,174,898,180,898,186,305,179"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="899,228,1073,268"/>
+<area shape="poly" id="edge11_Node000007_Node000003" title=" " alt="" coords="304,183,494,205,899,239,898,245,493,211,304,189"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="502,295,667,321"/>
+<area shape="poly" id="edge10_Node000008_Node000003" title=" " alt="" coords="241,200,271,246,291,268,316,286,361,304,409,313,457,317,502,316,502,321,457,322,408,319,359,309,313,290,288,272,266,249,237,203"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,163,44,189"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,173,161,173,161,179,58,179"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="888,118,1187,133,1186,138,888,124"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="1086,167,1162,155,1186,150,1187,155,1163,160,1087,172"/>
+<area shape="poly" id="edge8_Node000001_Node000007" title=" " alt="" coords="1081,222,1162,192,1223,157,1225,161,1164,197,1083,227"/>
+<area shape="poly" id="edge9_Node000007_Node000008" title=" " alt="" coords="681,305,775,300,874,285,938,266,939,271,875,291,776,305,682,311"/>
+</map>

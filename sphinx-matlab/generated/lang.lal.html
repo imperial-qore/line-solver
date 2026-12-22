@@ -1,0 +1,2155 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lang.lal &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="lang.layered" href="lang.layered.html" />
+    <link rel="prev" title="lang.constant" href="lang.constant.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">lang.lal</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/lang.lal.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.constant.html" class="btn btn-neutral float-left" title="lang.constant" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.layered.html" class="btn btn-neutral float-right" title="lang.layered" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="lang-lal">
+<h1>lang.lal<a class="headerlink" href="#lang-lal" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-lang.lal">
+<dt class="sig sig-object mat" id="lal_native_lang">
+<span class="sig-name descname"><span class="pre">lal_native_lang</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">defaults</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_native_lang" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_NATIVE_LANG(OPTIONS, DEFAULTS) true when OPTIONS.lang lets a LAL
+Composition be solved natively.</p>
+<p>A LAL composition is solved by the MATLAB LAL runners only; there is no
+Java, Python or C++ backend for it. Native Python refuses any lang other
+than its native ‘python’ with LINE:unsupported:Language, and the MATLAB
+twin of that native lang is ‘matlab’. The solver’s default lang
+(DEFAULTS.lang) is accepted as well: it follows the session-wide
+LINE_DEFAULT_LANG of a backend suite run, which the user did not request
+for this solver, and a composition solved under it is still solved here.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_transition">
+<span class="sig-name descname"><span class="pre">lal_transition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">role</span></em>, <em class="sig-param"><span class="pre">value</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">priority</span></em>, <em class="sig-param"><span class="pre">label</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_transition" title="Link to this definition"></a></dt>
+<dd><p>T = LAL_TRANSITION(SOURCE, ACTION, ROLE, VALUE, TARGET, PRIORITY, LABEL)</p>
+<p>One LAL transition record with the field order of lal_empty_transitions.
+PRIORITY defaults to 0 and LABEL to [] (the default ‘Agent.action’).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_tables_lookup">
+<span class="sig-name descname"><span class="pre">lal_tables_lookup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">composition</span></em>, <em class="sig-param"><span class="pre">table</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_tables_lookup" title="Link to this definition"></a></dt>
+<dd><p>VALUE = LAL_TABLES_LOOKUP(COMPOSITION, TABLE, ACTION…) throughput of one LAL action</p>
+<p>MATLAB port of line_solver.lal.tables.act_value, behind getAvgAct on
+SolverCTMC, SolverSSA, SolverAG and SolverMAM. TABLE is the solver’s
+action table (Action, Throughput). The action is named as in
+lal_resolve_labels: a label (a trailing ‘[*]’ sums the family), an agent
+action, a node action, or NODE, EVENT[, CLASS], optionally followed by
+‘mode’, M for a Petri-net mode. An open class or ‘[*]’ sums every row
+LABEL[…]. An unknown action raises LINE:input:Argument.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_signature_equal">
+<span class="sig-name descname"><span class="pre">lal_signature_equal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">a</span></em>, <em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_signature_equal" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_SIGNATURE_EQUAL(A, B) compare two cache keys of a LAL solver run</p>
+<p>A and B are the signature structs the LAL solver branches store with
+their results (a ‘model’ field holding the model record, plus options).
+As Python’s repr(snapshot), the embedded LINE models compare by identity
+(the same handle) and everything else by value (lal_model_signature); a
+Composition.refresh does not by itself invalidate a cached result.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_selected">
+<span class="sig-name descname"><span class="pre">lal_selected</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">imm</span></em>, <em class="sig-param"><span class="pre">pri</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_selected" title="Link to this definition"></a></dt>
+<dd><p>KEEP = LAL_SELECTED(IMM, PRI) maximal progress and immediate priorities</p>
+<p>MATLAB port of line_solver.lal.core.selected. IMM and PRI flag the
+immediate events among the enabled ones and give their priorities; KEEP
+is the logical mask of the events that may fire: every event when none is
+immediate, otherwise the immediate events of the highest priority.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_reward_values">
+<span class="sig-name descname"><span class="pre">lal_reward_values</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_reward_values" title="Link to this definition"></a></dt>
+<dd><p>[NAMES, VALUES] = LAL_REWARD_VALUES(SNAPSHOT, S, PROBS) expectation of each declared reward</p>
+<p>MATLAB port of line_solver.lal.ctmc.reward_values. Each reward declared
+with Composition.setReward (snapshot.rewards) is evaluated on the
+LALStateView of every joint state (row of S) of nonzero probability and
+averaged with PROBS. NAMES is a column cellstr, VALUES a column vector.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_resolve_labels">
+<span class="sig-name descname"><span class="pre">lal_resolve_labels</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">composition</span></em>, <em class="sig-param"><span class="pre">args</span></em>, <em class="sig-param"><span class="pre">mode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_resolve_labels" title="Link to this definition"></a></dt>
+<dd><p>[LABEL, FAMILY] = LAL_RESOLVE_LABELS(COMPOSITION, ARGS, MODE) name of a LAL action</p>
+<p>MATLAB port of line_solver.lal.tables.resolve_labels. ARGS is a cell
+naming one action in one of four ways:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>{‘Label’}              a label exactly as in getActTable (a trailing</dt><dd><p>‘[*]’ sums an index family, e.g. ‘Queue1.DEP[*]’);</p>
+</dd>
+</dl>
+<p>{agent.action(‘x’)}    an action of a hand-declared agent (LALActionRef);
+{comp.action(…)}     a node action of an embedded model (LALNodeRef),</p>
+<blockquote>
+<div><p>whose open class sums the family over classes;</p>
+</div></blockquote>
+<dl class="simple">
+<dt>{node, event[, cls]}   resolved through COMPOSITION.action, with MODE a</dt><dd><p>Petri-net mode name ([] for none).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>LABEL is the label (or the prefix of the family) and FAMILY is true when
+the rows LABEL[…] are summed.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_object_laws">
+<span class="sig-name descname"><span class="pre">lal_object_laws</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">obj</span></em>, <em class="sig-param"><span class="pre">prefix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_object_laws" title="Link to this definition"></a></dt>
+<dd><p>LAWS = LAL_OBJECT_LAWS(OBJ, PREFIX) every distribution an object holds</p>
+<p>MATLAB port of line_solver.lal.markov.object_laws. LAWS is an Nx2 cell
+{path, distribution} collecting every Distribution held in the properties
+of OBJ (all of them, read through struct(OBJ)), descending into cells,
+structs, containers.Map values and node sections (Section objects), at
+most five levels deep. Model objects (nodes, classes, networks, LQN
+elements) are not descended into: each is walked from its own entry, so
+that back-references do not loop.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_model_signature">
+<span class="sig-name descname"><span class="pre">lal_model_signature</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_model_signature" title="Link to this definition"></a></dt>
+<dd><p>[MODEL, PARTS] = LAL_MODEL_SIGNATURE(MODEL) a model record fit for comparison</p>
+<p>Python keys a LAL result on repr(snapshot), in which an embedded LINE
+model appears by identity. Here each embedded model (an EmbeddedNetwork or
+EmbeddedEnvironment handle) is taken out of the record and returned in
+the cell PARTS, its place holding only its class, so that the remaining
+record compares by value and the parts compare by handle identity
+(lal_signature_equal), never property by property.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_model_features">
+<span class="sig-name descname"><span class="pre">lal_model_features</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_model_features" title="Link to this definition"></a></dt>
+<dd><p>FEATURES = LAL_MODEL_FEATURES(MODEL) features only the extended kernel interprets</p>
+<p>MATLAB port of line_solver.lal.core.model_features. FEATURES is a sorted
+cellstr subset of {‘embedded’, ‘functional’, ‘immediate’, ‘multilabel’}:
+an embedded LINE model (or a hand passive joining its events), a rate or
+weight given as a function handle, an immediate action, and a transition
+crediting one firing to several labels. The legacy timed kernel
+(lal_event_kernel), NRM, the AG non-CTMC methods, MDD and the MAM
+recognizers refuse a model with any of them.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_markovian_distribution">
+<span class="sig-name descname"><span class="pre">lal_markovian_distribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">args</span></em>, <em class="sig-param"><span class="pre">numeric</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_markovian_distribution" title="Link to this definition"></a></dt>
+<dd><p>D = LAL_MARKOVIAN_DISTRIBUTION(DIST, ARGS, NUMERIC) one Markovian law from a declaration</p>
+<p>MATLAB port of line_solver.lal.network.markovian_distribution, shared by
+the declarative network subset (lal_build_network): ‘exp RATE’,
+‘erlang RATE PHASES’, ‘erlang_mean_order MEAN PHASES’,
+‘hyperexp P RATE1 RATE2’, ‘ph ALPHA T’, ‘aph ALPHA T’,
+‘coxian RATES PROBS’, ‘map D0 D1’, ‘mmpp2 L0 L1 S0 S1’,
+‘mmap D0 D1 D11 … D1K’, ‘bmap D0 D1 … DB’, ‘mph ALPHA S EXITS’,
+‘immediate now’ and ‘disabled’. Vectors and matrices are written as JSON
+(‘[[-2,1],[0,-3]]’); EXITS is one row per mark. NUMERIC parses a scalar
+word (default lal_number). D is [] when DIST/ARGS match no form.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_markov_check">
+<span class="sig-name descname"><span class="pre">lal_markov_check</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">where</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_markov_check" title="Link to this definition"></a></dt>
+<dd><p>KIND = LAL_MARKOV_CHECK(DIST, WHERE) classify one law for LAL</p>
+<p>MATLAB port of line_solver.lal.markov.classify / check_markovian. LAL
+captures the MARKOVIAN models LINE can declare, and nothing else. KIND is
+‘timed’ (Exp, Erlang, HyperExp, PH, APH, Coxian, Cox2, MAP, MMPP2,
+MarkedMAP with its MPH and BMAP subclasses, MarkedMMPP), ‘immediate’
+(Immediate) or ‘disabled’ (Disabled). Any other law raises
+LINE:unsupported:NonMarkovian naming the law and, when given, the place
+WHERE it was declared.</p>
+<p>The accepted set is EXPLICIT and deliberately narrower than
+ProcessType.isMarkovian, which also admits ME/CME and RAP
+(matrix-exponential laws with no CTMC representation in general), DMAP
+and MMDP (discrete time) and the time-inhomogeneous marked schedules; all
+of them are refused here even though ME, RAP and MMDP subclass Markovian.
+Classification reads the DECLARED distribution object, never sn.proc,
+which stores an Erlang fit of Gamma, Weibull, Lognormal, Pareto and
+Uniform that a matrix-based test would wrongly pass.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_is_hidden">
+<span class="sig-name descname"><span class="pre">lal_is_hidden</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">hidden</span></em>, <em class="sig-param"><span class="pre">label</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_is_hidden" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_IS_HIDDEN(HIDDEN, LABEL) true when Composition.hide removed LABEL</p>
+<p>HIDDEN is the cellstr of hidden labels of the model record; an entry
+‘X[*]’ hides X and every label X[…].</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_events">
+<span class="sig-name descname"><span class="pre">lal_events</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_events" title="Link to this definition"></a></dt>
+<dd><p>E = LAL_EVENTS(MODEL) event labels and the extended joint-state event kernel</p>
+<p>MATLAB port of line_solver.lal.core.events / event_labels. Returns a
+struct with fields</p>
+<blockquote>
+<div><dl class="simple">
+<dt>E.labels     1xL event labels: hand active/immediate labels (a</dt><dd><p>transition’s ‘label’, else ‘Agent.action’; for a minimum
+synchronization only its first active endpoint names the
+event), then the node keys of every embedded LINE model and
+the node keys hand agents inject into it</p>
+</dd>
+<dt>E.names      1xA part names; E.nstates the number of local states of</dt><dd><p>each hand agent (0 for an embedded model)</p>
+</dd>
+</dl>
+<p>E.isEmbedded 1xA logical; E.nameIndex containers.Map name -&gt; column
+E.outgoing   &#64;(s) -&gt; [T, LC, R, IMM, PRI]: from the joint state s (row</p>
+<blockquote>
+<div><p>of 1-based local state indices, or global state indices of
+the embedded models) the enabled events, one per row: target
+states T, label index vectors LC (a cell, one firing may
+carry several labels), rates R (weights when immediate),
+immediate flags IMM and priorities PRI</p>
+</div></blockquote>
+</div></blockquote>
+<p>Semantics, as in the Python reference: a synchronized active (or
+immediate) transition is blocked when any passive partner has no matching
+transition; passive weights are normalized within each partner’s current
+state; a hand action synchronized with a node ARV key injects an arrival
+of an open class (resolved by the node’s own state handler) and also
+carries that node key; hand passives joined to a node key (ext_syncs) join
+every event of the embedded model that carries a matching key and block it
+while disabled. Timed actions of one agent obey their priorities: a timed
+action is disabled while one of the same agent with a higher priority is
+enabled. Maximal progress among immediate events is applied by the caller
+(lal_selected). Rates and weights may be function handles of the
+joint-state view (LALStateView).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_embed_part">
+<span class="sig-name descname"><span class="pre">lal_embed_part</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">prefix</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_embed_part" title="Link to this definition"></a></dt>
+<dd><p>PART = LAL_EMBED_PART(MODEL, PREFIX, CUTOFF) turn a LINE model object into a LAL part</p>
+<p>MATLAB port of line_solver.lal.embed.embed_part. PART is an Agent or an
+embedded model:</p>
+<blockquote>
+<div><p>Network          EmbeddedNetwork, one agent per node;
+Environment      EmbeddedEnvironment, a stage agent plus its stage models;
+LayeredNetwork   EmbeddedNetwork of LINE’s own LQN2QN translation;
+MarkovProcess    one Agent with a timed action T_i_j per generator entry,</p>
+<blockquote>
+<div><p>labelled ‘&lt;agent&gt;.T[i-&gt;j]’ (states named by the rows of
+its state space when given), starting uniformly;</p>
+</div></blockquote>
+<dl class="simple">
+<dt>MarkovChain      one DISCRETE-time Agent: transition probabilities are</dt><dd><p>per-step weights, self-steps included; a DTMC with matrix
+P has the stationary law of the CTMC with generator P - I,
+so throughputs read as per-step frequencies;</p>
+</dd>
+<dt>Workflow         one renewal Agent labelled by activity through the</dt><dd><p>series-parallel tree (Workflow.getSPTree), composed with
+the operators toPH uses (serial, AND-parallel, OR-mixture,
+geometric loop); the completion of activity A is the event
+‘&lt;agent&gt;.A’ and the completion of the whole workflow
+‘&lt;agent&gt;.complete’; zero-time activities and skipped loop
+branches are immediate actions. A workflow that is not
+series-parallel carries LINE’s block-reduced law with the
+completion as its only event.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>PREFIX names the part (default: the model name when it is an identifier);
+CUTOFF bounds open classes and applies to Network, Environment and
+LayeredNetwork only. Every law must be Markovian
+(LINE:unsupported:NonMarkovian).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_coverage_table">
+<span class="sig-name descname"><span class="pre">lal_coverage_table</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#lal_coverage_table" title="Link to this definition"></a></dt>
+<dd><p>T = LAL_COVERAGE_TABLE() coverage matrix of LAL against the features LINE declares</p>
+<p>MATLAB port of line_solver.lal.coverage.coverage_table. LAL captures ALL
+and ONLY the Markovian models LINE declares; this table is the checked-in
+record of that claim, one row per feature, so that a feature LINE gains
+and LAL does not cover shows up as a missing row rather than as a silent
+gap. Columns:</p>
+<blockquote>
+<div><p>Family, Feature  what LINE declares;
+Status           ‘accepted’, ‘refused’ (outside the Markovian scope, with</p>
+<blockquote>
+<div><p>LINE:unsupported:NonMarkovian or the named error) or
+‘gap’ (Markovian, but not yet expressible);</p>
+</div></blockquote>
+<p>Hand             expressible by hand-declared agents;
+Embedded         expressible by embedding the LINE object;
+Solvers          LAL solver paths that interpret it;
+Reason           the refusal or gap reason.</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_complement">
+<span class="sig-name descname"><span class="pre">lal_complement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">events</span></em>, <em class="sig-param"><span class="pre">allrates</span></em>, <em class="sig-param"><span class="pre">vanish</span></em>, <em class="sig-param"><span class="pre">initDist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_complement" title="Link to this definition"></a></dt>
+<dd><p>[TANGIBLE, INITIAL, Q, EVENTS, P0, NV] = LAL_COMPLEMENT(EVENTS, ALLRATES, VANISH, INITDIST)</p>
+<p>Eliminate the vanishing states of a labelled LAL chain by stochastic
+complementation (MATLAB port of line_solver.lal.core._complement).
+EVENTS is the 1xE cell of SxS label rate matrices, ALLRATES the SxS sum of
+the arc rates (immediate arcs carry their weights), VANISH the Sx1 logical
+mask of the vanishing states and INITDIST the 1xS initial distribution.
+With T the tangible and V the vanishing states, N = (-Q_VV)^-1 and Q the
+off-diagonal arc rates, the generator over T is Q_TT + Q_TV N Q_VT and the
+matrix of label a is</p>
+<blockquote>
+<div><p>R_TT + R_TV N Q_VT + Q_TV N R_VT + Q_TV N R_VV N Q_VT,</p>
+</div></blockquote>
+<p>so a firing inside a vanishing excursion is credited to the tangible state
+the excursion starts from and the one it ends in. The initial law is
+carried through the vanishing states the same way. Returns the 1-based
+TANGIBLE state indices, the INITIAL tangible index, the generator Q, the
+complemented EVENTS, the initial law P0 over T and the number NV of
+eliminated states. Refuses (LINE:unsupported:Model) a chain whose every
+state is vanishing, and immediate actions forming a cycle that never
+returns to a tangible state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_check_network">
+<span class="sig-name descname"><span class="pre">lal_check_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network</span></em>, <em class="sig-param"><span class="pre">where</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_check_network" title="Link to this definition"></a></dt>
+<dd><p>LAL_CHECK_NETWORK(NETWORK, WHERE) refuse a Network holding a non-Markovian specification</p>
+<p>MATLAB port of line_solver.lal.markov.check_network. Walks every node
+and job class (lal_object_laws), so that service, arrival, setup,
+delay-off, patience, retrial, switchover, breakdown, heterogeneous-server
+and Petri-net mode laws are all covered without naming each property,
+and classifies each law with lal_markov_check. A Cache draws its item
+popularity, and a Fork its tasks per link, from discrete laws that are not
+holding times, so those are skipped there (a Replayer is still refused).
+Batch arrivals (a discrete batch-size law) and fluid Petri-net places are
+refused as well. Errors are LINE:unsupported:NonMarkovian.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_check_layered">
+<span class="sig-name descname"><span class="pre">lal_check_layered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_check_layered" title="Link to this definition"></a></dt>
+<dd><p>LAL_CHECK_LAYERED(LQN) refuse a LayeredNetwork with a non-Markovian demand, think time or arrival</p>
+<p>MATLAB port of line_solver.lal.markov.check_layered: every host, task,
+entry and activity of LQN is walked (lal_object_laws) and each law it
+holds is classified with lal_markov_check (LINE:unsupported:NonMarkovian).
+An ItemEntry’s discrete popularity law is exempt, as a Cache’s is in
+lal_check_network; a Replayer is still refused.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_check_environment">
+<span class="sig-name descname"><span class="pre">lal_check_environment</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">env</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_check_environment" title="Link to this definition"></a></dt>
+<dd><p>LAL_CHECK_ENVIRONMENT(ENV) refuse an Environment with a non-Markovian holding law or stage model</p>
+<p>MATLAB port of line_solver.lal.markov.check_environment: every stage
+transition law of ENV and every stage model (lal_check_network) must be
+Markovian (LINE:unsupported:NonMarkovian).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_agent_state_rows">
+<span class="sig-name descname"><span class="pre">lal_agent_state_rows</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_agent_state_rows" title="Link to this definition"></a></dt>
+<dd><p>[AGENTCOL, STATECOL, PROBCOL] = LAL_AGENT_STATE_ROWS(SNAPSHOT, S, PROBS)</p>
+<p>Marginal state probabilities of every agent (MATLAB port of
+line_solver.lal.ctmc.agent_state_rows). S holds one joint state per row
+(1-based local indices; global state indices for an embedded model) and
+PROBS their probabilities. A hand agent contributes one row per state. An
+embedded LINE model contributes one agent per stateful node, whose state
+is the node’s row of LINE’s state space (‘[v1 v2 …]’), plus, for an
+embedded Environment, the stage agent ‘Env’; their names carry the
+embedding prefix.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_agent_record">
+<span class="sig-name descname"><span class="pre">lal_agent_record</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">states</span></em>, <em class="sig-param"><span class="pre">initial</span></em>, <em class="sig-param"><span class="pre">transitions</span></em>, <em class="sig-param"><span class="pre">initialDistribution</span></em>, <em class="sig-param"><span class="pre">unbounded</span></em>, <em class="sig-param"><span class="pre">unboundedInitial</span></em>, <em class="sig-param"><span class="pre">queueInfo</span></em>, <em class="sig-param"><span class="pre">embedded</span></em>, <em class="sig-param"><span class="pre">discrete</span></em>, <em class="sig-param"><span class="pre">vars</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_agent_record" title="Link to this definition"></a></dt>
+<dd><dl class="simple">
+<dt>REC = LAL_AGENT_RECORD(NAME, STATES, INITIAL, TRANSITIONS, INITIALDISTRIBUTION,</dt><dd><p>UNBOUNDED, UNBOUNDEDINITIAL, QUEUEINFO, EMBEDDED, DISCRETE, VARS)</p>
+</dd>
+</dl>
+<p>The immutable agent record read by the LAL compiler and solvers (MATLAB
+twin of line_solver.lal.core.Agent). Every record is built here so that
+struct arrays of records always share the same field order. Fields:</p>
+<blockquote>
+<div><p>name, states (1xn cellstr), initial (char), transitions (see
+lal_empty_transitions), initial_distribution ([] or 1xn),
+unbounded_queue, unbounded_initial, queue_info ([] or struct),
+embedded ([] or an EmbeddedNetwork / EmbeddedEnvironment handle, whose
+states are global state indices), discrete (a discrete-time agent, an
+embedded MarkovChain) and vars ([] for named states, or a struct with
+fields names (1xv cellstr) and values (n x v cell, one row per state)
+for a typed-variable agent).</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LALStateView">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LALStateView</span></span><a class="headerlink" href="#LALStateView" title="Link to this definition"></a></dt>
+<dd><p>LALSTATEVIEW Read-only view of a joint LAL state, for functional rates and rewards</p>
+<p>MATLAB twin of line_solver.lal.core.StateView. A functional rate or
+weight (a function handle given to Agent.active/passive/immediate or
+Agent.command) and a reward declared with Composition.setReward receive
+one of these views:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>view.get(AGENT) or view(AGENT)  local state of AGENT: its state name</dt><dd><p>(char), a struct of its variables for
+a typed-variable agent, or the global
+state index of an embedded LINE model</p>
+</dd>
+</dl>
+<p>view.has(AGENT)                 true when AGENT is a part of the view
+view.node(PART, NODE)           state row of a stateful node of an</p>
+<blockquote>
+<div><p>embedded LINE model, as in LINE’s
+state space</p>
+</div></blockquote>
+<dl class="simple">
+<dt>view.jobs(PART, NODE[, CLASS])  jobs at that node: total, or of one</dt><dd><p>class (object or name)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.LALStateView">
+<span class="sig-name descname"><span class="pre">LALStateView</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">index</span></em>, <em class="sig-param"><span class="pre">state</span></em>, <em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.LALStateView" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.get">
+<span class="sig-name descname"><span class="pre">get</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.get" title="Link to this definition"></a></dt>
+<dd><p>V = GET(AGENT) local state of an agent</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.has">
+<span class="sig-name descname"><span class="pre">has</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.has" title="Link to this definition"></a></dt>
+<dd><p>TF = HAS(AGENT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.jobs">
+<span class="sig-name descname"><span class="pre">jobs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">agent</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">jobclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.jobs" title="Link to this definition"></a></dt>
+<dd><p>N = JOBS(PART, NODE[, CLASS]) jobs at a node of an embedded LINE model</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.node">
+<span class="sig-name descname"><span class="pre">node</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">agent</span></em>, <em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.node" title="Link to this definition"></a></dt>
+<dd><p>ROW = NODE(PART, NODE) state row of a node of an embedded LINE model</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALStateView.subsref">
+<span class="sig-name descname"><span class="pre">subsref</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALStateView.subsref" title="Link to this definition"></a></dt>
+<dd><p>VIEW(AGENT) is VIEW.GET(AGENT)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LALRecords">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LALRecords</span></span><a class="headerlink" href="#LALRecords" title="Link to this definition"></a></dt>
+<dd><p>LALRECORDS Private record constructors of LAL agents (not part of the public API)</p>
+<p>MATLAB twin of line_solver.lal._records._Records. LAL agents are
+declared action by action, or obtained by embedding LINE model objects
+(Composition.add). These constructors build the same finite agents for
+LAL’s own internal use: SolverMAM’s lowering of embedded Queue and
+Source nodes into the level and source agents its recognizers read
+(lal_mam_lower), and the synthetic marked stream its traffic fitting
+substitutes for a source (lal_traffic_solve_reduced). They were public
+Agent static methods (Agent.queue, mmap, phService, bufferedJoin,
+bufferedMapJoin, bufferedMmapJoin, fromMarkedMap, fromMap,
+fromNetworkProcess, fromGenerator) until 2026-11-15; internal
+regression tests of features with no LINE counterpart (unbounded queue
+records, buffered joins) still call them.</p>
+<p>Name-value keys accept both camelCase and snake_case spellings
+(‘serviceRate’ or ‘service_rate’). Phase and state INDICES given to
+these constructors (‘initial’ of mmap/fromGenerator, station/jobclass
+of fromNetworkProcess) are 1-based.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.bufferedJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">bufferedJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.bufferedJoin" title="Link to this definition"></a></dt>
+<dd><p>AGENT = BUFFEREDJOIN(NAME, ‘leftRate’, L, ‘rightRate’, R, ‘capacity’, K, ‘output’, ‘complete’)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.bufferedMapJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">bufferedMapJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">left</span></em>, <em class="sig-param"><span class="pre">right</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.bufferedMapJoin" title="Link to this definition"></a></dt>
+<dd><p>AGENT = BUFFEREDMAPJOIN(NAME, {D0,D1}, {D0,D1}, ‘capacity’, K, ‘output’, ‘complete’)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.bufferedMmapJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">bufferedMmapJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">left</span></em>, <em class="sig-param"><span class="pre">right</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.bufferedMmapJoin" title="Link to this definition"></a></dt>
+<dd><p>AGENT = BUFFEREDMMAPJOIN(NAME, LEFT, RIGHT, ‘capacity’, K, ‘labels’, L)
+LEFT/RIGHT use the M3A layout {D0, D1, D1_1, …}.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.fromGenerator">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">generator</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.fromGenerator" title="Link to this definition"></a></dt>
+<dd><p>AGENT = FROMGENERATOR(NAME, Q, ‘events’, E, ‘initial’, I)
+E is a struct or Nx2 cell label -&gt; nonnegative rate matrix;
+unlabelled off-diagonal rates become ‘_internal’.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.fromMap">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromMap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">process</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.fromMap" title="Link to this definition"></a></dt>
+<dd><p>AGENT = FROMMAP(NAME, MAP, [ACTION], ‘initial’, I)  (MAP or MMPP2)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.fromMarkedMap">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromMarkedMap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">process</span></em>, <em class="sig-param"><span class="pre">labels</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.fromMarkedMap" title="Link to this definition"></a></dt>
+<dd><p>AGENT = FROMMARKEDMAP(NAME, MARKEDMAP, LABELS, ‘initial’, I)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.fromNetworkProcess">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromNetworkProcess</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">station</span></em>, <em class="sig-param"><span class="pre">jobclass</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.fromNetworkProcess" title="Link to this definition"></a></dt>
+<dd><p>AGENT = FROMNETWORKPROCESS(NAME, SN, IST, R, ‘labels’, L, ‘initial’, I)
+IST and R are 1-based station and class indices of SN.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.mmap">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">mmap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">marks</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.mmap" title="Link to this definition"></a></dt>
+<dd><p>AGENT = MMAP(NAME, D0, MARKS, ‘initial’, I)</p>
+<p>MARKS is a struct or an Nx2 cell {label, matrix}. ‘initial’ is a
+1-based phase index (default 1) or a probability vector. Each
+off-diagonal D0 entry becomes an active ‘_phase’ transition.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.phService">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">phService</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.phService" title="Link to this definition"></a></dt>
+<dd><p>AGENT = PHSERVICE(NAME, ALPHA, T, ‘completion’, ‘complete’)
+‘completion’ is an action name or a struct/Nx2 cell of routing
+probabilities.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="LALRecords.queue">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">queue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALRecords.queue" title="Link to this definition"></a></dt>
+<dd><p>AGENT = QUEUE(NAME, ‘capacity’, C, ‘serviceRate’, MU, ‘arrivals’, A, …)</p>
+<p>Single-class queue with states n_0..n_C. capacity = [] or Inf or
+‘unbounded’ is unbounded (Python capacity=None). Optional keys:
+‘departures’ (struct or Nx2 cell label-&gt;probability, default
+{‘departure’,1}), ‘servers’ (1), ‘initial’ (0 jobs),
+‘serviceInput’/’serviceInputs’ and ‘servicePhase’ for an external
+passive service clock, which requires ‘serviceRate’ = [].</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LALNodeRef">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LALNodeRef</span></span><a class="headerlink" href="#LALNodeRef" title="Link to this definition"></a></dt>
+<dd><p>LALNODEREF An action of a node of an embedded LINE model</p>
+<p>Returned by Composition.action(node, event, jobclass); the MATLAB twin
+of line_solver.lal.builder.NodeRef. KEY is the LALNodeEvent
+(node, EventType, class | mode) and PART the name of the embedded part
+that owns the node. Used as an endpoint of Composition.synchronize and
+to name an action in getAvgAct / getActAvg / hide.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeRef.LALNodeRef">
+<span class="sig-name descname"><span class="pre">LALNodeRef</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">part</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeRef.LALNodeRef" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeRef.key">
+<span class="sig-name descname"><span class="pre">key</span></span><a class="headerlink" href="#LALNodeRef.key" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeRef.part">
+<span class="sig-name descname"><span class="pre">part</span></span><a class="headerlink" href="#LALNodeRef.part" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeRef.label">
+<span class="sig-name descname"><span class="pre">label</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeRef.label" title="Link to this definition"></a></dt>
+<dd><p>S = LABEL() the table label of the node action</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LALNodeEvent">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LALNodeEvent</span></span><a class="headerlink" href="#LALNodeEvent" title="Link to this definition"></a></dt>
+<dd><p>LALNODEEVENT Key of a node action of an embedded LINE model</p>
+<p>MATLAB twin of line_solver.lal.embed.NodeEvent: the triple a LINE
+synchronization record carries, (node, EventType, class | mode), plus
+the embedding prefix MODEL (’’ when none was given). INDEX is a class
+name, a Petri-net mode name, or ‘’ for an event with no class (an open
+class index matches every class, see MATCHES). Keys are rendered for
+the action tables as ‘Node.EVENT[index]’, prefixed by ‘model.’ when the
+model was embedded with a prefix.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeEvent.LALNodeEvent">
+<span class="sig-name descname"><span class="pre">LALNodeEvent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">index</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeEvent.LALNodeEvent" title="Link to this definition"></a></dt>
+<dd><p>SELF = LALNODEEVENT(MODEL, NODE, EVENT, INDEX)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeEvent.event">
+<span class="sig-name descname"><span class="pre">event</span></span><a class="headerlink" href="#LALNodeEvent.event" title="Link to this definition"></a></dt>
+<dd><p>EventType id (numeric)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeEvent.index">
+<span class="sig-name descname"><span class="pre">index</span></span><a class="headerlink" href="#LALNodeEvent.index" title="Link to this definition"></a></dt>
+<dd><p>class or mode name, ‘’ for none</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeEvent.model">
+<span class="sig-name descname"><span class="pre">model</span></span><a class="headerlink" href="#LALNodeEvent.model" title="Link to this definition"></a></dt>
+<dd><p>embedding prefix</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALNodeEvent.node">
+<span class="sig-name descname"><span class="pre">node</span></span><a class="headerlink" href="#LALNodeEvent.node" title="Link to this definition"></a></dt>
+<dd><p>node name</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeEvent.char">
+<span class="sig-name descname"><span class="pre">char</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeEvent.char" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeEvent.label">
+<span class="sig-name descname"><span class="pre">label</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeEvent.label" title="Link to this definition"></a></dt>
+<dd><p>S = LABEL() table label ‘model.Node.EVENT[index]’</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LALNodeEvent.matches">
+<span class="sig-name descname"><span class="pre">matches</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pattern</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALNodeEvent.matches" title="Link to this definition"></a></dt>
+<dd><p>TF = MATCHES(PATTERN) true when this key is PATTERN, or PATTERN
+leaves the class/mode index open</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="EmbeddedNetwork">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">EmbeddedNetwork</span></span><a class="headerlink" href="#EmbeddedNetwork" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>EMBEDDEDNETWORK A LINE Network embedded in a LAL composition, one agent per node</p>
+<p>MATLAB port of line_solver.lal.embed.EmbeddedNetwork. The joint
+behaviour of the nodes is not re-derived: SolverCTMC’s own state-space
+preparation and sync-action generator run on the network, and their
+per-event arcs are collected after the vanishing-row purge, before any
+solve (options.lal_collect in solver_ctmc). The embedded agents therefore
+reproduce LINE’s generator exactly, including vanishing states, true BAS
+blocking, Petri-net mode firings (sn.gsync) and fork firings
+(sn.fjsync).</p>
+<p>Node actions use LINE’s own event vocabulary: a key is the triple a
+synchronization record carries, (node, EventType, class | mode)
+(LALNodeEvent), rendered ‘Node.EVENT[index]’. Each event of the network
+carries the keys of ALL its participants, so a departure is reported at
+its source node and the arrival it causes at its destination as two
+rows of the same rate. A DEP-&gt;ARV event is split over the routing paths
+it takes through non-stateful nodes (sn.rtnodes), each sub-event
+carrying the ARV/DEP keys of the nodes it crosses; a path through a Sink
+ends there (the Source ARV that closes it in sn.rt is LINE’s
+bookkeeping for the job leaving, so its key is dropped), and a cycle
+among non-stateful nodes is refused.</p>
+<p>The record seen by the LAL core holds the network’s GLOBAL states (row
+indices of LINE’s enumerated space); node agents are projections of it,
+used for the state table, the state views and injection. The
+enumeration is lazy: it is built on first use and rebuilt after
+invalidate() (Composition.refresh) or a change of the injected classes.
+An injected class whose Source arrival is Disabled is enumerated with a
+placeholder Exp(1) arrival, temporarily set on the network and restored
+afterwards, and the placeholder’s own emissions are dropped: the hand
+agent drives those arrivals.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.EmbeddedNetwork">
+<span class="sig-name descname"><span class="pre">EmbeddedNetwork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network</span></em>, <em class="sig-param"><span class="pre">prefix</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.EmbeddedNetwork" title="Link to this definition"></a></dt>
+<dd><p>SELF = EMBEDDEDNETWORK(NETWORK, PREFIX, CUTOFF)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.cutoff">
+<span class="sig-name descname"><span class="pre">cutoff</span></span><a class="headerlink" href="#EmbeddedNetwork.cutoff" title="Link to this definition"></a></dt>
+<dd><p>SolverCTMC cutoff of the open classes ([] = SolverCTMC default)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#EmbeddedNetwork.name" title="Link to this definition"></a></dt>
+<dd><p>the prefix, else the network name</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>part name</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.network">
+<span class="sig-name descname"><span class="pre">network</span></span><a class="headerlink" href="#EmbeddedNetwork.network" title="Link to this definition"></a></dt>
+<dd><p>the LINE Network</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.prefix">
+<span class="sig-name descname"><span class="pre">prefix</span></span><a class="headerlink" href="#EmbeddedNetwork.prefix" title="Link to this definition"></a></dt>
+<dd><p>embedding prefix (’’ when none was given)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.checkInjection">
+<span class="sig-name descname"><span class="pre">checkInjection</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.checkInjection" title="Link to this definition"></a></dt>
+<dd><p>CHECKINJECTION(KEY) refuse an injection a hand agent cannot drive</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getHashed">
+<span class="sig-name descname"><span class="pre">getHashed</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getHashed" title="Link to this definition"></a></dt>
+<dd><p>H = GETHASHED() hashed state space (global state x stateful node)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getInitial">
+<span class="sig-name descname"><span class="pre">getInitial</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getInitial" title="Link to this definition"></a></dt>
+<dd><p>S = GETINITIAL() global index of the initial state</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getKeys">
+<span class="sig-name descname"><span class="pre">getKeys</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getKeys" title="Link to this definition"></a></dt>
+<dd><p>K = GETKEYS() the LALNodeEvent of each label, aligned with GETLABELS</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getLabels">
+<span class="sig-name descname"><span class="pre">getLabels</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getLabels" title="Link to this definition"></a></dt>
+<dd><p>L = GETLABELS() the node-event labels of the network’s events</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getNumberOfStates">
+<span class="sig-name descname"><span class="pre">getNumberOfStates</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getNumberOfStates" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.getStruct">
+<span class="sig-name descname"><span class="pre">getStruct</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.getStruct" title="Link to this definition"></a></dt>
+<dd><p>SN = GETSTRUCT() the struct of the enumerated network</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.hasVanishing">
+<span class="sig-name descname"><span class="pre">hasVanishing</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.hasVanishing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.inject">
+<span class="sig-name descname"><span class="pre">inject</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">key</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.inject" title="Link to this definition"></a></dt>
+<dd><p>[NS, P] = INJECT(S, KEY) passive response of a node to an
+injected arrival in global state S. An empty result blocks the
+injection (no successor within LINE’s enumerated space, e.g. at
+the cutoff).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.invalidate">
+<span class="sig-name descname"><span class="pre">invalidate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.invalidate" title="Link to this definition"></a></dt>
+<dd><p>INVALIDATE() drop the enumeration; it is rebuilt on next use</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.isVanishing">
+<span class="sig-name descname"><span class="pre">isVanishing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.isVanishing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.lookupGlobal">
+<span class="sig-name descname"><span class="pre">lookupGlobal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">row</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.lookupGlobal" title="Link to this definition"></a></dt>
+<dd><p>Y = LOOKUPGLOBAL(ROW) global state of a hashed row, [] when none</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.nodeRow">
+<span class="sig-name descname"><span class="pre">nodeRow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.nodeRow" title="Link to this definition"></a></dt>
+<dd><p>[SN, IND, ROW] = NODEROW(S, NODE) state row of a stateful node in global state S</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.nodeStateLabel">
+<span class="sig-name descname"><span class="pre">nodeStateLabel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">isf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.nodeStateLabel" title="Link to this definition"></a></dt>
+<dd><p>LABEL = NODESTATELABEL(S, ISF) ‘[v1 v2 …]’ of a node’s state row</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.nodeStates">
+<span class="sig-name descname"><span class="pre">nodeStates</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.nodeStates" title="Link to this definition"></a></dt>
+<dd><p>LIST = NODESTATES() Nx2 cell {node name, isf} of the stateful node agents</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.outgoing">
+<span class="sig-name descname"><span class="pre">outgoing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.outgoing" title="Link to this definition"></a></dt>
+<dd><p>[NS, LID, RATE, IMM] = OUTGOING(S) arcs leaving global state S:
+targets, local label indices (cell), rates and immediate flags</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.resolve">
+<span class="sig-name descname"><span class="pre">resolve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">jobclass</span></em>, <em class="sig-param"><span class="pre">mode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.resolve" title="Link to this definition"></a></dt>
+<dd><p>KEY = RESOLVE(NODE, EVENT, JOBCLASS, MODE) the key of a node
+action, validating names against the network</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.setInjected">
+<span class="sig-name descname"><span class="pre">setInjected</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.setInjected" title="Link to this definition"></a></dt>
+<dd><p>SETINJECTED(CLASSES) record the classes hand agents inject
+(names); a change invalidates the enumeration</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedNetwork.vanishingStates">
+<span class="sig-name descname"><span class="pre">vanishingStates</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedNetwork.vanishingStates" title="Link to this definition"></a></dt>
+<dd><p>V = VANISHINGSTATES() logical mask over the global states</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">EmbeddedEnvironment</span></span><a class="headerlink" href="#EmbeddedEnvironment" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>EMBEDDEDENVIRONMENT A LINE Environment embedded as a stage agent plus its stage models</p>
+<p>MATLAB port of line_solver.lal.embed.EmbeddedEnvironment. The joint
+state is (clock, x): CLOCK is the stage together with the phases of its
+running stage clocks, X a global state of that stage’s network. In stage
+e the network evolves with stage e’s own arcs (the EmbeddedNetwork of
+that stage, so the semantics is SolverCTMC’s); a stage clock ringing
+moves to the destination stage, starts its clocks afresh, and carries
+the network state across under the arc’s reset policy:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>‘keep’       every node’s state row is matched in the destination</dt><dd><p>stage’s space;</p>
+</dd>
+<dt>queue reset  a resetFun q -&gt; f(q) other than the identity moves to the</dt><dd><p>destination state with queue lengths f(q), keeping the
+service phases where such a state exists;</p>
+</dd>
+<dt>state reset  a resetStateFun other than the identity gives the entry</dt><dd><p>law of the exit state as the image of its unit vector
+(over the tangible states, as SolverENV’s statevec
+analyzer reads them).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Competing arcs (addTransition) are racing phase-type clocks; kernel arcs
+(addKernelTransition) draw the destination on entry and then run that
+arc’s sojourn clock. Stage changes carry the key Env.STAGE[from-&gt;to],
+with 0-based stage numbers as in the Python reference. Injection into an
+embedded Environment is refused.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.EmbeddedEnvironment">
+<span class="sig-name descname"><span class="pre">EmbeddedEnvironment</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">env</span></em>, <em class="sig-param"><span class="pre">prefix</span></em>, <em class="sig-param"><span class="pre">cutoff</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.EmbeddedEnvironment" title="Link to this definition"></a></dt>
+<dd><p>SELF = EMBEDDEDENVIRONMENT(ENV, PREFIX, CUTOFF)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.cutoff">
+<span class="sig-name descname"><span class="pre">cutoff</span></span><a class="headerlink" href="#EmbeddedEnvironment.cutoff" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.env">
+<span class="sig-name descname"><span class="pre">env</span></span><a class="headerlink" href="#EmbeddedEnvironment.env" title="Link to this definition"></a></dt>
+<dd><p>the LINE Environment</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#EmbeddedEnvironment.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.prefix">
+<span class="sig-name descname"><span class="pre">prefix</span></span><a class="headerlink" href="#EmbeddedEnvironment.prefix" title="Link to this definition"></a></dt>
+<dd><p>embedding prefix (the environment name when none was given)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.checkInjection">
+<span class="sig-name descname"><span class="pre">checkInjection</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.checkInjection" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.getInitial">
+<span class="sig-name descname"><span class="pre">getInitial</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.getInitial" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.getKeys">
+<span class="sig-name descname"><span class="pre">getKeys</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.getKeys" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.getLabels">
+<span class="sig-name descname"><span class="pre">getLabels</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.getLabels" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.hasVanishing">
+<span class="sig-name descname"><span class="pre">hasVanishing</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.hasVanishing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.invalidate">
+<span class="sig-name descname"><span class="pre">invalidate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.invalidate" title="Link to this definition"></a></dt>
+<dd><p>INVALIDATE() drop the stage models and the enumeration</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.isVanishing">
+<span class="sig-name descname"><span class="pre">isVanishing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.isVanishing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.nodeRow">
+<span class="sig-name descname"><span class="pre">nodeRow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.nodeRow" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.nodeStateLabel">
+<span class="sig-name descname"><span class="pre">nodeStateLabel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">isf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.nodeStateLabel" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.nodeStates">
+<span class="sig-name descname"><span class="pre">nodeStates</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.nodeStates" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.outgoing">
+<span class="sig-name descname"><span class="pre">outgoing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.outgoing" title="Link to this definition"></a></dt>
+<dd><p>[NS, LID, RATE, IMM] = OUTGOING(S) arcs leaving the joint state S</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.resolve">
+<span class="sig-name descname"><span class="pre">resolve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">jobclass</span></em>, <em class="sig-param"><span class="pre">mode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.resolve" title="Link to this definition"></a></dt>
+<dd><p>KEY = RESOLVE(NODE, EVENT, JOBCLASS, MODE) the key of a node
+action of the stage models, or of a stage change (EventType.STAGE,
+JOBCLASS then names the change ‘e-&gt;h’)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.stageNames">
+<span class="sig-name descname"><span class="pre">stageNames</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.stageNames" title="Link to this definition"></a></dt>
+<dd><p>NAMES = STAGENAMES() the name of each stage model</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="EmbeddedEnvironment.stageOf">
+<span class="sig-name descname"><span class="pre">stageOf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EmbeddedEnvironment.stageOf" title="Link to this definition"></a></dt>
+<dd><p>E = STAGEOF(S) the stage (1-based) of the joint state S</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_build_environment">
+<span class="sig-name descname"><span class="pre">lal_build_environment</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em>, <em class="sig-param"><span class="pre">base</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_build_environment" title="Link to this definition"></a></dt>
+<dd><p>ENV = LAL_BUILD_ENVIRONMENT(TEXT, BASE) build a random Environment over a LAL network</p>
+<p>MATLAB port of line_solver.lal.environment.build_environment. BASE is the
+text of a ‘network’ declaration (see lal_build_network); TEXT starts with
+‘environment NAME’ followed by</p>
+<blockquote>
+<div><dl class="simple">
+<dt>stage NAME CATEGORY NODE CLASS RATE   (a fresh copy of BASE with the</dt><dd><p>service of CLASS at NODE set to Exp(RATE))</p>
+</dd>
+</dl>
+<p>switch FROM TO RATE                   (exponential stage transition)</p>
+</div></blockquote>
+<p>Errors are LINE:input:Model prefixed with the offending line number.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_build_layered">
+<span class="sig-name descname"><span class="pre">lal_build_layered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_build_layered" title="Link to this definition"></a></dt>
+<dd><p>MODEL = LAL_BUILD_LAYERED(TEXT) build a LayeredNetwork from LAL declarations</p>
+<p>MATLAB port of line_solver.lal.layered.build_layered. The first
+declaration is ‘layered NAME’; the others are</p>
+<blockquote>
+<div><p>processor NAME MULTIPLICITY SCHED
+task NAME MULTIPLICITY SCHED PROCESSOR      (MULTIPLICITY may be inf)
+think TASK MEAN
+entry NAME TASK
+activity NAME TASK MEAN
+bind ACTIVITY ENTRY | call ACTIVITY ENTRY MEANCALLS | reply ACTIVITY ENTRY</p>
+</div></blockquote>
+<p>with exponential think and host demands given by their means. Words follow
+lal_shlex, so names may be quoted. Errors are LINE:input:Model prefixed with
+the offending line number.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_build_network">
+<span class="sig-name descname"><span class="pre">lal_build_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">spec</span></em>, <em class="sig-param"><span class="pre">parameters</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_build_network" title="Link to this definition"></a></dt>
+<dd><p>MODEL = LAL_BUILD_NETWORK(SPEC, PARAMETERS) build a LINE Network from a parsed spec</p>
+<p>MATLAB port of line_solver.lal.network.build_network. SPEC comes from
+lal_parse_network (a text is also accepted and parsed first). PARAMETERS
+is an optional struct overriding ‘param NAME VALUE’ declarations; naming a
+parameter the file does not declare is an error. Declarations:</p>
+<blockquote>
+<div><p>param NAME VALUE
+node NAME source|sink|delay|router|transition
+node NAME queue SCHED [SERVERS] | place [SCHED] | cache NITEMS CAP REPL
+class NAME open | class NAME closed POPULATION REFNODE
+arrival|service NODE CLASS LAW, LAW one of the Markovian forms of</p>
+<blockquote>
+<div><p>lal_markovian_distribution (exp, erlang, erlang_mean_order, hyperexp,
+ph, aph, coxian, map, mmpp2, mmap, bmap, mph, immediate now,
+disabled; matrices as JSON), or replayer PATH | replayer_aph PATH |
+prior_gaussian LO HI COUNT MEAN SD, of which replayer and
+prior_gaussian are refused as non-Markovian once the network is built</p>
+</div></blockquote>
+<p>route CLASS1 CLASS2 NODE1 NODE2 PROB   (PROB may be a parameter or 1-param)
+link NODE1 NODE2 | dispatch NODE CLASS STRATEGY | region NODE CAP CLASSCAP
+completes CLASS true|false
+cache_read_zipf NODE CLASS S N | cache_read_discrete NODE CLASS W1 W2 …
+cache_hit|cache_miss NODE CLASS OUTCLASS | cache_retrieval NODE CLASS MISSCLASS QUEUE
+mode NODE NAME immediate | mode NODE NAME LAW (a Markovian form, as above)
+enable|inhibit|fire NODE MODE CLASS PLACE VALUE | weight NODE MODE W
+state NODE V1 [V2 …]</p>
+</div></blockquote>
+<p>SCHED, STRATEGY and REPL name members of SchedStrategy, RoutingStrategy and
+ReplacementStrategy. route and link cannot be mixed. Errors are
+LINE:input:Model prefixed with the offending line number. The built
+network must be Markovian (lal_check_network), otherwise
+LINE:unsupported:NonMarkovian names the offending law.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_parse_network">
+<span class="sig-name descname"><span class="pre">lal_parse_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_parse_network" title="Link to this definition"></a></dt>
+<dd><p>SPEC = LAL_PARSE_NETWORK(TEXT) parse the declarative queueing-network subset of LAL</p>
+<p>MATLAB port of line_solver.lal.network.parse_network. Each line is one
+declaration; names are identifiers and strings can be quoted (see
+lal_shlex). The first declaration must be ‘network NAME’. SPEC has fields
+name and declarations (struct array with fields line and words), and is
+turned into a Network by lal_build_network. No code is evaluated.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_trace_path">
+<span class="sig-name descname"><span class="pre">lal_trace_path</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_trace_path" title="Link to this definition"></a></dt>
+<dd><p>P = LAL_TRACE_PATH(NAME) resolve a replayer trace path</p>
+<p>As given when it exists, else relative to the LINE repository root, since
+the tutorial files name traces relative to the root.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_number">
+<span class="sig-name descname"><span class="pre">lal_number</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">token</span></em>, <em class="sig-param"><span class="pre">integer</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_number" title="Link to this definition"></a></dt>
+<dd><p>V = LAL_NUMBER(TOKEN, INTEGER) parse a numeric declaration word</p>
+<p>Mirrors Python float(token) and, when INTEGER is true, int(token): the
+integer form accepts only an optionally signed run of digits.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_constant">
+<span class="sig-name descname"><span class="pre">lal_constant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">className</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_constant" title="Link to this definition"></a></dt>
+<dd><p>VALUE = LAL_CONSTANT(CLASSNAME, NAME) constant property NAME of CLASSNAME</p>
+<p>Looks NAME up among the Constant properties of a LINE constant class
+(SchedStrategy, RoutingStrategy, ReplacementStrategy, TimingStrategy), the
+MATLAB counterpart of Python getattr(SchedStrategy, name), without eval.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_decl_rows">
+<span class="sig-name descname"><span class="pre">lal_decl_rows</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_decl_rows" title="Link to this definition"></a></dt>
+<dd><p>ROWS = LAL_DECL_ROWS(TEXT) non-empty declaration lines of TEXT</p>
+<p>ROWS is a struct array with fields line (1-based line number) and words
+(cellstr from lal_shlex). Shared by lal_parse_network, lal_build_layered
+and lal_build_environment.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Composition">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Composition</span></span><a class="headerlink" href="#Composition" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>COMPOSITION A collection of Markovian LAL parts with atomic synchronizations</p>
+<p>MATLAB port of line_solver.lal.builder.Composition. A part is either a
+hand-declared Agent or an embedded LINE model (Network, Environment,
+LayeredNetwork, MarkovProcess, MarkovChain or Workflow), which
+contributes one agent per node, with node actions keyed by LINE’s
+EventType (LALNodeEvent). Parts are mixed freely. Agent changes are
+reflected on the next call to getStruct; no derived matrices are
+cached. SolverCTMC and SolverSSA interpret every construct; SolverAG
+and SolverMAM accept the timed hand-declared subset, and SolverMAM also
+lowers an embedded open queueing network.</p>
+<dl>
+<dt>Python -&gt; MATLAB names:</dt><dd><p>Composition(<a href="#id1"><span class="problematic" id="id2">*</span></a>parts)           Composition(p1, p2, …) or Composition({p1, p2})
+Composition(name, <a href="#id3"><span class="problematic" id="id4">*</span></a>parts)     Composition(‘name’, p1, …)
+add(model, prefix=, cutoff=)  add(model, ‘prefix’, P, ‘cutoff’, C)
+action(node, event, cls,      action(node, event, cls, ‘mode’, M, ‘part’, P)</p>
+<blockquote>
+<div><p>mode=, part=)</p>
+</div></blockquote>
+<p>synchronize(active, <a href="#id5"><span class="problematic" id="id6">*</span></a>passive) synchronize(activeRef, passiveRef1, …)
+synchronize_min(<a href="#id7"><span class="problematic" id="id8">*</span></a>a, passives) synchronizeMin(ref1, ref2, …, ‘passives’, {refs})
+hide(<a href="#id9"><span class="problematic" id="id10">*</span></a>actions)                hide(action1, …)  (a cell {node, event, cls} names a node action)
+setReward(name, fn)           setReward(name, fn)  (fn of an LALStateView)
+refresh()                     refresh()
+_model()                      getModel()
+get_struct()                  getStruct()
+from_string / from_file       Composition.fromString / Composition.fromFile</p>
+</dd>
+<dt>Synchronization forms:</dt><dd><p>synchronize(agent.action(a), other.action(p), …)   hand agents;
+synchronize(agent.action(a), comp.action(node, EventType.ARV, cls))</p>
+<blockquote>
+<div><p>the hand action injects an arrival of an open class at the node;</p>
+</div></blockquote>
+<dl class="simple">
+<dt>synchronize(comp.action(node, event, cls), agent.action(p), …)</dt><dd><p>the hand passives join every network event carrying that node
+key, and block it while they are disabled.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.Composition">
+<span class="sig-name descname"><span class="pre">Composition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.Composition" title="Link to this definition"></a></dt>
+<dd><p>COMPOSITION(P1, P2, …) or COMPOSITION({P1, P2, …})
+COMPOSITION(NAME, P1, …) names the composition (default ‘LAL’).
+Each part is an Agent or a LINE model to embed (see ADD).</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.agents">
+<span class="sig-name descname"><span class="pre">agents</span></span><a class="headerlink" href="#Composition.agents" title="Link to this definition"></a></dt>
+<dd><p>1xA cell of hand-declared Agent handles</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.embedded">
+<span class="sig-name descname"><span class="pre">embedded</span></span><a class="headerlink" href="#Composition.embedded" title="Link to this definition"></a></dt>
+<dd><p>1xE cell of EmbeddedNetwork / EmbeddedEnvironment handles</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.ext_syncs">
+<span class="sig-name descname"><span class="pre">ext_syncs</span></span><a class="headerlink" href="#Composition.ext_syncs" title="Link to this definition"></a></dt>
+<dd><p>part (char), key (LALNodeEvent pattern), passives (cellstr)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>struct array</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.hidden">
+<span class="sig-name descname"><span class="pre">hidden</span></span><a class="headerlink" href="#Composition.hidden" title="Link to this definition"></a></dt>
+<dd><p>cellstr of hidden labels (‘X[*]’ hides a family)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.min_syncs">
+<span class="sig-name descname"><span class="pre">min_syncs</span></span><a class="headerlink" href="#Composition.min_syncs" title="Link to this definition"></a></dt>
+<dd><p>active (cellstr), passives (cellstr)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>struct array</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.network">
+<span class="sig-name descname"><span class="pre">network</span></span><a class="headerlink" href="#Composition.network" title="Link to this definition"></a></dt>
+<dd><p>LINE Network owning the composition name</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.rewards">
+<span class="sig-name descname"><span class="pre">rewards</span></span><a class="headerlink" href="#Composition.rewards" title="Link to this definition"></a></dt>
+<dd><p>name, fn</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>struct array</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.source_event_order">
+<span class="sig-name descname"><span class="pre">source_event_order</span></span><a class="headerlink" href="#Composition.source_event_order" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.source_state_space">
+<span class="sig-name descname"><span class="pre">source_state_space</span></span><a class="headerlink" href="#Composition.source_state_space" title="Link to this definition"></a></dt>
+<dd><p>Carried for SolverAG and SolverMAM provenance (empty otherwise)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.source_sync">
+<span class="sig-name descname"><span class="pre">source_sync</span></span><a class="headerlink" href="#Composition.source_sync" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.source_truncated">
+<span class="sig-name descname"><span class="pre">source_truncated</span></span><a class="headerlink" href="#Composition.source_truncated" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Composition.syncs">
+<span class="sig-name descname"><span class="pre">syncs</span></span><a class="headerlink" href="#Composition.syncs" title="Link to this definition"></a></dt>
+<dd><p>active (‘A.x’), passives (cellstr ‘B.y’), nodes (cell of struct part/key)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>struct array</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.action">
+<span class="sig-name descname"><span class="pre">action</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">event</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.action" title="Link to this definition"></a></dt>
+<dd><p>REF = ACTION(NODE, EVENT, JOBCLASS, ‘mode’, M, ‘part’, P)</p>
+<p>Reference to a node action of an embedded LINE model. NODE is
+the LINE node object or its name, EVENT an EventType member
+(EventType.ARV, DEP, PHASE, READ, ENABLE, FIRE, PRE, POST,
+RENEGE, RETRY, SWITCH, FAILURE, REPAIR, STAGE) or its name,
+JOBCLASS a class object or name, and M a Petri-net mode name for
+ENABLE/FIRE. Leaving the class out matches every class. P names
+the embedded part when there are several.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.add">
+<span class="sig-name descname"><span class="pre">add</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.add" title="Link to this definition"></a></dt>
+<dd><p>ADD(MODEL, ‘prefix’, P, ‘cutoff’, C) add a part to the composition</p>
+<p>MODEL is a Network, MarkovProcess, MarkovChain, Workflow,
+Environment or LayeredNetwork (each node of a network becomes an
+agent of the composition, its actions named by
+action(node, EventType.X, jobclass)), a LAL Agent, or another
+Composition (nested: its parts and synchronizations are merged).
+PREFIX names the embedded part (required when two parts would
+share node names); CUTOFF bounds open classes as in SolverCTMC.
+The model must be Markovian (LINE:unsupported:NonMarkovian).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Composition.fromFile">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromFile</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">path</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.fromFile" title="Link to this definition"></a></dt>
+<dd><p>COMP = FROMFILE(PATH) load a LAL declaration from a UTF-8 text file</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Composition.fromString">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromString</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.fromString" title="Link to this definition"></a></dt>
+<dd><p>COMP = FROMSTRING(SOURCE) parse a LAL declaration into a Composition</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.getAgent">
+<span class="sig-name descname"><span class="pre">getAgent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.getAgent" title="Link to this definition"></a></dt>
+<dd><p>A = GETAGENT(NAME) the hand-declared agent of the given name</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.getModel">
+<span class="sig-name descname"><span class="pre">getModel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">syncs</span></em>, <em class="sig-param"><span class="pre">extSyncs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.getModel" title="Link to this definition"></a></dt>
+<dd><p>MODEL = GETMODEL() the model record</p>
+<p>Fields: agents (struct array of records, see lal_agent_record:
+the hand agents, then one record per embedded part), syncs,
+min_syncs, ext_syncs, hidden and rewards. Embedded parts are
+told which classes hand agents inject before their records are
+taken.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.getStruct">
+<span class="sig-name descname"><span class="pre">getStruct</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.getStruct" title="Link to this definition"></a></dt>
+<dd><p>C = GETSTRUCT() finite CTMC states, generator and labelled event matrices</p>
+<p>Optional name-value pairs are those of lal_compile_model
+(‘reachableOnly’, ‘maxStates’, ‘maxDenseBytes’).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.hide">
+<span class="sig-name descname"><span class="pre">hide</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.hide" title="Link to this definition"></a></dt>
+<dd><p>HIDE(ACTION1, …) make actions internal: they still occur, but
+leave the action tables. Each action is named as in getAvgAct (a
+label, an agent action, a node action, or a cell
+{node, event[, class]}); an open class hides the whole family.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.refresh">
+<span class="sig-name descname"><span class="pre">refresh</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Composition.refresh" title="Link to this definition"></a></dt>
+<dd><p>REFRESH() re-read every embedded LINE model after it was changed</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.setReward">
+<span class="sig-name descname"><span class="pre">setReward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">fn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.setReward" title="Link to this definition"></a></dt>
+<dd><p>SETREWARD(NAME, FN) declare a state reward FN(view), read back
+with solver.getAvgReward(). VIEW is an LALStateView: view(agent)
+is an agent’s local state, view.node(part, node) the state row
+of a node of an embedded LINE model.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.synchronize">
+<span class="sig-name descname"><span class="pre">synchronize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">active</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.synchronize" title="Link to this definition"></a></dt>
+<dd><p>SYNCHRONIZE(ACTIVEREF, PASSIVEREF1, PASSIVEREF2, …)</p>
+<p>ACTIVEREF is an agent action (LALActionRef) or a node action
+(LALNodeRef); see the class help for the three forms.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Composition.synchronizeMin">
+<span class="sig-name descname"><span class="pre">synchronizeMin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Composition.synchronizeMin" title="Link to this definition"></a></dt>
+<dd><p>SYNCHRONIZEMIN(REF1, REF2, …, ‘passives’, {PREF1, …})</p>
+<p>Synchronize active actions at the minimum enabled total rate.
+Each participant’s enabled transition is sampled proportionally
+to its local rate or passive weight. All updates occur atomically;
+any disabled participant blocks the event. The first active
+action names the event.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_shlex">
+<span class="sig-name descname"><span class="pre">lal_shlex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_shlex" title="Link to this definition"></a></dt>
+<dd><p>WORDS = LAL_SHLEX(LINE) split one declaration line into words</p>
+<p>MATLAB port of Python shlex.split(line, comments=True) in POSIX mode, as
+used by the network, layered and environment declarations: whitespace
+separates words, ‘#’ outside a word starts a comment, single quotes are
+literal, double quotes allow backslash escapes of ‘”’ and ‘', and a
+backslash outside quotes escapes the next character. An unclosed
+quotation raises LINE:input:Model.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_result_tables">
+<span class="sig-name descname"><span class="pre">lal_result_tables</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">compiled</span></em>, <em class="sig-param"><span class="pre">probs</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_result_tables" title="Link to this definition"></a></dt>
+<dd><p>RESULT = LAL_RESULT_TABLES(SNAPSHOT, COMPILED, PROBS, METHOD)</p>
+<p>Marginal state and action tables of a joint distribution PROBS over the
+joint states COMPILED.stateIndex. RESULT has fields states,
+probabilities, stateTable (Agent, State, Probability; embedded LINE models
+contribute one agent per stateful node, see lal_agent_state_rows),
+actionTable (Action, Throughput; labels hidden with Composition.hide are
+left out), rewards (struct with fields names and values, see
+lal_reward_values), discrete (true when the composition is a discrete-time
+MarkovChain part, whose throughputs are per-step frequencies) and method;
+both tables carry the provenance struct in Properties.UserData (method,
+exact, truncated, fallback_reason, and time = ‘discrete’ when discrete).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_parse">
+<span class="sig-name descname"><span class="pre">lal_parse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_parse" title="Link to this definition"></a></dt>
+<dd><p>MODEL = LAL_PARSE(SOURCE) parse LAL text into a model record</p>
+<p>MATLAB port of line_solver.lal.core.Parser/parse. Grammar (see the Python
+README): ‘param N = v;’,
+‘agent A { state s0, s1; initial s0; s0: (a, rate=r) -&gt; s1; … }’, with
+transitions ‘(a, rate = r)’, ‘(a, passive[, weight = w])’ and
+‘(a, immediate[, weight = w][, priority = p])’, and an initial state or an
+initial distribution ‘initial [p0, p1, …];’ over the declared states,
+and ‘system { synchronize A.a -&gt; B.b, C.c; synchronize_min A.a, B.b -&gt; C.c; }’.
+The ‘queue { … }’ and ‘mmap phases { … }’ blocks were removed on
+2026-11-15: LAL agents are declared action by action, or obtained by
+embedding LINE models (Composition.add).
+Errors are LINE:input:Model with the Python ValueError message.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_pyfloat">
+<span class="sig-name descname"><span class="pre">lal_pyfloat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tok</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_pyfloat" title="Link to this definition"></a></dt>
+<dd><p>[OK, V] = LAL_PYFLOAT(TOK) parse TOK as Python float() would</p>
+<p>Accepts decimal literals and inf/infinity/nan with an optional sign, and
+nothing else (str2double would also accept e.g. ‘i’ as a complex number).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_compile_model">
+<span class="sig-name descname"><span class="pre">lal_compile_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_compile_model" title="Link to this definition"></a></dt>
+<dd><p>C = LAL_COMPILE_MODEL(MODEL, ‘reachable_only’, B, ‘max_states’, N, ‘max_dense_bytes’, M)</p>
+<p>MATLAB port of line_solver.lal.core.compile_model: the labelled finite
+CTMC of a LAL model record. Returns</p>
+<blockquote>
+<div><p>C.agentNames           1xA cellstr
+C.states               SxA cellstr of local state names (joint states;</p>
+<blockquote>
+<div><p>an embedded LINE model shows its global state index)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>C.stateIndex           SxA local state indices (global state indices for</dt><dd><p>an embedded model), 1-based</p>
+</dd>
+</dl>
+<p>C.initial              1-based index of the first initial joint state
+C.initialDistribution  1xS initial distribution (product of agents’)
+C.generator            SxS generator, self-events excluded
+C.eventLabels          1xE labels, C.events 1xE cell of SxS rate matrices</p>
+<blockquote>
+<div><p>(self-events included)</p>
+</div></blockquote>
+<p>C.vanishingEliminated  number of vanishing states eliminated</p>
+</div></blockquote>
+<p>Matrices contain nonnegative event rates. Vanishing states (an immediate
+event enabled, or a vanishing state of an embedded LINE model) are
+eliminated by stochastic complementation (lal_complement): the generator
+and the label matrices are returned over the tangible states, each label
+matrix crediting the firings made inside vanishing excursions to the
+tangible state the excursion started from and the one it ends in. Without
+reachable_only the joint space is the full Cartesian product with the last
+agent varying fastest; an embedded model forces reachable_only. A resource
+limit raises LINE:unsupported:StateSpace with the Python
+StateSpaceLimitError message.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_event_kernel">
+<span class="sig-name descname"><span class="pre">lal_event_kernel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_event_kernel" title="Link to this definition"></a></dt>
+<dd><p>K = LAL_EVENT_KERNEL(MODEL) event labels and joint-state transition function</p>
+<p>MATLAB port of line_solver.lal.core.event_kernel: the legacy interface of
+the timed finite kernel, built on the extended kernel lal_events. Returns
+a struct with</p>
+<blockquote>
+<div><dl class="simple">
+<dt>K.labels    event labels in order of first appearance (a transition’s</dt><dd><p>label, else ‘Agent.action’; for a minimum synchronization
+only its first active endpoint names the event)</p>
+</dd>
+</dl>
+<p>K.names     agent names, K.nstates number of local states per agent
+K.outgoing  &#64;(s, include) -&gt; [T, L, R]: from the joint state s (row of</p>
+<blockquote>
+<div><p>1-based local state indices) the target states T (one row per
+move), the label indices L into K.labels and the rates R.
+INCLUDE is [] or a logical mask over K.labels restricting the
+events enumerated.</p>
+</div></blockquote>
+</div></blockquote>
+<p>Models with immediate actions, embedded LINE models or multi-label
+transitions need the extended interface (lal_events) and are refused
+(LINE:unsupported:Model), so that a solver path built on this kernel cannot
+silently misread them.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_cartesian">
+<span class="sig-name descname"><span class="pre">lal_cartesian</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sizes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_cartesian" title="Link to this definition"></a></dt>
+<dd><p>IDX = LAL_CARTESIAN(SIZES) all index tuples, last position fastest</p>
+<p>Row order matches Python itertools.product. Any zero size gives no rows.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_endpoint_agents">
+<span class="sig-name descname"><span class="pre">lal_endpoint_agents</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">endpoints</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_endpoint_agents" title="Link to this definition"></a></dt>
+<dd><p>OWNERS = LAL_ENDPOINT_AGENTS(ENDPOINTS) agent names of ‘Agent.action’ keys</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_validate_model">
+<span class="sig-name descname"><span class="pre">lal_validate_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">allowUnbounded</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_validate_model" title="Link to this definition"></a></dt>
+<dd><p>LAL_VALIDATE_MODEL(MODEL, ALLOWUNBOUNDED) validate a LAL model record</p>
+<p>MATLAB port of line_solver.lal.core.validate_model. MODEL is the record
+returned by Composition.getModel or lal_parse:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>model.agents     struct array of records (lal_agent_record); a record</dt><dd><p>with a non-empty EMBEDDED field is an embedded LINE model</p>
+</dd>
+<dt>model.syncs      struct array: active (‘A.x’), passives (cellstr of hand</dt><dd><p>endpoints) and nodes (cell of struct part/key: injected
+node arrivals)</p>
+</dd>
+</dl>
+<p>model.min_syncs  struct array: active (cellstr, &gt;= 2) and passives
+model.ext_syncs  struct array (optional): part, key (LALNodeEvent</p>
+<blockquote>
+<div><p>pattern) and passives (cellstr of hand endpoints)</p>
+</div></blockquote>
+</div></blockquote>
+<p>An unbounded queue raises LINE:unsupported:Model unless ALLOWUNBOUNDED.
+A passive endpoint may appear in several synchronizations; an active one
+in only one.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_named_list">
+<span class="sig-name descname"><span class="pre">lal_named_list</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">msg</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_named_list" title="Link to this definition"></a></dt>
+<dd><p>[LABELS, VALUES] = LAL_NAMED_LIST(X, MSG) ordered name -&gt; value pairs</p>
+<p>Accepts a struct (field order), an Nx2 cell {name, value} or a
+containers.Map (key order). This is the MATLAB stand-in for the ordered
+Python dicts of the LAL builder (departures, marks, events). MSG is the
+error raised for any other input.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_empty_transitions">
+<span class="sig-name descname"><span class="pre">lal_empty_transitions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#lal_empty_transitions" title="Link to this definition"></a></dt>
+<dd><p>T = LAL_EMPTY_TRANSITIONS() empty LAL transition struct array</p>
+<p>Fields: source, action, role (‘active’, ‘passive’ or ‘immediate’), value
+(rate or weight: a number, or a function handle of the joint-state view
+LALStateView), target, priority (immediate actions, and timed actions of
+one agent: higher fires first) and label ([] for the default
+‘Agent.action’, a char alias, or a cellstr crediting one firing to
+several labels). Build entries with lal_transition so that the field order
+always matches.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_getfield">
+<span class="sig-name descname"><span class="pre">lal_getfield</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">f</span></em>, <em class="sig-param"><span class="pre">default</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_getfield" title="Link to this definition"></a></dt>
+<dd><p>V = LAL_GETFIELD(S, F, DEFAULT) field F of S, or DEFAULT when absent</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_isint">
+<span class="sig-name descname"><span class="pre">lal_isint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_isint" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_ISINT(X) true for a finite integer-valued real numeric scalar</p>
+<p>MATLAB has no separate integer literal, so an integer-valued double is
+accepted where Python requires an int (and rejects 2.0 or True).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_identifier">
+<span class="sig-name descname"><span class="pre">lal_identifier</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">value</span></em>, <em class="sig-param"><span class="pre">kind</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_identifier" title="Link to this definition"></a></dt>
+<dd><p>VALUE = LAL_IDENTIFIER(VALUE, KIND) validate a LAL identifier</p>
+<p>Identifiers match [<a href="#id11"><span class="problematic" id="id12">A-Za-z_</span></a>][A-Za-z_0-9]*, as in the Python LAL builder.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Agent">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Agent</span></span><a class="headerlink" href="#Agent" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>AGENT Markovian LAL agent with active, weighted passive and immediate transitions</p>
+<p>MATLAB port of the native Python line_solver.lal.builder.Agent (LINE
+Agent Language). An agent is declared in one of two ways:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>by NAMED STATES: Agent(name, ‘states’, S, ‘initial’, s0), with
+transitions added by active / passive / immediate;</p></li>
+<li><p>by TYPED VARIABLES: Agent(name, ‘vars’, V, ‘initial’, v0), with
+guarded commands added by command; the local state is then the
+valuation of the variables, enumerated from the initial valuation.</p></li>
+</ul>
+</div></blockquote>
+<p>An ACTIVE transition carries a rate; a PASSIVE transition carries a
+positive weight and fires only when an active partner it is
+synchronized with fires (Composition.synchronize); an IMMEDIATE
+transition fires in zero time with maximal progress: in a state where
+any immediate event is enabled, only those of the highest priority fire,
+chosen in proportion to their weights, and the vanishing states this
+creates are eliminated by the solvers. A rate or weight may be a
+function handle of the joint-state view (LALStateView), a FUNCTIONAL
+rate. Embedded LINE models (Composition.add) are parts of their own.</p>
+<dl>
+<dt>Name mapping to Python (line_solver.lal.builder):</dt><dd><p>Agent(name,’states’,S,’initial’,s0)       Agent(name, states=S, initial=s0)
+Agent(name,’vars’,V,’initial’,v0)         Agent(name, vars=V, initial=v0)
+a.active(src,act,’rate’,r,’target’,t,     a.active(src, act, rate=r, target=t,</p>
+<blockquote>
+<div><p>‘label’,l,’priority’,p)                   label=l, priority=p)</p>
+</div></blockquote>
+<p>a.passive(src,act,’target’,t,’weight’,w)  a.passive(src, act, target=t, weight=w)
+a.immediate(src,act,’target’,t,’weight’,w, a.immediate(src, act, target=t, weight=w,</p>
+<blockquote>
+<div><p>‘priority’,p,’label’,l)                    priority=p, label=l)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>a.command(act,’role’,r,’rate’,x,’weight’,w, a.command(act, role=r, rate=x, weight=w,</dt><dd><p>‘guard’,g,’update’,u,…)                  guard=g, update=u, …)</p>
+</dd>
+</dl>
+<p>a.setInitialDistribution(p)               a.set_initial_distribution(p)
+Agent.array(proto, n)                     Agent.array(proto, n)
+a.action(name)                            a.action(name)
+a.record()                                a._record()</p>
+</dd>
+</dl>
+<p>Typed variables: V is a struct (field order) or an Nx2 cell
+{name, domain}, each domain a numeric/logical vector or a cell of
+distinct values; v0 is a struct giving every variable a value. A
+command’s guard(v) and update(v) take the struct of the agent’s
+variables, update returning a struct of the variables it changes; a
+command is disabled where its guard is false or its update leaves a
+domain. Its rate or weight is a number, a function handle f(v) of the
+local variables, or f(v, view) that also reads other agents. The state
+of a typed agent is named ‘x=1,y=0’.</p>
+<p>The record constructors once exposed as Agent.queue, mmap, phService,
+bufferedJoin, … are private since 2026-11-15 (LALRecords): agents are
+declared action by action or obtained by embedding LINE models.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.Agent">
+<span class="sig-name descname"><span class="pre">Agent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.Agent" title="Link to this definition"></a></dt>
+<dd><p>AGENT(NAME, ‘states’, S, ‘initial’, S0)
+AGENT(NAME, ‘vars’, V, ‘initial’, V0)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Agent.initial">
+<span class="sig-name descname"><span class="pre">initial</span></span><a class="headerlink" href="#Agent.initial" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Agent.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#Agent.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Agent.states">
+<span class="sig-name descname"><span class="pre">states</span></span><a class="headerlink" href="#Agent.states" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.action">
+<span class="sig-name descname"><span class="pre">action</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.action" title="Link to this definition"></a></dt>
+<dd><p>REF = ACTION(NAME) reference to an action of this agent</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.active">
+<span class="sig-name descname"><span class="pre">active</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.active" title="Link to this definition"></a></dt>
+<dd><p>ACTIVE(SOURCE, ACTION, ‘rate’, R, ‘target’, T, ‘label’, L, ‘priority’, P)</p>
+<p>A timed action at rate R (a number, or a function handle of the
+joint-state view). PRIORITY orders the timed actions of this
+agent: an action is disabled while one of the same agent with a
+higher priority is enabled. LABEL renames the event in the
+action tables (default ‘Agent.action’).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="Agent.array">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">array</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">prototype</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.array" title="Link to this definition"></a></dt>
+<dd><p>COPIES = ARRAY(PROTOTYPE, N) N copies of PROTOTYPE named
+&lt;name&gt;_0 … &lt;name&gt;_{N-1}; a transition or command label L
+becomes L[i] in copy i.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.command">
+<span class="sig-name descname"><span class="pre">command</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.command" title="Link to this definition"></a></dt>
+<dd><p>COMMAND(ACTION, ‘role’, R, ‘rate’, X, ‘weight’, W, ‘guard’, G, ‘update’, U, ‘priority’, P, ‘label’, L)</p>
+<p>A guarded command of a typed-variable agent. ROLE is ‘active’
+(default, needs RATE), ‘passive’ or ‘immediate’ (WEIGHT, default
+1). GUARD(v) and UPDATE(v) take the struct of the agent’s
+variables; UPDATE returns the struct of the variables it changes.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.getInitialDistribution">
+<span class="sig-name descname"><span class="pre">getInitialDistribution</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Agent.getInitialDistribution" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.getTransitions">
+<span class="sig-name descname"><span class="pre">getTransitions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Agent.getTransitions" title="Link to this definition"></a></dt>
+<dd><p>T = GETTRANSITIONS() struct array (see lal_empty_transitions)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.immediate">
+<span class="sig-name descname"><span class="pre">immediate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.immediate" title="Link to this definition"></a></dt>
+<dd><p>IMMEDIATE(SOURCE, ACTION, ‘target’, T, ‘weight’, W, ‘priority’, P, ‘label’, L)</p>
+<p>A zero-time action. Immediate actions have maximal progress: in a
+state where any is enabled, only those of the highest PRIORITY
+fire, chosen in proportion to WEIGHT (default 1), and timed
+actions wait. The vanishing states this creates are eliminated
+by the solvers.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.passive">
+<span class="sig-name descname"><span class="pre">passive</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">action</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.passive" title="Link to this definition"></a></dt>
+<dd><p>PASSIVE(SOURCE, ACTION, ‘target’, T, ‘weight’, W)  (W defaults to 1)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.record">
+<span class="sig-name descname"><span class="pre">record</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Agent.record" title="Link to this definition"></a></dt>
+<dd><p>REC = RECORD() immutable record used by the compiler and solvers</p>
+<p>See lal_agent_record for the fields. A typed-variable agent is
+expanded here: its reachable valuations become its states and
+its commands become transitions.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Agent.setInitialDistribution">
+<span class="sig-name descname"><span class="pre">setInitialDistribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">distribution</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Agent.setInitialDistribution" title="Link to this definition"></a></dt>
+<dd><p>SETINITIALDISTRIBUTION(P) start from a law over the states: a
+struct or containers.Map state -&gt; probability, or a vector in
+state order.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_nv">
+<span class="sig-name descname"><span class="pre">lal_nv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">args</span></em>, <em class="sig-param"><span class="pre">allowed</span></em>, <em class="sig-param"><span class="pre">required</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_nv" title="Link to this definition"></a></dt>
+<dd><p>OPTS = LAL_NV(ARGS, ALLOWED, REQUIRED) parse LAL name-value arguments</p>
+<p>Keys are matched case-insensitively with underscores removed, so
+‘serviceRate’, ‘service_rate’ and ‘servicerate’ are the same key. ALLOWED
+and REQUIRED list canonical keys (lower case, no underscores). A single
+struct argument is accepted in place of name-value pairs.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LALActionRef">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LALActionRef</span></span><a class="headerlink" href="#LALActionRef" title="Link to this definition"></a></dt>
+<dd><p>LALACTIONREF A named action belonging to a particular Agent instance</p>
+<p>Returned by Agent.action(name); the MATLAB twin of the Python
+line_solver.lal.builder.ActionRef. Used as an endpoint of
+Composition.synchronize and Composition.synchronizeMin.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALActionRef.LALActionRef">
+<span class="sig-name descname"><span class="pre">LALActionRef</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">agent</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LALActionRef.LALActionRef" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALActionRef.agent">
+<span class="sig-name descname"><span class="pre">agent</span></span><a class="headerlink" href="#LALActionRef.agent" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LALActionRef.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#LALActionRef.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LALActionRef.endpoint">
+<span class="sig-name descname"><span class="pre">endpoint</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LALActionRef.endpoint" title="Link to this definition"></a></dt>
+<dd><p>KEY = ENDPOINT() endpoint key ‘Agent.action’</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.constant.html" class="btn btn-neutral float-left" title="lang.constant" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.layered.html" class="btn btn-neutral float-right" title="lang.layered" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

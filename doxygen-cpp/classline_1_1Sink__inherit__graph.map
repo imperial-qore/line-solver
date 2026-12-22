@@ -1,0 +1,5 @@
+<map id="line::Sink" name="line::Sink">
+<area shape="rect" id="Node000001" title="Sink(model, name): the external departure node, which holds no jobs." alt="" coords="8,79,91,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Node.html" title="A node of the model: the index it was given, and the model that owns it." alt="" coords="5,5,93,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="52,44,52,79,47,79,47,44"/>
+</map>

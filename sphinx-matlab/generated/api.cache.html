@@ -1,0 +1,1312 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.cache &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.da" href="api.da.html" />
+    <link rel="prev" title="api.aoi" href="api.aoi.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.cache</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.cache.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.aoi.html" class="btn btn-neutral float-left" title="api.aoi" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.da.html" class="btn btn-neutral float-right" title="api.da" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-cache">
+<h1>api.cache<a class="headerlink" href="#api-cache" title="Link to this heading"></a></h1>
+<dl class="mat script" id="module-api.cache">
+<dt class="sig sig-object mat" id="mexify_cache">
+<span class="sig-name descname"><span class="pre">mexify_cache</span></span><a class="headerlink" href="#mexify_cache" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">cache_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of <a href="#id3"><span class="problematic" id="id4">cache_</span></a> functions
+for improved performance. Cache functions compute hit/miss probabilities
+and normalizing constants for cache replacement models.</p>
+<dl class="simple">
+<dt>Skipped functions (Coder-incompatible):</dt><dd><p>cache_mva        - State.cartesian() OOP dependency
+cache_t_hlru     - nested bisection helper (function handles)
+cache_ttl_lrua   - fsolve() + rng() + function handles
+cache_rrm_meanfield - ode23s() script (not a function)</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_xi_iter">
+<span class="sig-name descname"><span class="pre">cache_xi_iter</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">xi0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_xi_iter" title="Link to this definition"></a></dt>
+<dd><p>Computes Lagrange multipliers using Gast-van Houdt fixed-point iteration</p>
+<p>Computes Lagrange multipliers for cache models using the Gast-van Houdt algorithm fixed-point iteration method.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity</p></li>
+<li><p><strong>xi0</strong> – (Optional) Initial guess (1 x h) for the multipliers, e.g. the</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>z</em> – Converged Lagrange multipliers</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">z</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_xi_iter</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">z</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_xi_iter</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">xi0</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_xi_fp">
+<span class="sig-name descname"><span class="pre">cache_xi_fp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">xi</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_xi_fp" title="Link to this definition"></a></dt>
+<dd><p>Computes cache performance metrics using fixed-point iteration</p>
+<p>Uses fixed-point iteration to compute cache performance metrics including Lagrange multipliers, miss probabilities, and hit probabilities for given item popularity and cache capacity.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity</p></li>
+<li><p><strong>xi</strong> – (Optional) Initial guess (1 x h) for the Lagrange multipliers;</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>xi</em> – Converged Lagrange multipliers
+pi0: Miss probability per item
+pij: Hit probability per item per list
+it: Number of iterations</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">xi</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">pij</span><span class="p">,</span><span class="w"> </span><span class="n">it</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_xi_fp</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="p">[</span><span class="n">xi</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">pij</span><span class="p">,</span><span class="w"> </span><span class="n">it</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_xi_fp</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">xi</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_ttl_lrum_map">
+<span class="sig-name descname"><span class="pre">cache_ttl_lrum_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0c</span></em>, <em class="sig-param"><span class="pre">D1c</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_ttl_lrum_map" title="Link to this definition"></a></dt>
+<dd><p>Request-weighted hit/miss probabilities for LRU(m) with MAP requests</p>
+<p>Front-end of the Gast-Van Houdt (Performance Evaluation 2017) TTL approximation for LRU(m) caches whose items have Markovian arrival process request streams. Intended for items with genuinely distinct or correlated request processes (e.g. marked MAP arrivals); when items are i.i.d. marks of a common stream the request sequence is IRM and the Poisson-based TTL approximations already apply.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>D0c</strong> – Cell (1,n); D0c{k} is the (d,d) hidden-transition matrix of item k</p></li>
+<li><p><strong>D1c</strong> – Cell (1,n); D1c{k} is the (d,d) arrival matrix of item k</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (1,h)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pij</em> – (n,h+1) request-weighted probabilities; column 1 is the
+pijtime: (n,h+1) time-stationary level occupancy probabilities</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">pij</span><span class="p">,</span><span class="w"> </span><span class="n">pijtime</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_ttl_lrum_map</span><span class="p">(</span><span class="n">D0c</span><span class="p">,</span><span class="w"> </span><span class="n">D1c</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_ttl_lrua">
+<span class="sig-name descname"><span class="pre">cache_ttl_lrua</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">seed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_ttl_lrua" title="Link to this definition"></a></dt>
+<dd><p>Computes steady-state probabilities for TTL-LRU cache with arrivals</p>
+<p>Computes the steady-state probability distribution for a TTL-LRU cache system with multiple users, items, and cache levels.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – Arrival rates per user per item per list</p></li>
+<li><p><strong>R</strong> – Routing probability structure</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>seed</strong> – (Optional) Random seed for initialization</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>prob</em> – Steady-state probability distribution</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_ttl_lrua</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_ttl_lrua</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">seed</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_ttl_hlru">
+<span class="sig-name descname"><span class="pre">cache_ttl_hlru</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_ttl_hlru" title="Link to this definition"></a></dt>
+<dd><p>Steady-state list occupancy probabilities for an h-LRU cache</p>
+<p>Computes the characteristic-time (TTL) approximation of the list-based h-LRU (LRU(m)) replacement policy: h LRU lists of capacities m(1..h), a miss inserts the item at the head of list 1, a hit in list l exchanges the item with the tail of list l+1 (Gast and Van Houdt, SIGMETRICS 2015). Under the approximation each list l has a characteristic time T(l); the level process of an item with request rate lam is a birth-death chain with up-probability 1-e(l) and down-probability e(l), e(l)=exp(-lam*T(l)), giving pi(l) proportional to prod_{s&lt;=l} (1-e(s))/e(s). For h=1 this reduces exactly to the Che approximation for LRU.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – (u x n x h+1) per-class per-item request rates (as built</p></li>
+<li><p><strong>m</strong> – (1 x h) list capacities</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pij</em> – (n x h+1) probabilities; column 1 = not cached, column</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">pij</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_ttl_hlru</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>aggregate the request rate of each item over the user classes; the
+analyzer replicates the same rate on every list slice, so read slice 2</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_t_lrum_map">
+<span class="sig-name descname"><span class="pre">cache_t_lrum_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0c</span></em>, <em class="sig-param"><span class="pre">D1c</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_t_lrum_map" title="Link to this definition"></a></dt>
+<dd><p>Characteristic times for the LRU(m)-MAP TTL approximation</p>
+<p>TTL approximation of LRU(m) with per-item Markovian arrival processes (Gast and Van Houdt, Performance Evaluation 2017, Section 3.1.2). Each item is modeled by an embedded Markov chain over (list, phase) states; the level vectors obey pi_l = pi_0 prod_s R_s with the R-recursions of eqs. (6)-(7) and pi_0 the left Perron vector of R_1 expm(D0 T_1). The characteristic times T_1..T_h equate the expected occupancy of each list to its capacity; the joint root is found by fsolve on log(T).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>D0c</strong> – Cell (1,n); D0c{k} is the (d,d) hidden-transition matrix of item k</p></li>
+<li><p><strong>D1c</strong> – Cell (1,n); D1c{k} is the (d,d) arrival matrix of item k</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (1,h)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>t</em> – Characteristic time of each list (1,h)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">t</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_t_lrum_map</span><span class="p">(</span><span class="n">D0c</span><span class="p">,</span><span class="w"> </span><span class="n">D1c</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_t_hlru">
+<span class="sig-name descname"><span class="pre">cache_t_hlru</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_t_hlru" title="Link to this definition"></a></dt>
+<dd><p>Characteristic time of each list of an h-LRU cache</p>
+<p>Solves the TTL (characteristic-time) fixed point of the list-based h-LRU (LRU(m)) policy: sum_k pi_l(k;T) = m(l) for each list l, where the level probabilities follow the birth-death form pi_l ~ prod_{s&lt;=l} (1-e_s)/e_s with e_s = exp(-gamma_k*T(s)) (Gast and Van Houdt, SIGMETRICS 2015). Solved by per-list bisection with Gauss-Seidel sweeps; no Optimization Toolbox dependency.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – (n x 1) per-item request rates; an (n x h) matrix is</p></li>
+<li><p><strong>m</strong> – (1 x h) list capacities</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>t</em> – (1 x h) characteristic time of each list</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">t</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_t_hlru</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_spm_size">
+<span class="sig-name descname"><span class="pre">cache_spm_size</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">costmode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_spm_size" title="Link to this definition"></a></dt>
+<dd><p>Approximates the cost-constrained cache normalizing constant E(m,k) by the ray expansion</p>
+<p>Evaluates the geometrical-optics (WKB) asymptotic expansion of the cost-capped normalizing constant computed exactly by cache_erec(gamma,m,sigma,k), and returns it in the SAME normalization, so that the two are interchangeable. This is the item-size extension of retrieval_rayint, which carries the size-free expansion; call that one when there are no storage costs.</p>
+<p>Writing E = prod_j m_j! * H, the size-free recursion E(m,n) = E(m,n-1) + sum_j gamma_{n,j} m_j E(m-1_j,n-1),  E(0,0)=1 relaxes to H ~ exp(phi/eps) with n = y/eps, m_j = x_j/eps, whose eikonal e^{phi_y} = 1 + sum_j gamma_j(y) e^{-phi_j} carries the ray constants xi_j = e^{-phi_j}. With per-item storage costs sigma_i and per-list cost caps k_j the recursion gains the cost coordinate, E(m,k) = E_i(m,k) + sum_j m_j gamma_ij E_i(m-1_j, k-sigma_i 1_j), so the shift 1_j becomes e_j(y) = (1_j, s(y) 1_j) in the enlarged space X = (x,kappa) and the eikonal picks up the size tilt e^{phi_y} = 1 + sum_j gamma_j(y) e^{-phi_{x_j} - s(y) phi_{kappa_j}}, with the second family of ray constants zeta_j = e^{-phi_{kappa_j}}. The rays integrate to the discrete saddle point of the product generating function sum_{m,k} H(m,k) prod_j z_j^{m_j} w_j^{k_j} = prod_i ( 1 + sum_j gamma_ij z_j w_j^{sigma_i} ), namely, with D_i = 1 + sum_j gamma_ij xi_j zeta_j^{sigma_i} and Psi = sum_i log D_i, m_j = sum_i gamma_ij xi_j zeta_j^{sigma_i} / D_i, k_j = sum_i sigma_i gamma_ij xi_j zeta_j^{sigma_i} / D_i, log H(m,k) ~ Psi - sum_j m_j log xi_j - sum_j k_j log zeta_j - (d/2) log(2 pi) - (1/2) log det grad^2 Psi, where d is the number of saddle coordinates and, with pi_ij = gamma_ij xi_j zeta_j^{sigma_i} / D_i and Q^i_{jl} = delta_{jl} pi_ij - pi_ij pi_il, grad^2 Psi = sum_i [1; sigma_i] [1; sigma_i]’ (x) Q^i . Setting zeta_j = 1 recovers the size-free expansion exactly.</p>
+<p>CAPS ARE CUMULATIVE. cache_erec sums over the states of cost AT MOST k_j, so this function does the same by default (‘atmost’). The shadow price eta_j = log zeta_j &lt;= 0 obeys complementary slackness: a list whose unconstrained mean cost already meets its cap is SLACK, keeps zeta_j = 1, and drops out of the saddle, which then degenerates continuously to the size-free expansion; a list whose cap BINDS sits at eta_j &lt; 0, and the attainable costs below the cap decay geometrically, contributing the amplitude factor 1/(1-zeta_j^d_j), with d_j the span of the cost lattice described below. Pass ‘exact’ to obtain instead the constant resolving the cost exactly at k_j, which is the raw Laplace formula above with no such factor.</p>
+<p>THE TRANSITION IS RESOLVED UNIFORMLY. Neither factor holds for a cap within a few standard deviations of the mean cost: 1/(1-zeta_j^d_j) diverges from the binding side and the slack factor 1 misses a probability near 1/2. With the other binding costs held at their caps, the sum over the costs of list j below k_j is a conditional tail probability, and it is evaluated by the saddle-point tail formula (Lugannani-Rice, in Daniels’ lattice form and Skovgaard’s conditional form) P_j = Phi(-w) + phi(w) (1/u - 1/w),   w = sgn(-eta_j) sqrt(2 (f0 - f1)), u = (1 - zeta_j^d_j)/d_j * sqrt(det H1 / det H0), where f1, H1 and eta_j belong to the saddle resolving the cost of list j at k_j and f0, H0 to the one leaving it free. P_j tends to the geometric factor far on the binding side and to 1 far on the slack side. The lists are corrected one at a time; for two caps in their transitions at once, each pair of corrected lists is then multiplied by the ratio of the Gaussian orthant of the two costs at the saddle, Phi2(z_j, z_l; rho), to the product the two factors make in the Gaussian limit, which puts back the correlation between the two costs.</p>
+<p>THE COST LIVES ON A LATTICE. The cost of list j is a sum of m_j sizes, so it takes the values lo_j + d_j*Z, with lo_j the cost of its m_j cheapest items and d_j the gcd of the DIFFERENCES between the sizes the list can hold. This is not the gcd of the sizes: {1,3} has gcd 1 and reaches only the costs of the parity of m_j. A cap between two attainable costs is the attainable cost below it, the exact-cost constant is zero off the lattice, and the density of the Laplace formula is multiplied by d_j. A divisor common to all the sizes is divided out first, which is an exact reduction.</p>
+<p>SIZE DIVERSITY IS REQUIRED. The Hessian integrand [1;sigma_i][1;sigma_i]’ (x) Q^i has rank h, not 2h, so grad^2 Psi is nonsingular only if the sizes actually vary. This is not an artefact: a list that can hold a single size has cost sigma*m_j identically and its cap carries no information. Such a list is answered exactly (slack, or zero when the cap cannot be met) and gets no cost coordinate; when that holds for every list the size-free expansion is returned.</p>
+<p>A CAP AT THE LEAST COST PINS THE LIST. At k_j = lo_j, and in ‘exact’ mode also at the greatest cost, the saddle escapes to infinity but the list is fixed by hand: it holds every item cheaper than its m_j-th cheapest size s and fills up from the items of size s alone. The items so fixed leave the problem with their weight (occupancy 1), the list is left with a single size, and out.zeta is 0 for it. An item that no remaining list can hold drops out too, and the reduced problem has the boundaries of the original one: no state when the lists need more items than are left, and the same refusal as sum(m) = n when they need all of them. A list with exactly as many items within reach as slots holds them all, whatever its cap, and leaves the problem the same way.</p>
+<p>THE LISTS SHARE THE ITEMS. Caps that each list can meet alone need not be met together. A list confined to one size claims m_j items of it, and the lists whose cost varies draw on what is left: a set S of them needs sum_S m_j items costing at most sum_S k_j, against the cheapest items left (and at least that much against the dearest, when the cost is resolved exactly). The least cost is convex in the number of items, so it is enough to take the lists in order of cap per slot k_j/m_j and test the leading sets. Where a test fails there is no state and the constant is zero. Where one holds with equality some items are held in every state by lists that share them, a full cache within the cache: the saddle is at infinity as at sum(m) = n, and the call is refused the same way. The same test guards the auxiliary saddles of the transition correction. It is exact when every list can hold every item that can be cached. Where gamma has other zeros the polytope has facets that weigh the lists unequally, so a problem that passes the leading sets is then decided by the feasibility LP of the occupancies over (size, reach pattern) x list, whose strict version says whether some item is held in every state. A problem the LP admits only on its boundary is refused even where no lattice state meets the caps, since the relaxation cannot tell the two apart.</p>
+<p>OCCUPANCY. out.pij is the saddle occupancy pi_il = gamma_il zeta_l^{sigma_i} xi_l / D_i and out.K its per-list cost. These are EXACT-COST quantities: the saddle conditions are sum_i pi_ij = m_j and sum_i sigma_i pi_ij = k_j, so out.K equals the cap exactly on every binding list. Under cumulative caps the true mean cost is strictly below the cap; use cache_cost and cache_prob_erec for that.</p>
+<p>ACCURACY. The expansion is O(1/n) at fixed occupancy, uniformly in the cap of any one list: the observed error in log E is around 5e-3 at n = 200, binding, slack or in between, and halves at each doubling of n. Two regions are outside that statement. A cap one or two attainable costs above the least cost leaves few states and an error near 0.1 in log E whatever n is. Two caps in their transitions at once leave an error below 1e-2 in log E from n = 160 on (it was of the order of the correlation between the two costs, 7e-2, before the orthant correction). out.zeta and out.binding report where the saddle sits.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities (access factors), n x h</p></li>
+<li><p><strong>m</strong> – Cache list capacities, 1 x h</p></li>
+<li><p><strong>sigma</strong> – Item storage costs (sizes), 1 x n, positive integers</p></li>
+<li><p><strong>k</strong> – Per-list storage cost caps, 1 x h, non-negative integers</p></li>
+<li><p><strong>costmode</strong> – (Optional) ‘atmost’ (default, matches cache_erec) or ‘exact’</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Normalizing constant, same normalization as cache_erec (Inf on overflow; use logE)
+logE: Natural logarithm of E, safe for large n
+out: Struct with xi, zeta, binding, pij, K, phi, logdetSigma, span (of the cost lattice), method, relerrEst, iter</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#cache_erec" title="cache_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_erec()</span></code></a>, <a class="reference internal" href="#cache_cost" title="cache_cost"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_cost()</span></code></a>, <a class="reference internal" href="#cache_prob_erec" title="cache_prob_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_prob_erec()</span></code></a>, <a class="reference internal" href="api.retrieval.html#retrieval_rayint" title="retrieval_rayint"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">retrieval_rayint()</span></code></a>, <a class="reference internal" href="#cache_spm" title="cache_spm"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_spm()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_spm_size</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">)</span>
+<span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_spm_size</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">costmode</span><span class="p">)</span>
+<span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">logE</span><span class="p">,</span><span class="w"> </span><span class="n">out</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_spm_size</span><span class="p">(</span><span class="k">...</span><span class="c">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>G. Casale, N. Gast, “Performance Analysis Methods for List-Based Caches With
+Non-Uniform Access”, IEEE/ACM Trans. Networking 29(2), 2021 (product form and
+the cost-capped recursion, Sec. IX); G. Casale, “Accelerating Performance
+Inference over Closed Systems by Asymptotic Methods”, ACM SIGMETRICS, 2017
+(the asymptotic expansion of the normalizing constant integral).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_sojourn_ode">
+<span class="sig-name descname"><span class="pre">cache_sojourn_ode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">drift</span></em>, <em class="sig-param"><span class="pre">tspan</span></em>, <em class="sig-param"><span class="pre">x0</span></em>, <em class="sig-param"><span class="pre">wgen</span></em>, <em class="sig-param"><span class="pre">odeopt</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_sojourn_ode" title="Link to this definition"></a></dt>
+<dd><p>[TOUT, XTRAJ, SJ] = CACHE_SOJOURN_ODE(DRIFT, TSPAN, X0, WGEN, ODEOPT)</p>
+<p>Integrates the cache mean-field drift dx/dt = DRIFT(t,x) over TSPAN from X0
+and, when WGEN is given, the SOJOURN-WEIGHTED AVERAGE of the trajectory</p>
+<blockquote>
+<div><p>XBAR = int_{t0}^{t1} x(t) g(t) dt / int_{t0}^{t1} g(t) dt,
+g(t) = phi(t) * c,   dphi/dt = phi * A,   phi(t0) = WGEN.phi0,</p>
+</div></blockquote>
+<p>i.e. the average of x against the density g of a phase-type clock. The
+integral is carried by the integrator itself as extra state components
+(phi, int g x, int g), so its value is accurate to the ODE tolerance and does
+NOT depend on where the solver chose to emit output points. A left or right
+Riemann sum over the output grid did, and that is what made the adaptive
+(MATLAB) and fixed-grid (JAR/Python) editions of the ENV cache mean field
+disagree in the third digit.</p>
+<dl class="simple">
+<dt>WGEN: struct with A (nph x nph), phi0 (1 x nph), c (nph x 1). For a stage</dt><dd><p>whose holding time is the MAP {D0,D1} and whose drift runs in a time
+unit that is LAM times real time: A = D0/LAM, c = -D0*1/LAM and
+phi0 = map_pie * expm(A*t0), which makes int g = F(t1/LAM) - F(t0/LAM)
+with F the holding-time CDF.</p>
+</dd>
+</dl>
+<p>Returns the grid TOUT and occupancy XTRAJ (dim x nt) of the x part, and SJ
+with fields XBAR (dim x 1, empty when int g = 0) and WTOT (= int g).
+SJ is [] when WGEN is empty, and the integration is then the plain drift.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_spm">
+<span class="sig-name descname"><span class="pre">cache_spm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">xi0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_spm" title="Link to this definition"></a></dt>
+<dd><p>Computes normalizing constant using saddle-point approximation</p>
+<p>Computes the normalizing constant for cache models using the saddle-point method (SPM) for approximation.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>xi0</strong> – (Optional) Initial guess (1 x h) for the Lagrange multipliers,</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>Z</em> – Normalizing constant
+lZ: Log of normalizing constant
+xi: Lagrange multipliers</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">Z</span><span class="p">,</span><span class="w"> </span><span class="n">lZ</span><span class="p">,</span><span class="w"> </span><span class="n">xi</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_spm</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="p">[</span><span class="n">Z</span><span class="p">,</span><span class="w"> </span><span class="n">lZ</span><span class="p">,</span><span class="w"> </span><span class="n">xi</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_spm</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">xi0</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_rrm_meanfield_ode">
+<span class="sig-name descname"><span class="pre">cache_rrm_meanfield_ode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">h</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_rrm_meanfield_ode" title="Link to this definition"></a></dt>
+<dd><p>Computes ODE dynamics for RRM mean-field cache model</p>
+<p>Defines the ODE system for the Random Replacement Model (RRM) mean-field cache dynamics.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>t</strong> – Time variable (unused)</p></li>
+<li><p><strong>x</strong> – State vector</p></li>
+<li><p><strong>lambda</strong> – Arrival rates per item</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>n</strong> – Number of items</p></li>
+<li><p><strong>h</strong> – Number of cache levels</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>dxdt</em> – Time derivative of state vector</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">dxdt</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_rrm_meanfield_ode</span><span class="p">(</span><span class="n">t</span><span class="p">,</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">h</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Reshape state vector to matrix form: x_{k,s}</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="cache_rrm_meanfield">
+<span class="sig-name descname"><span class="pre">cache_rrm_meanfield</span></span><a class="headerlink" href="#cache_rrm_meanfield" title="Link to this definition"></a></dt>
+<dd><p>Parameters</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_prob_spm">
+<span class="sig-name descname"><span class="pre">cache_prob_spm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lE</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_prob_spm" title="Link to this definition"></a></dt>
+<dd><p>Computes cache hit probabilities using saddle-point approximation</p>
+<p>Computes cache hit probability distribution using the saddle-point method (SPM) for approximation.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>lE</strong> – (Optional) Pre-computed log of normalizing constant</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>prob</em> – Cache hit probability distribution</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_spm</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_spm</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_prob_is">
+<span class="sig-name descname"><span class="pre">cache_prob_is</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">samples</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_prob_is" title="Link to this definition"></a></dt>
+<dd><p>Computes cache hit probabilities via importance sampling</p>
+<p>Estimates cache hit probability distribution using Monte Carlo importance sampling. For each item i, it estimates the probability that item i is cached at level j (hit) or not cached (miss).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities (n x h matrix)</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (1 x h)</p></li>
+<li><p><strong>samples</strong> – (Optional) Number of Monte Carlo samples (default: 1e5)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>prob</em> – Cache hit probability distribution (n x h+1 matrix)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">samples</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>PROB = CACHE_PROB_IS(GAMMA, M, SAMPLES, SIGMA, K)</p>
+<p>Importance sampling estimation of cache hit probabilities.</p>
+<p>With item sizes SIGMA and per-list storage cost caps K the sampler
+discards states that violate a cap, which is the feasibility indicator
+I{S in O} of Casale-Gast (IEEE/ACM ToN, 2021), Sec. IX-B.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>gamma   - (n x h) item popularity probabilities at each cache level
+m       - (1 x h) cache capacity vector
+samples - (optional) number of Monte Carlo samples, default 1e5
+sigma   - (optional) (1 x n) item storage costs (sizes)
+k       - (optional) (1 x h) per-list storage cost caps</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>prob    - (n x h+1) hit probability matrix</dt><dd><p>prob(i,1) = miss probability for item i
+prob(i,1+j) = hit probability for item i at cache level j</p>
+</dd>
+</dl>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_prob_fpi">
+<span class="sig-name descname"><span class="pre">cache_prob_fpi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_prob_fpi" title="Link to this definition"></a></dt>
+<dd><p>Computes cache hit probabilities using FPI method</p>
+<p>Computes cache hit probability distribution using the fixed-point iteration (FPI) method.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>prob</em> – n x (h+1): column 1 miss, column 1+j the probability the item is in list j</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_fpi</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>FPI method</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_prob_erec">
+<span class="sig-name descname"><span class="pre">cache_prob_erec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_prob_erec" title="Link to this definition"></a></dt>
+<dd><p>Computes cache hit probabilities recursively</p>
+<p>Computes cache hit probability distribution using a recursive method based on normalizing constants.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>sigma</strong> – (Optional) item storage costs (sizes), 1 x n</p></li>
+<li><p><strong>k</strong> – (Optional) per-list storage cost caps, 1 x h</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>prob</em> – Cache hit probability distribution</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_erec</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_prob_erec</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_pos_drift_graph">
+<span class="sig-name descname"><span class="pre">cache_pos_drift_graph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">G</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">h</span></em>, <em class="sig-param"><span class="pre">slots</span></em>, <em class="sig-param"><span class="pre">sidx</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">reinsert</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_pos_drift_graph" title="Link to this definition"></a></dt>
+<dd><p>Position-resolved DDPP drift with a per-item access graph.</p>
+<p>G{k} is the (h+1)x(h+1) access graph of item k: row 1 is miss admission (col 1 = reject, col 1+l = admit to list l), row 1+i is a hit in list i (col 1+b = promote to list b&gt;=i; b==i means STAY in place, the FIFO/SFIFO convention). A miss admits at the head of the target list (its tail evicted); a hit at position j of list i promotes to the head of target b&gt;i (the tail of b demoted to list i – to the vacated position j for FIFO, to the head with a 1..j-1 shift for SFIFO). REINSERT is ‘head’ (SFIFO) or ‘pos’ (FIFO). Reduces exactly to the linear drift when G is the standard chain; requires a cold (empty) initial state so non-admissible items drain.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_mva_miss">
+<span class="sig-name descname"><span class="pre">cache_mva_miss</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_mva_miss" title="Link to this definition"></a></dt>
+<dd><p>Computes cache miss rates using Mean Value Analysis</p>
+<p>Computes global and per-item miss rates for cache models using Mean Value Analysis with given item popularities and routing.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>p</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>R</strong> – Routing probabilities</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+Mk: Per-item miss rate</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">Mk</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_mva_miss</span><span class="p">(</span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_mva">
+<span class="sig-name descname"><span class="pre">cache_mva</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_mva" title="Link to this definition"></a></dt>
+<dd><p>Performs exact Mean Value Analysis for cache systems</p>
+<p>Computes exact performance metrics for cache systems using Mean Value Analysis with given item popularity probabilities or arrival rates and cache capacity.</p>
+<p>E follows E(mcur) = E(mcur-e_l)*mcur(l)/x(l) for any list l with mcur(l) &gt; 0, starting from E(0) = 1: the cache analogue of X(N) = G(N-1)/G(N).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities or arrival rates</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (size h for h levels)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pi</em> – State probability vector
+pi0: Miss probability per item
+pij: Hit probability per item per list
+x: Throughput vector
+u: Utilization per item
+E: Normalizing constant, equal to cache_erec(gamma,m)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">pi</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">pij</span><span class="p">,</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">u</span><span class="p">,</span><span class="w"> </span><span class="n">E</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_mva</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_spm">
+<span class="sig-name descname"><span class="pre">cache_miss_spm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_spm" title="Link to this definition"></a></dt>
+<dd><p>Computes cache miss rates using saddle-point approximation</p>
+<p>Computes global, per-user, and per-item miss rates for cache models using the saddle-point method (SPM).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>lambda</strong> – (Optional) Arrival rates per user per item</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+MU: Per-user miss rate
+MI: Per-item miss rate
+pi0: Per-item miss probability
+lE: Log of normalizing constant</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_spm</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>M: global miss rate
+MU: per-user miss rate
+MI: per-item miss rate</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_sfifo_rmf">
+<span class="sig-name descname"><span class="pre">cache_miss_sfifo_rmf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">tspan</span></em>, <em class="sig-param"><span class="pre">x0init</span></em>, <em class="sig-param"><span class="pre">accost</span></em>, <em class="sig-param"><span class="pre">wgen</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_sfifo_rmf" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSL&gt;
+Miss rates for strict FIFO(m) replacement via a position-resolved density-dependent population process (DDPP) mean field.</p>
+<p>Strict FIFO(m) is NOT equivalent to RANDOM(m)/FIFO(m). Gast and Van Houdt (SIGMETRICS 2015) prove pi_FIFO(m) = pi_RAND(m) exactly but show strict FIFO(m) differs and give it no mean-field model (only trace simulation). The difference is the within-list age ordering: on a hit in list i &lt; h the demoted tail of list i+1 is reinserted at position 1 of list i (positions 1..j-1 shift back), which the per-item per-list occupancy of RANDOM(m) cannot express. This routine tracks x[k,i,j] = P(item k in position j of list i) with deterministic (age-based) demotion/eviction and returns the plain mean-field fixed point; it reduces to the RANDOM(m)/FIFO(m) result when m_1 = … = m_{h-1} = 1 (the strict-FIFO == FIFO degeneracy).</p>
+<p>Strict FIFO(m) dynamics (aggregate IRM stream): - miss: insert missed item at position 1 of list 1; list 1 shifts back; tail (position m_1) is evicted. - hit at position j of list i &lt; h: promote that item to position 1 of list i+1 (list i+1 shifts back, tail demoted); demoted tail enters position 1 of list i and positions 1..j-1 of list i shift back. - hit in the top list h: no change.</p>
+<p>Reference: N. Gast and B. Van Houdt, “Transient and Steady-state Regime of a Family of List-based Cache Replacement Algorithms”, ACM SIGMETRICS 2015.</p>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_sfifo_rmf</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Optional WGEN returns SJ, the grid-independent sojourn-weighted average of
+the transient (XBAR, WTOT, MU); see CACHE_MISS_RMF and CACHE_SOJOURN_ODE.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_rmf">
+<span class="sig-name descname"><span class="pre">cache_miss_rmf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">tspan</span></em>, <em class="sig-param"><span class="pre">x0init</span></em>, <em class="sig-param"><span class="pre">accost</span></em>, <em class="sig-param"><span class="pre">wgen</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_rmf" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSL&gt;
+Computes cache miss rates for RANDOM(m) replacement via refined mean field</p>
+<p>Computes global, per-user, and per-item miss rates for multi-list caches with RANDOM(m) replacement using the DDPP mean field approximation with 1/N correction (refined mean field). The cache occupancy is computed from the aggregate request stream; per-user miss rates weight the per-item miss probabilities by each user’s rates.</p>
+<p>Reference: N. Gast, “Expected Values Estimated via Mean-Field Approximation are 1/N-Accurate”, Proc. ACM Meas. Anal. Comput. Syst., 2017.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item access factors (used for sizing only)</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>lambda</strong> – Arrival rates per user per item per list</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+MU: Per-user miss rate
+MI: Per-item miss rate
+pi0: Per-item miss probability</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_rmf</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>XSS is the converged occupancy vector (model_dim x 1, item-major through
+RMF_INDEX) and WCOV the stationary covariance of the SAME process under the
+linear noise approximation, i.e. the solution of the Lyapunov equation
+F’(pi) W + W F’(pi)’ + Q(pi) = 0 that RMF_EXPANSION_STEADY_STATE already
+solves on the way to the 1/N mean correction. It was discarded there; it is
+the second moment of the cache occupancy and is what SolverFLD’s moment
+closure reports for a cache node. WCOV is empty when the refinement did not
+run (a non-linear access graph has no 1/N path) or when its reduced linear
+system was singular.</p>
+<p>Optional TSPAN = [t0, t1] and initial occupancy X0INIT request the
+transient mean-field trajectory: integrating the same drift F(x) that
+RMF_FIXED_POINT drives to steady state, over the finite window. Returns
+the time grid TOUT, the per-item list-0 occupancy PI0_T (n_items x nt)
+and the per-user miss-rate trajectory MU_T (u x nt). Omitting TSPAN
+preserves the original steady-state-only contract.</p>
+<p>Optional WGEN (a phase-type clock, see CACHE_SOJOURN_ODE) additionally
+returns SJ, the WGEN-weighted average of the transient: SJ.XBAR the averaged
+occupancy, SJ.WTOT the clock mass over TSPAN and SJ.MU (1 x u) the per-user
+miss rate of SJ.XBAR, which is the weighted average of MU_T because MU_T is
+affine in the occupancy. The average is integrated with the drift, so it is
+independent of the output grid.</p>
+<p>Optional ACCOST is the per-(user,item) access graph (each an (h+1)x(h+1)
+matrix): row 1 is miss admission (col 1 = reject, col 1+l = admit to list l),
+row 1+i is a hit in list i (col 1+b = promote to list b&gt;=i). A non-linear
+graph modulates admission/promotion per item; the drift then follows the
+general RANDOM(m) dynamics (RMF_DRIFT_GRAPH) with the plain mean-field fixed
+point, while the standard linear chain keeps the 1/N-refined path unchanged.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_is">
+<span class="sig-name descname"><span class="pre">cache_miss_is</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">samples</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_is" title="Link to this definition"></a></dt>
+<dd><p>Computes cache miss rates using importance sampling</p>
+<p>Computes global, per-user, and per-item miss rates for cache models using Monte Carlo importance sampling.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities (n x h matrix)</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (1 x h)</p></li>
+<li><p><strong>lambda</strong> – Arrival rates per user per item (u x n x h+1)</p></li>
+<li><p><strong>samples</strong> – (Optional) Number of Monte Carlo samples (default: 1e5)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+MU: Per-user miss rate (u x 1)
+MI: Per-item miss rate (n x 1)
+pi0: Per-item miss probability (1 x n)
+lE: Log of normalizing constant</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+<span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">samples</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[M, MU, MI, PI0, LE] = CACHE_MISS_IS(GAMMA, M, LAMBDA, SAMPLES, SIGMA, K)</p>
+<p>Importance sampling estimation of cache miss rates.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>gamma   - (n x h) item popularity probabilities
+m       - (1 x h) cache capacity vector
+lambda  - (u x n x h+1) arrival rates per user per item per level
+samples - (optional) number of Monte Carlo samples, default 1e5
+sigma   - (optional) (1 x n) item storage costs (sizes)
+k       - (optional) (1 x h) per-list storage cost caps</p>
+</dd>
+<dt>Output:</dt><dd><p>M   - global miss rate
+MU  - per-user miss rate
+MI  - per-item miss rate
+pi0 - per-item miss probability
+lE  - log of normalizing constant</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_fpi">
+<span class="sig-name descname"><span class="pre">cache_miss_fpi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_fpi" title="Link to this definition"></a></dt>
+<dd><p>Computes cache miss rates using FPI method</p>
+<p>Computes global, per-user, and per-item miss rates for cache models using the fixed-point iteration (FPI) method.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity vector</p></li>
+<li><p><strong>lambda</strong> – (Optional) Arrival rates per user per item</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+MU: Per-user miss rate
+MI: Per-item miss rate
+pi0: Per-item miss probability</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_fpi</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>FPI method</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_fifo_rmf">
+<span class="sig-name descname"><span class="pre">cache_miss_fifo_rmf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">tspan</span></em>, <em class="sig-param"><span class="pre">x0init</span></em>, <em class="sig-param"><span class="pre">accost</span></em>, <em class="sig-param"><span class="pre">wgen</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_fifo_rmf" title="Link to this definition"></a></dt>
+<dd><p>#ok&lt;INUSL&gt;
+Miss rates for FIFO(m) replacement via a position-resolved density-dependent population process (DDPP) mean field.</p>
+<p>FIFO(m) and RANDOM(m) share the exact stationary distribution (Gast and Van Houdt, SIGMETRICS 2015, Thm 1: pi_FIFO(m) = pi_RAND(m)), so their steady- state hit ratios coincide and SolverFLD serves FIFO steady state from the cheaper RAND(m) refined mean field (cache_miss_rmf). Their mean-field TRANSIENTS differ: FIFO evicts the deterministic tail (residence of exactly m insertions) whereas RANDOM evicts a uniformly random victim (geometric residence), so H(t) from a cold cache ramps differently even though H(inf) agrees. This routine provides that dedicated FIFO transient.</p>
+<p>FIFO(m) differs from strict FIFO(m) only in the reinsertion position on a hit: the demoted tail of list i+1 lands at the vacated position j of list i (in place, no within-list shift), whereas strict FIFO reinserts at position 1.</p>
+<p>Reference: N. Gast and B. Van Houdt, “Transient and Steady-state Regime of a Family of List-based Cache Replacement Algorithms”, ACM SIGMETRICS 2015.</p>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="w"> </span><span class="n">MU</span><span class="p">,</span><span class="w"> </span><span class="n">MI</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_fifo_rmf</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Optional WGEN returns SJ, the grid-independent sojourn-weighted average of
+the transient (XBAR, WTOT, MU); see CACHE_MISS_RMF and CACHE_SOJOURN_ODE.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss_asy">
+<span class="sig-name descname"><span class="pre">cache_miss_asy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">maxiter</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss_asy" title="Link to this definition"></a></dt>
+<dd><p>Asymptotic miss ratio of a multi-list cache</p>
+<p>The deterministic limit of a multi-list cache: as the item count grows, list l holds exactly the m(l) items of largest effective popularity, so an item’s membership becomes a threshold test rather than a probability. Writing pi(k) for the miss probability of item k, the effective popularity of item j in list l is gamma(l,j)*(1-pi(j)) and the fixed point is</p>
+<p>pi(k) = sum_l gamma(l,k) 1{item k outside the top m(l)} / sum_l gamma(l,k),</p>
+<p>iterated to a sup-norm tolerance from the uniform start pi = 1/n. The returned scalar is the request-weighted miss ratio sum_{l,k} gamma(l,k) pi(k) / sum_{l,k} gamma(l,k).</p>
+<p>INDEX CONVENTION, AND IT IS THE REVERSE OF EVERY OTHER CACHE FUNCTION HERE: gamma is (h,n), LIST-major, whereas cache_spm, cache_erec and cache_miss all take gamma as (n,h), ITEM-major. Callers holding an item-major gamma must transpose. The threshold is strict, so an item exactly at the cutoff is admitted. A degenerate capacity (zero total, or any negative entry) returns 1, i.e. every request misses.</p>
+<p>Reference: N. Gast, B. Van Houdt, “Transient and steady-state regime of a family of list-based cache replacement algorithms”, Queueing Syst. 83, 2016.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – (h,n) list-major access factors</p></li>
+<li><p><strong>m</strong> – (1,h) list capacities</p></li>
+<li><p><strong>maxiter</strong> – Cap on fixed-point sweeps (default 1000)</p></li>
+<li><p><strong>tol</strong> – Sup-norm stopping tolerance on pi (default 1e-8)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>missratio</em> – Request-weighted asymptotic miss ratio</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">missratio</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_asy</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">missratio</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss_asy</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">maxiter</span><span class="p">,</span><span class="w"> </span><span class="n">tol</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_miss">
+<span class="sig-name descname"><span class="pre">cache_miss</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">cap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_miss" title="Link to this definition"></a></dt>
+<dd><p>Computes miss rates for a cache system</p>
+<p>Computes various miss rate metrics for a cache system with given item popularity distribution and cache capacity.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity</p></li>
+<li><p><strong>lambda</strong> – (Optional) Arrival rates per user per item</p></li>
+<li><p><strong>sigma</strong> – (Optional) item storage costs (sizes), 1 x n</p></li>
+<li><p><strong>k</strong> – (Optional) per-list storage cost caps, 1 x h</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>M</em> – Global miss rate
+MU: Per-user miss rate
+MI: Per-item miss rate
+pi0: Per-item miss probability</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#cache_erec" title="cache_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_erec()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="n">MU</span><span class="p">,</span><span class="n">MI</span><span class="p">,</span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="n">MU</span><span class="p">,</span><span class="n">MI</span><span class="p">,</span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">)</span>
+<span class="p">[</span><span class="n">M</span><span class="p">,</span><span class="n">MU</span><span class="p">,</span><span class="n">MI</span><span class="p">,</span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_miss</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>M: global miss rate
+MU: per-user miss rate
+MI: per-item miss rate
+pi0: per-item miss probability</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_lrum_map_levelstats">
+<span class="sig-name descname"><span class="pre">cache_lrum_map_levelstats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em>, <em class="sig-param"><span class="pre">T</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_lrum_map_levelstats" title="Link to this definition"></a></dt>
+<dd><p>Level statistics of one item’s embedded (list, phase) chain</p>
+<p>Evaluates eqs. (5)-(9) of Gast and Van Houdt (Performance Evaluation 2017) for a single item with MAP request process (D0, D1) and characteristic times T: the R-recursions of the embedded chain, the level-0 boundary vector pi_0 (left Perron vector of R_1 expm(D0 T_1)), the time-stationary level probabilities, and the request-weighted hit fractions per list.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>prob</em> – (1,h+1) time-stationary probability of level 0..h
+occ: (1,h) occupancy contribution of lists 1..h (= prob(2:end))
+hitfrac: (1,h) fraction of the item’s requests hitting in list l</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">prob</span><span class="p">,</span><span class="w"> </span><span class="n">occ</span><span class="p">,</span><span class="w"> </span><span class="n">hitfrac</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_lrum_map_levelstats</span><span class="p">(</span><span class="n">D0</span><span class="p">,</span><span class="w"> </span><span class="n">D1</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_is">
+<span class="sig-name descname"><span class="pre">cache_is</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">samples</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_is" title="Link to this definition"></a></dt>
+<dd><p>Computes cache normalizing constant via importance sampling</p>
+<p>Estimates the normalizing constant for cache models using Monte Carlo importance sampling. It provides an alternative to exact enumeration (cache_erec) and saddle-point approximation (cache_spm) that scales better for large item counts while providing confidence bounds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities (n x h matrix)</p></li>
+<li><p><strong>m</strong> – Cache capacity vector (1 x h)</p></li>
+<li><p><strong>samples</strong> – (Optional) Number of Monte Carlo samples (default: 1e5)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Normalizing constant estimate
+lE: Log of normalizing constant</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">lE</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_is</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">samples</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[E, LE] = CACHE_IS(GAMMA, M, SAMPLES, SIGMA, K)</p>
+<p>Importance sampling estimation of cache normalizing constant.</p>
+<p>The normalizing constant E is defined as the sum over all valid cache
+configurations of the product of gamma values for items in each level.
+With item sizes SIGMA and per-list storage cost caps K the estimator
+carries the feasibility indicator I{S in O} of Casale-Gast (IEEE/ACM
+ToN, 2021), Sec. IX-B, and returns E(m,k).</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>gamma   - (n x h) item popularity probabilities at each cache level
+m       - (1 x h) cache capacity vector
+samples - (optional) number of Monte Carlo samples, default 1e5
+sigma   - (optional) (1 x n) item storage costs (sizes)
+k       - (optional) (1 x h) per-list storage cost caps</p>
+</dd>
+<dt>Output:</dt><dd><p>E  - normalizing constant estimate
+lE - log of normalizing constant</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_gamma_lp">
+<span class="sig-name descname"><span class="pre">cache_gamma_lp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_gamma_lp" title="Link to this definition"></a></dt>
+<dd><p>Computes gamma parameters for cache models</p>
+<p>Computes item popularity probabilities at each cache level using a linear programming approach based on arrival rates and routing probabilities.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – Arrival rates per user per item per list</p></li>
+<li><p><strong>R</strong> – Routing probability structure</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>gamma</em> – Item popularity probabilities at each level
+u: Number of users
+n: Number of items
+h: Number of cache levels
+parent: Parent list of each list, 1 x h, with 0 for the lists rooted in the miss list</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">u</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">h</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_gamma_lp</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">u</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">h</span><span class="p">,</span><span class="w"> </span><span class="n">parent</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_gamma_lp</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_gamma">
+<span class="sig-name descname"><span class="pre">cache_gamma</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_gamma" title="Link to this definition"></a></dt>
+<dd><p>Access factors of a multi-list cache over a general access graph</p>
+<p>Companion of cache_gamma_lp, which requires the access structure to be a tree and walks the unique parent relation. Here the structure is only required to be reachable: the path to list j is the breadth-first shortest path in the access graph of item i, so a list with several parents is admissible and the first shortest path found in node order is the one taken. Along that path,</p>
+<p>gamma(i,j) = (sum_v lambda(v,i,1)) prod_{edges (a,b)} sum_v lambda(v,i,a) R{v,i}(a,b)</p>
+<p>Column j walks to node 1+j, node 1 being the miss node, as in cache_gamma_lp. (Before 2026-11-14 it walked to node j, so column 1 was the trivial one-node path to the miss node and list h had no column.)</p>
+<p>TWO DIVERGENCES FROM cache_gamma_lp, both of which change the number, so the two are not substitutes: - the leading factor is the aggregate miss-node request rate, whereas the tree version starts the product at one; - each edge factor reads lambda at the source node a alone, whereas the tree version sums lambda(v,i,t) over every t &lt;= a. See _kb/09-ldes-and-cache.md. Use cache_gamma_lp for the access factors a cache solver consumes.</p>
+<p>The adjacency is read from user 1 only; the per-user rates are then summed along that one path, so a model whose users route an item differently is analysed on the first user’s graph. An unreachable list gives gamma(i,j)=0.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – (u,n,h+1) request rate of user v for item i while at node t</p></li>
+<li><p><strong>R</strong> – (u,n) cell of (h+1)x(h+1) routing matrices</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>gamma</em> – (n,h) access factors
+u: Number of users
+n: Number of items
+h: Number of lists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">u</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">h</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_gamma</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_erec">
+<span class="sig-name descname"><span class="pre">cache_erec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_erec" title="Link to this definition"></a></dt>
+<dd><p>Computes the normalizing constant for cache models recursively</p>
+<p>Recursively computes the normalizing constant E for cache models with given item popularity probabilities and cache capacity. With item sizes and per-list storage cost caps it evaluates instead the constrained normalizing constant E(m,k) of Casale-Gast (IEEE/ACM ToN, 2021), Sec. IX, using the recursion E(m,k) = E_i(m,k) + sum_j m_j gamma_ij E_i(m-1_j, k-sigma_i 1_j) with the extra boundary E(m,k)=0 whenever some k_j is negative.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities</p></li>
+<li><p><strong>m</strong> – Cache capacity</p></li>
+<li><p><strong>sigma</strong> – (Optional) item storage costs (sizes), 1 x n, positive integers</p></li>
+<li><p><strong>k</strong> – (Optional) per-list storage cost caps, 1 x h, non-negative integers</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Normalizing constant</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_erec</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span>
+<span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_erec</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_cost_pathcheck">
+<span class="sig-name descname"><span class="pre">cache_cost_pathcheck</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">parent</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_cost_pathcheck" title="Link to this definition"></a></dt>
+<dd><p>Detects promotion paths blocked by storage cost caps</p>
+<p>The constrained normalizing constant E(m,k) of Casale-Gast (IEEE/ACM ToN, 2021), Sec. IX, sums the product form over every size-feasible cache state. Under RR-C(m) an item only reaches list j by being promoted along the path from the miss list to j, one list at a time, so a cap on an intermediate list can make size-feasible states unreachable. When that happens the size-feasible set is no longer a single recurrent class and E(m,k) normalizes over states the cache never visits.</p>
+<p>This routine reports each (item, list) pair that is size-feasible for the list but blocked on the way to it. An empty report is a necessary, not sufficient, condition: a list of capacity above one may still be unreachable when its cap admits no combination containing the item.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item access factors (n x h)</p></li>
+<li><p><strong>sigma</strong> – Item storage costs (sizes), 1 x n</p></li>
+<li><p><strong>k</strong> – Per-list storage cost caps, 1 x h</p></li>
+<li><p><strong>parent</strong> – Parent list of each list, 1 x h, 0 for lists rooted in the miss list</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>viol</em> – Matrix of blocked pairs, one row [item, list, blockinglist]</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#cache_erec" title="cache_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_erec()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">viol</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_cost_pathcheck</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">parent</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_cost">
+<span class="sig-name descname"><span class="pre">cache_cost</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">sigma</span></em>, <em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">pij</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_cost" title="Link to this definition"></a></dt>
+<dd><p>Computes the mean storage cost held by each cache list</p>
+<p>Evaluates K_j = sum_i sigma_i pi_ij, the expected storage cost of the items resident in list j at steady state, as defined in Casale-Gast (IEEE/ACM ToN, 2021), Sec. IX. With no cost caps supplied the same expression still applies and reports the mean cost of the unconstrained model.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Item popularity probabilities (n x h)</p></li>
+<li><p><strong>sigma</strong> – Item storage costs (sizes), 1 x n</p></li>
+<li><p><strong>m</strong> – Cache capacity vector, 1 x h</p></li>
+<li><p><strong>k</strong> – (Optional) per-list storage cost caps, 1 x h</p></li>
+<li><p><strong>pij</strong> – (Optional) precomputed occupancy matrix, n x (h+1) with column 1 the miss probability</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>K</em> – Mean storage cost of each list, 1 x h
+pij: Occupancy matrix used, n x (h+1)</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#cache_prob_erec" title="cache_prob_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_prob_erec()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">K</span><span class="p">,</span><span class="n">pij</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_cost</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">)</span>
+<span class="p">[</span><span class="n">K</span><span class="p">,</span><span class="n">pij</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_cost</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">)</span>
+<span class="p">[</span><span class="n">K</span><span class="p">,</span><span class="n">pij</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_cost</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">pij</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_build_item_graphs">
+<span class="sig-name descname"><span class="pre">cache_build_item_graphs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">accost</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">h</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_build_item_graphs" title="Link to this definition"></a></dt>
+<dd><p>Build per-item (h+1)x(h+1) access graphs from ACCOST.</p>
+<p>ACCOST is the per-(user,item) access graph cell{v,k} (each an (h+1)x(h+1) matrix). Returns a 1xN cell of per-item graphs aggregated over users by request rate, or {} when ACCOST is absent or the standard linear chain (so the caller keeps the refined/linear path). Row 1 is miss admission, row 1+i a hit in list i.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.aoi.html" class="btn btn-neutral float-left" title="api.aoi" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.da.html" class="btn btn-neutral float-right" title="api.da" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

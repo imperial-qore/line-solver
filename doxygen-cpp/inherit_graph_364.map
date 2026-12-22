@@ -1,0 +1,9 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$classline_1_1JobClass.html" title="A job class: the index it was given, and the model that owns it." alt="" coords="5,55,115,80"/>
+<area shape="rect" id="Node000001" href="$classline_1_1ClosedClass.html" title="ClosedClass(model, name, njobs, refstat, prio)." alt="" coords="179,5,312,31"/>
+<area shape="poly" id="edge3_Node000000_Node000001" title=" " alt="" coords="121,49,196,28,197,33,122,54"/>
+<area shape="rect" id="Node000002" href="$classline_1_1OpenClass.html" title="OpenClass(model, name, prio)." alt="" coords="184,55,307,80"/>
+<area shape="poly" id="edge4_Node000000_Node000002" title=" " alt="" coords="129,65,184,65,184,70,129,70"/>
+<area shape="rect" id="Node000003" href="$classline_1_1SelfLoopingClass.html" title="SelfLoopingClass(model, name, njobs, refstat, prio)." alt="" coords="163,104,328,129"/>
+<area shape="poly" id="edge5_Node000000_Node000003" title=" " alt="" coords="122,81,197,101,196,106,121,86"/>
+</map>

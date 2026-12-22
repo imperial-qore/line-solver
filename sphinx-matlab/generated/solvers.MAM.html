@@ -1,0 +1,2463 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.MAM &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.MVA" href="solvers.MVA.html" />
+    <link rel="prev" title="solvers.LN" href="solvers.LN.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.MAM</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.MAM.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.LN.html" class="btn btn-neutral float-left" title="solvers.LN" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.MVA.html" class="btn btn-neutral float-right" title="solvers.MVA" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-mam">
+<h1>solvers.MAM<a class="headerlink" href="#solvers-mam" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.MAM">
+<dt class="sig sig-object mat" id="mam_bgchain_phasecount">
+<span class="sig-name descname"><span class="pre">mam_bgchain_phasecount</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Nb</span></em>, <em class="sig-param"><span class="pre">supp</span></em>, <em class="sig-param"><span class="pre">phs</span></em>, <em class="sig-param"><span class="pre">nph</span></em>, <em class="sig-param"><span class="pre">nservers</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_phasecount" title="Link to this definition"></a></dt>
+<dd><p>N = MAM_BGCHAIN_PHASECOUNT(NB, SUPP, PHS, NPH, NSERVERS)</p>
+<p>Number of states of the phase-augmented background chain
+(MAM_BGCHAIN_CTMC_PHASED) without building it: the compositions of each
+background class’s population over the stations it visits, each weighted by
+the in-service configurations of the phased stations PHS.</p>
+<p>A phased station i holding the class counts n carries min(sum n, c) jobs in
+service, s_b &lt;= n_b of class b, each in one of the NPH(i,b) phases of its law;
+jobs are exchangeable, so class b contributes nchoosek(s_b+NPH(i,b)-1,
+NPH(i,b)-1) configurations. Only the phased stations are enumerated; the rest
+of a class’s population is spread over its other stations in
+nchoosek(r+m-1, m-1) ways, as in MAM_BGCHAIN_STATES.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_classph">
+<span class="sig-name descname"><span class="pre">mam_bgchain_classph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">i</span></em>, <em class="sig-param"><span class="pre">mem</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">Xclosed</span></em>, <em class="sig-param"><span class="pre">Vchain</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_classph" title="Link to this definition"></a></dt>
+<dd><p>PH = MAM_BGCHAIN_CLASSPH(SN, I, MEM, ALPHA, S, XCLOSED, VCHAIN)</p>
+<p>Service law of one background class at station I, as a phase-type: a struct
+with fields alpha (1 x P initial vector), T (P x P subgenerator) and nonexp,
+or [] when the class is not served at I.</p>
+<p>A closed chain serves at station I the MIXTURE of its classes’ laws weighted
+by their visit shares ALPHA(I,k), each scaled to its mean S(I,k). An aggregate
+class of several chains (MEM with more than one entry) mixes its member
+chains by their flow share XCLOSED.*VCHAIN(I,:), the weights SOLVER_MAM_BGCHAIN
+forms its mean service time STB with. The mean of the result is therefore
+STB(I,b) exactly. NONEXP is true when some component is of order above one,
+i.e. when the law is not a mixture of the class laws’ exponentials, which is
+when the background chain has to carry the phase (MAM_BGCHAIN_PHASED).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC_PHASED</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_phased">
+<span class="sig-name descname"><span class="pre">mam_bgchain_phased</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sched</span></em>, <em class="sig-param"><span class="pre">phb</span></em>, <em class="sig-param"><span class="pre">supp</span></em>, <em class="sig-param"><span class="pre">Nb</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_phased" title="Link to this definition"></a></dt>
+<dd><p>PHS = MAM_BGCHAIN_PHASED(SCHED, PHB, SUPP, NB)</p>
+<p>Support stations at which the background chain must carry the service phase
+of the closed jobs in service (MAM_BGCHAIN_CTMC_PHASED).</p>
+<p>A station qualifies when it is FCFS, or HOL or FCFSPRPRIO, which bgchain
+admits only with a single priority level (MAM_BGCHAIN_APPLICABLE), where they
+ARE FCFS, and some background class with jobs on it is served there under a
+law with a component of order above one (PHB{b}{i}.nonexp, set by
+MAM_BGCHAIN_CLASSPH). Every other station keeps the mean-only rate: INF and PS
+are insensitive to the law beyond its mean. A station where every class is
+exponential is left alone too, so an exponential model builds exactly the
+chain it always did.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_ctmc_phased">
+<span class="sig-name descname"><span class="pre">mam_bgchain_ctmc_phased</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Nb</span></em>, <em class="sig-param"><span class="pre">STb</span></em>, <em class="sig-param"><span class="pre">Pb</span></em>, <em class="sig-param"><span class="pre">sched</span></em>, <em class="sig-param"><span class="pre">nservers</span></em>, <em class="sig-param"><span class="pre">cshare</span></em>, <em class="sig-param"><span class="pre">supp</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">phb</span></em>, <em class="sig-param"><span class="pre">phs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_ctmc_phased" title="Link to this definition"></a></dt>
+<dd><p>BG = MAM_BGCHAIN_CTMC_PHASED(NB, STB, PB, SCHED, NSERVERS, CSHARE, SUPP, OPTIONS, PHB, PHS)</p>
+<p>The background chain of MAM_BGCHAIN_CTMC with a SERVICE-PHASE AXIS at the
+stations PHS (indices into the chain’s support), the FCFS stations where
+some background class is served under a law of order above one
+(MAM_BGCHAIN_PHASED). Everywhere else the chain is the one
+MAM_BGCHAIN_CTMC builds, rate for rate.</p>
+<p>WHY. The mean-only chain is exact at an INF or PS station, which is
+insensitive to the service law beyond its mean, and under any discipline when
+the law IS exponential. At a FCFS station with, say, Erlang-3 service it is
+the M/M surrogate of an M/E3 server: on a closed Delay+FCFS cycle it returned
+the exponential answer to every digit, 1.3% off SolverCTMC on the queue length
+at N = 4. Carrying the phases of the jobs in service closes that gap.</p>
+<p>STATE. The population vector n(i,b) of MAM_BGCHAIN_CTMC plus, at each phased
+station i, the multiset of (class, phase) pairs of its min(e,c) jobs in
+service, with e = sum_b n(i,b). Jobs are exchangeable, so the multiset is a
+vector of counts over the phases of every class at i.</p>
+<p>DYNAMICS at a phased station i holding e closed jobs, with held =
+CSHARE(i,e+1) the mean number of servers they hold against the open work
+(min(e,c) when there is none) and f = held/min(e,c) the speed of each:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>a job of class b in phase p moves to phase q at rate f*T_b(p,q);</p></li>
+<li><p>it completes at rate f*t_b(p), t_b = -T_b*1, and routes as PB{b};</p></li>
+<li><p>on a completion with jobs waiting, the job that enters service is drawn
+in RANDOM ORDER among the waiting ones, class b’ with probability
+(waiting of class b’)/(total waiting), and starts in phase p’ with
+probability alpha_b’(p’);</p></li>
+<li><p>an arriving job enters service, in phase p with probability alpha_b(p),
+when a server is free, and waits otherwise.</p></li>
+</ul>
+</div></blockquote>
+<p>With a single closed class this is EXACT under FCFS. With several classes the
+random-order draw is the surrogate the mean-only chain already makes
+(MAM_BGCHAIN_CTMC).
+A completion that routes back to its own station leaves and re-enters, which
+for a phase-type law is NOT a no-op, unlike in the mean-only chain.</p>
+<p>PHB{b}{i} is [] or a struct with fields alpha (1 x P), T (P x P) and nonexp,
+the service law of background class b at support station i as built by
+MAM_BGCHAIN_CLASSPH, with mean STB(i,b). A class with PHB{b}{i} empty at a
+phased station is served there under the exponential of mean STB(i,b).</p>
+<p>The states are those reachable from one initial configuration, enumerated
+breadth first. Their number is MAM_BGCHAIN_PHASECOUNT, checked against
+options.config.bgstates_max BEFORE the enumeration, so the refusal is the
+one MAM_BGCHAIN_STATES predicts.</p>
+<p>Outputs: the struct of MAM_BGCHAIN_CTMC, with the same fields and meanings.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_PHASED</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CLASSPH</span></code>,
+<code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_PHASECOUNT</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_basic_ps_finite_cap">
+<span class="sig-name descname"><span class="pre">mam_basic_ps_finite_cap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">TNin</span></em>, <em class="sig-param"><span class="pre">S</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">capK</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_basic_ps_finite_cap" title="Link to this definition"></a></dt>
+<dd><p>Mean measures of a PS station that holds at most capK jobs.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>TNin</strong> – 1 x K offered per-class arrival rates at the station.</p></li>
+<li><p><strong>S</strong> – 1 x K mean service times.</p></li>
+<li><p><strong>V</strong> – 1 x K visit ratios (a class with V == 0 does not visit).</p></li>
+<li><p><strong>c</strong> – Number of servers.</p></li>
+<li><p><strong>capK</strong> – Station capacity in jobs, service included (finite).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><p><em>Q</em> – Per-class mean queue lengths.
+U: Per-class per-server utilizations.
+R: Per-class mean response times.
+T: Per-class throughputs (accepted arrivals).</p>
+<blockquote>
+<div><p>A multiclass PS queue is symmetric in Kelly’s sense, hence insensitive:
+with Poisson arrivals and a shared bound K the total population follows
+the M/M/min(c,K)/K law at the offered load a = sum_k TNin_k S_k, class k
+holds a_k/a of the mean population, and every class loses the arrivals
+that find K jobs present. Exact in isolation; inside the decomposition it
+carries the same renewal assumption on the arrival stream as the rest of
+solver_mam_basic.</p>
+</div></blockquote>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_native_avg_table">
+<span class="sig-name descname"><span class="pre">lal_mam_native_avg_table</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">network</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_native_avg_table" title="Link to this definition"></a></dt>
+<dd><p>AVG = LAL_MAM_NATIVE_AVG_TABLE(NETWORK, OPTIONS)</p>
+<p>Station average table of the native SolverMAM on the Network NETWORK that a
+LAL network decomposition lowers to (lal_map_network_solve,
+lal_marked_network_solve). It is SolverMAM(NETWORK, OPTIONS).getAvgTable()
+and nothing more. It is a separate file so that the single point where a
+LAL decomposition hands its lowered network to the native solver can be
+replaced, by shadowing this function from a folder earlier on the path, the
+way Python’s tests monkeypatch SolverMAM.getAvgTable: the callers’ own
+check that the native result preserves the station traffic rate is then
+testable (test_network_lowering_refuses_native_loss_of_throughput).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_traffic_count_statistics">
+<span class="sig-name descname"><span class="pre">lal_traffic_count_statistics</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">stream</span></em>, <em class="sig-param"><span class="pre">duration</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_traffic_count_statistics" title="Link to this definition"></a></dt>
+<dd><p>[RATES, COVARIANCE] = LAL_TRAFFIC_COUNT_STATISTICS(STREAM, DURATION)</p>
+<p>Marked count rates and count covariance of the MMAP cell STREAM
+({D0, D1, D1c…}) over a window of length DURATION (MATLAB port of
+solver_mam.lal_traffic._count_statistics). RATES is the column vector of
+per-mark stationary rates theta*D1c*e; COVARIANCE is the K-by-K covariance
+of the mark counts in (0, DURATION]. Both match mmap_count_lambda and
+mmap_count_mcov, but the window integral is taken from one block
+exponential of [Q*t, I, 0; 0, 0, I; 0, 0, 0] with the marks scaled by t,
+so the result is free of the time scale of STREAM. lal_traffic_fit uses it
+for both the offered and the fitted streams.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_censor_applicable">
+<span class="sig-name descname"><span class="pre">mam_censor_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_censor_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON, STATESMAX] = MAM_CENSOR_APPLICABLE(SN, OPTIONS)</p>
+<p>Screen for the ‘censor’ method of SolverMAM before its chain is built: TF is
+false, and REASON says why, when the worst-case CTMC state space of SN is
+above options.config.censor_states_max (default 10000). STATESMAX is that
+cap, which SOLVER_MAM_CENSOR applies again to the chain it generates.</p>
+<p>The method solves SolverCTMC’s chain with dense level blocks, so its cost is
+bounded by the size of the chain. The screen prices the chain with
+CTMC_STATE_SPACE_LOGSIZE, the estimate SolverCTMC.isStateSpaceTractable uses,
+after SN_NONMARKOV_TOPH as there, and at the cutoff the analyzer installs
+(6000^(1/(M*K)) for an open model with no finite cutoff). The estimate is
+never below the generated chain, so a model the screen passes is never
+refused by the analyzer’s own check for size; a model it refuses may still
+have a smaller chain, which a caller naming the method gets to try.</p>
+<p>Twins: JAR Solver_mam_censor.applicable, python censor_applicable.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_relabel">
+<span class="sig-name descname"><span class="pre">lal_mam_relabel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">actionTable</span></em>, <em class="sig-param"><span class="pre">mapping</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_relabel" title="Link to this definition"></a></dt>
+<dd><p>OUT = LAL_MAM_RELABEL(ACTIONTABLE, MAPPING) present lowered action rows as node events</p>
+<p>MATLAB port of line_solver.lal.mam_lowering.relabel_action_table. MAPPING
+is the containers.Map ‘agent.action’ -&gt; node-event label of a composition
+lowered by lal_mam_lower; rows are renamed through it and rows sharing a
+label are summed (the routes of one node event), in order of first
+appearance. Properties.UserData is kept.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_stationary_generator">
+<span class="sig-name descname"><span class="pre">lal_mam_stationary_generator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">generator</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_stationary_generator" title="Link to this definition"></a></dt>
+<dd><p>P = LAL_MAM_STATIONARY_GENERATOR(Q) stationary vector of a uniquely
+stationary generator, solved with scale-free balance rows.</p>
+<p>MATLAB port of solver_mam.lal_qbd.stationary_generator. The generator is
+divided by its largest magnitude and each balance row by its own largest
+magnitude before the normalization row replaces the last one, so the
+solve does not depend on the time unit the rates are written in.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_parallel_qbd_solve">
+<span class="sig-name descname"><span class="pre">lal_parallel_qbd_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">comp</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">maxIter</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_parallel_qbd_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_PARALLEL_QBD_SOLVE(COMP, MAXPHASES, MAXSTATES, MAXITER, TOL)</p>
+<p>Exact marginal QBDs for independent unbounded stations that share marked
+finite sources (MATLAB port of solver_mam.lal_parallel_qbd.solve_composition).
+Each station is solved by an infinite QBD over the shared sources (and its
+own PH service clock, if any); the joint queue-state distribution is not
+computed.</p>
+<p>RES fields: state_table, action_table, queue_measures, residual,
+truncated, exact, traffic ([]), method (‘parallelqbd’), fallback_reason
+([]), unavailable ({‘joint queue-state distribution’}), number_of_qbds.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_marked_network_solve">
+<span class="sig-name descname"><span class="pre">lal_marked_network_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">opts</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_marked_network_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_MARKED_NETWORK_SOLVE(SNAPSHOT, OPTS, TRUNCATED)</p>
+<p>Marked-source network decomposition with explicit visit thinning (MATLAB
+port of solver_mam.lal_marked_network.solve_composition). Each station is
+fed by the thinned superposition of the marked source streams and solved
+as an isolated MAP/PH/1 (or MAP/M/1) queue by the native SolverMAM
+‘dec.source’ analyzer.</p>
+<p>OPTS fields as in LAL_MAP_NETWORK_SOLVE. RES carries the same fields as
+the ‘dec.source’ result plus poissonised_visit_excess (containers.Map
+from station to a containers.Map of ‘Source.mark’ -&gt; rate) and
+native_time_scales (containers.Map from queue name to the time scale the
+native station was solved on, [] for a station that receives no traffic).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_map_network_solve">
+<span class="sig-name descname"><span class="pre">lal_map_network_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">opts</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_map_network_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_MAP_NETWORK_SOLVE(SNAPSHOT, OPTS, TRUNCATED)</p>
+<p>Lower a restricted open MAP/exponential (or MAP/PH) LAL network to the
+native SolverMAM ‘dec.source’ decomposition (MATLAB port of
+solver_mam.lal_map_network.solve_composition).</p>
+<p>OPTS fields: tol, max_iter, verbose, max_phases, traffic_method (‘auto’,
+‘exact’, ‘compress’ or ‘interpos’), compress_method, fit_time,
+fit_tolerance.</p>
+<p>RES fields: state_table, action_table, queue_measures (Agent, QLen, Busy,
+Util, ArvR, Tput, RespT), residual, truncated, exact (false), method
+(‘dec.source’), traffic, fallback_reason, native_method, residual_kind,
+approximation, phase_dependent_routing, correlated_service_reset,
+unavailable_clock_phases (cellstr), unavailable_busy_probabilities
+(multiserver queue names), native_time_scale, converged ([]),
+native_internal_fitting, tolerance, max_iterations, source_matrices
+({D0, D1}), source_marks, routing, queue_rates.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_map_network_recognize">
+<span class="sig-name descname"><span class="pre">lal_map_network_recognize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">allowSplit</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_map_network_recognize" title="Link to this definition"></a></dt>
+<dd><p>[MATCH, REASON] = LAL_MAP_NETWORK_RECOGNIZE(SNAPSHOT, ALLOWSPLIT)</p>
+<p>Recognize a restricted open MAP/exponential (or MAP/PH) LAL network
+(MATLAB port of solver_mam.lal_map_network.recognize). MATCH is [] with
+REASON when the lowering does not apply, else a struct with fields</p>
+<blockquote>
+<div><p>queues, sources  agent indices into SNAPSHOT.agents
+marks            cell (one per source) of mark action names
+syncKeys         active endpoints ‘A.x’ that feed a queue
+syncTargets      the queue each such endpoint feeds
+target           the queue fed by every source mark, or [] when split
+clocks           struct array, one per PH-clocked queue: qname, agent</p>
+<blockquote>
+<div><p>(index), agentName, routes (struct array: action,
+input, partners, target, probability), T, alpha, mean,
+busy_phases, phase_dependent_routing, correlated_reset</p>
+</div></blockquote>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_jackson_solve">
+<span class="sig-name descname"><span class="pre">lal_jackson_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_jackson_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_JACKSON_SOLVE(SNAPSHOT, MAXSTATES, TRUNCATED)</p>
+<p>Lossless lowering of an open exponential LAL network to scalar M/M/c
+factors (MATLAB port of solver_mam.lal_jackson.solve_composition).</p>
+<p>RES fields: state_table, action_table, queue_means (containers.Map queue
+name -&gt; mean queue length), residual (traffic balance), truncated, exact,
+traffic ([]), method (‘jackson’), fallback_reason ([]), routing,
+residual_kind (‘traffic_balance’), external_rates, queue_rates.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_jackson_recognize">
+<span class="sig-name descname"><span class="pre">lal_jackson_recognize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_jackson_recognize" title="Link to this definition"></a></dt>
+<dd><p>[MATCH, REASON] = LAL_JACKSON_RECOGNIZE(SNAPSHOT)</p>
+<p>Conservatively recognize independent Poisson inputs and open M/M/c
+routing (MATLAB port of solver_mam.lal_jackson.recognize). MATCH is [] with
+REASON when the lowering does not apply, else a struct with fields queues
+and sources (agent indices into SNAPSHOT.agents), syncKeys (active
+endpoints ‘A.x’) and syncTargets (the queue each endpoint feeds).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_reachable_qbd_solve">
+<span class="sig-name descname"><span class="pre">lal_reachable_qbd_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">levelName</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_reachable_qbd_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_REACHABLE_QBD_SOLVE(SNAPSHOT, MAXPHASES, MAXSTATES, LEVELNAME, TRUNCATED)</p>
+<p>Finite QBD blocks restricted to the states reachable from the LAL initial
+law (MATLAB port of solver_mam.lal_reachable_qbd.solve_composition). Each
+closed class reached from the initial law is solved by level-wise block
+elimination and weighted by its absorption probability.</p>
+<p>RES has the fields of lal_qbd_solve with method ‘reachableqbd’, plus
+reachable_states (count) and closed_class_weights (column vector).
+phase_states holds one row per reachable phase tuple (1-based local
+indices of the non-level agents), in order of discovery.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_traffic_solve_reduced">
+<span class="sig-name descname"><span class="pre">lal_traffic_solve_reduced</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">comp</span></em>, <em class="sig-param"><span class="pre">levelName</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">compressMethod</span></em>, <em class="sig-param"><span class="pre">fitTime</span></em>, <em class="sig-param"><span class="pre">fitTolerance</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">maxIter</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_traffic_solve_reduced" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_TRAFFIC_SOLVE_REDUCED(COMP, LEVELNAME, METHOD, COMPRESSMETHOD, FITTIME, FITTOLERANCE, MAXPHASES, MAXSTATES, MAXITER, TOL)</p>
+<p>Explicitly fit the independent offered streams of the Composition COMP,
+then solve the reduced QBD (MATLAB port of
+solver_mam.lal_traffic.solve_reduced). METHOD is ‘compress’ or ‘interpos’.</p>
+<p>Original source phase probabilities and internal transition rates have no
+generally valid inverse mapping and are reported as unavailable (NaN):
+every row of every source (non-level) agent in state_table, every
+‘&lt;source&gt;._phase’ row of action_table, and any other label the reduced
+composition does not fire. Treat these NaNs as “not computed”, never as
+zero; res.traffic.unavailable names them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_infinite_qbd_solve">
+<span class="sig-name descname"><span class="pre">lal_infinite_qbd_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">levelName</span></em>, <em class="sig-param"><span class="pre">maxIter</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_infinite_qbd_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_INFINITE_QBD_SOLVE(SNAPSHOT, MAXPHASES, MAXSTATES, LEVELNAME, MAXITER, TOL, TRUNCATED)</p>
+<p>Matrix-geometric analysis of one structured unbounded LAL queue (MATLAB
+port of solver_mam.lal_infinite_qbd.solve_composition). SNAPSHOT is the
+model record of the Composition; the unbounded queue’s template states
+n_0..n_{c+1} end with a finite sentinel, and the level before it is
+homogeneous because all servers are busy from there onwards.</p>
+<p>RES has the fields of lal_qbd_solve with method ‘infiniteqbd’, plus
+rate_matrix, rate_matrix_residual, spectral_radius, drift,
+tail_probability and mean_level. The queue’s state rows list the explicit
+levels n_0..n_{N-1} and the exact matrix-geometric tail n_ge_N.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_parallel_qbd_recognize">
+<span class="sig-name descname"><span class="pre">lal_parallel_qbd_recognize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_parallel_qbd_recognize" title="Link to this definition"></a></dt>
+<dd><p>[MATCH, REASON] = LAL_PARALLEL_QBD_RECOGNIZE(SNAPSHOT)</p>
+<p>Recognize independent unbounded stations sharing finite marked sources
+(MATLAB port of solver_mam.lal_parallel_qbd.recognize). MATCH has the
+fields of lal_map_network_recognize (queues, sources, marks, syncKeys,
+syncTargets, target, clocks), or is [] with REASON.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_compress_exponential">
+<span class="sig-name descname"><span class="pre">lal_mam_compress_exponential</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mmap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_compress_exponential" title="Link to this definition"></a></dt>
+<dd><p>OUT = LAL_MAM_COMPRESS_EXPONENTIAL(MMAP) compress the MMAP cell {D0, D1,
+D1c…} to a marked Poisson process: one state carrying the aggregate rate,
+split across the marks by their arrival probabilities (MATLAB twin of the
+native-Python mmap_compress method ‘exponential’). Preserves the aggregate
+and per-mark rates; discards every other statistic.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_traffic_fit">
+<span class="sig-name descname"><span class="pre">lal_traffic_fit</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">traffic</span></em>, <em class="sig-param"><span class="pre">original</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">compressMethod</span></em>, <em class="sig-param"><span class="pre">fitTime</span></em>, <em class="sig-param"><span class="pre">fitTolerance</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_traffic_fit" title="Link to this definition"></a></dt>
+<dd><p>FIT = LAL_TRAFFIC_FIT(TRAFFIC, ORIGINAL, METHOD, COMPRESSMETHOD, FITTIME, FITTOLERANCE)</p>
+<p>Fit the offered marked streams of TRAFFIC (from lal_traffic_offered) and
+enforce a finite-time counting budget (MATLAB port of
+solver_mam.lal_traffic.fit_traffic). METHOD is ‘compress’ (ORIGINAL, the
+superposed MMAP, is compressed by COMPRESSMETHOD) or ‘interpos’ (each
+stream is fitted by an M3PP(2,m) and the fits are interleaved).</p>
+<p>FIT fields: fitted (MMAP cell {D0, D1, D1c…}), before_rate, after_rate
+(column vectors), before_cov, after_cov, rate_error, covariance_error.
+Every error check is relative to its own reference quantity, per mark: a
+rate by its own magnitude, a count covariance by the product of the two
+reference standard deviations, with a floor of max(realmin, 1e-12 * max)
+only where the reference is zero. The count rates and covariances are
+computed by lal_traffic_count_statistics with a scale-free block
+exponential, and the fit itself runs on
+rates divided by the largest rate when that rate lies outside [1e-8, 1e8].</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_traffic_offered">
+<span class="sig-name descname"><span class="pre">lal_traffic_offered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">levelName</span></em>, <em class="sig-param"><span class="pre">materialize</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_traffic_offered" title="Link to this definition"></a></dt>
+<dd><p>TRAFFIC = LAL_TRAFFIC_OFFERED(SNAPSHOT, LEVELNAME, MATERIALIZE)</p>
+<p>Exact superposed offered MMAP and mark provenance, or [] (MATLAB port of
+solver_mam.lal_traffic.offered_traffic). Each non-level agent must be a
+standalone active phase process whose marks synchronize solely with an
+input of the level agent. A min-sync, a passive source transition or any
+other dependency invalidates this decomposition. These MMAPs describe
+offered traffic before any queue blocking.</p>
+<p>TRAFFIC fields: kind (‘offered’), method (‘mmap_super’), exact (true),
+sources, marks, targets (cellstr), streams (cell of MMAP cells {D0, D1,
+D1c…}), matrices ([] when MATERIALIZE is false, else the superposed
+MMAP cell) and blocking.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_lower">
+<span class="sig-name descname"><span class="pre">lal_mam_lower</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">comp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_lower" title="Link to this definition"></a></dt>
+<dd><p>LOWERED = LAL_MAM_LOWER(COMP) lower an embedded LINE network to the agents SolverMAM reads</p>
+<p>MATLAB port of line_solver.lal.mam_lowering.lower. SolverMAM’s composition
+methods (finite and infinite QBDs, Jackson, parallel QBDs, the source
+decomposition and marked thinning) recognize a level agent whose states
+count the jobs of a queue, and source agents whose states are the phases
+of a MAP or MMAP. An embedded Network is lowered to exactly those agents
+(LALRecords) when its structure allows it, so that the matrix-analytic
+methods solve the network itself rather than its truncated enumeration:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>every station is a Queue visited by ONE open class, with exponential
+service on c servers, or phase-type service on one server (a separate
+service clock whose completions are the departures), FCFS, LCFS, SIRO
+or PS scheduling, and an infinite or finite capacity;</p></li>
+<li><p>a finite capacity under LINE’s DROP rule loses the arriving job, a
+self-event of the full queue; under a blocking rule the arrival is
+blocked;</p></li>
+<li><p>routing is sn.rtnodes between Queue nodes and to a Sink, with no class
+switching; a Source contributes its Exp, MAP/PH or marked-MAP arrival
+process, each class going to a single queue;</p></li>
+<li><p>hand agents may inject arrivals of a queue’s class; a hand observer of a
+node event is not lowered.</p></li>
+</ul>
+</div></blockquote>
+<p>The lowered transitions keep route-specific names (Q.to_Q2, Q.out), so the
+raw rows stay distinct per route, which getQueueTable needs; LOWERED
+carries in <a href="#id3"><span class="problematic" id="id4">lalLabels_</span></a> the map ‘agent.action’ -&gt; node-event label
+(Q.DEP[Jobs], the service clock’s phase moves as Q.PHASE[Jobs], a Source’s
+emissions as Src.DEP[cls]) used to present the action table as SolverCTMC
+does. A network outside this structure is refused by name
+(LINE:unsupported:Model) and SolverCTMC remains the method for it. COMP
+itself is returned when it embeds no model.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_irreducible">
+<span class="sig-name descname"><span class="pre">lal_mam_irreducible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_irreducible" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_MAM_IRREDUCIBLE(Q) whether the off-diagonal positive pattern of
+the square matrix Q forms one strongly connected component.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_qbd_solve">
+<span class="sig-name descname"><span class="pre">lal_qbd_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">levelName</span></em>, <em class="sig-param"><span class="pre">truncated</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_qbd_solve" title="Link to this definition"></a></dt>
+<dd><p>RES = LAL_QBD_SOLVE(SNAPSHOT, MAXPHASES, MAXSTATES, LEVELNAME, TRUNCATED)</p>
+<p>Exact finite, level-dependent QBD analysis of a LAL model record (MATLAB
+port of solver_mam.lal_qbd.solve_composition). The level agent has states
+n_0..n_K; all other agents form the phase. Events come directly from the
+LAL event kernel, including observable self-events.</p>
+<p>RES fields: state_table, action_table, level_probabilities (levels x m),
+phase_states (m x (nA-1) local indices), level_agent, residual, truncated,
+exact, method (‘finiteqbd’), traffic ([] or offered-traffic struct).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_strides">
+<span class="sig-name descname"><span class="pre">lal_mam_strides</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sizes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_strides" title="Link to this definition"></a></dt>
+<dd><p>ST = LAL_MAM_STRIDES(SIZES) row-major (last position fastest) strides of
+the Cartesian product enumerated by lal_cartesian: the 1-based row of the
+tuple t is 1 + (t - 1) * ST’.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_g">
+<span class="sig-name descname"><span class="pre">lal_mam_g</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">fmt</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_g" title="Link to this definition"></a></dt>
+<dd><p>S = LAL_MAM_G(X, FMT) text of X as Python’s format(X, FMT) prints it
+(FMT defaults to ‘g’; ‘.6g’ style precisions are accepted), including
+Python’s spelling of infinities and NaN.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_tables">
+<span class="sig-name descname"><span class="pre">lal_mam_tables</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">agentCol</span></em>, <em class="sig-param"><span class="pre">stateCol</span></em>, <em class="sig-param"><span class="pre">probCol</span></em>, <em class="sig-param"><span class="pre">labels</span></em>, <em class="sig-param"><span class="pre">tputs</span></em>, <em class="sig-param"><span class="pre">prov</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_tables" title="Link to this definition"></a></dt>
+<dd><p>[STATETABLE, ACTIONTABLE] = LAL_MAM_TABLES(AGENTS, STATES, PROBS, LABELS, TPUTS, PROV)
+State table (Agent, State, Probability) and action table (Action,
+Throughput), both carrying the provenance struct PROV in
+Properties.UserData (fields method, exact, truncated, fallback_reason and
+any method-specific extras).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_int2str">
+<span class="sig-name descname"><span class="pre">lal_mam_int2str</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_int2str" title="Link to this definition"></a></dt>
+<dd><p>S = LAL_MAM_INT2STR(X) decimal text of an integer-valued count, as
+Python’s str(int) prints it (no exponent for large exact values).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_structure">
+<span class="sig-name descname"><span class="pre">lal_mam_structure</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">maxPhases</span></em>, <em class="sig-param"><span class="pre">maxStates</span></em>, <em class="sig-param"><span class="pre">levelName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_structure" title="Link to this definition"></a></dt>
+<dd><p>[LEVEL, REASON] = LAL_MAM_STRUCTURE(SNAPSHOT, MAXPHASES, MAXSTATES, LEVELNAME)</p>
+<p>MATLAB port of solver_mam.lal_qbd.structure. LEVEL is the 1-based index of
+the level agent in SNAPSHOT.agents, or [] with REASON when the finite QBD
+structure does not apply. LEVELNAME = [] selects the unique agent whose
+states are n_0..n_K. Limits may be Inf (no limit).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_linsolve">
+<span class="sig-name descname"><span class="pre">lal_mam_linsolve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">side</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_linsolve" title="Link to this definition"></a></dt>
+<dd><p>[X, SINGULAR] = LAL_MAM_LINSOLVE(A, B, SIDE) solve A*X = B (SIDE ‘left’,
+default) or X*A = B (SIDE ‘right’). SINGULAR is true when the LU
+factorization of A has an exactly zero pivot, the condition under which
+numpy.linalg.solve raises LinAlgError; X is then empty.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_truncated">
+<span class="sig-name descname"><span class="pre">lal_mam_truncated</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">comp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_truncated" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_MAM_TRUNCATED(COMP) the source truncation flag of a Composition
+(Composition.source_truncated).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_template">
+<span class="sig-name descname"><span class="pre">lal_mam_template</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_template" title="Link to this definition"></a></dt>
+<dd><p>SNAPSHOT = LAL_MAM_TEMPLATE(SNAPSHOT) the model record with every unbounded
+queue replaced by its finite template (unbounded_queue = false), so that
+the event kernel enumerates its template states including the sentinel.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_censor">
+<span class="sig-name descname"><span class="pre">solver_mam_censor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_censor" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER,INFO] = SOLVER_MAM_CENSOR(SN, OPTIONS)</p>
+<p>The ‘censor’ method of SolverMAM: the network CTMC read as a system of
+connected level-dependent QBDs and solved by the successive censoring
+algorithm of Baer, Al Hanbali, Boucherie and van Ommeren (Ann. Oper. Res.
+310:389-410, 2022), LDQBD_CENSOR.</p>
+<p>THE CHAIN. The generator and state space are those SolverCTMC builds
+(SOLVER_CTMC, so open classes are truncated at options.cutoff exactly as
+there), and the metrics are SolverCTMC’s own extraction: only the
+stationary solve is replaced, through the stationary-solver argument of
+SOLVER_CTMC_ANALYZER.</p>
+<p>THE LEVEL is the total job count at one station, the LEVEL STATION:
+options.config.censor_level (a station name or index) or, by default, each
+station in decreasing order of the range of its job count until one works.
+The PHASE of a state is its local state at the level station.</p>
+<p>THE SETS are the classes of a partition keyed by the local states of a
+subset of the other stateful nodes. Every subset is a candidate, down to the
+empty key, a single set, which is plain linear level reduction and applies
+whenever every transition moves the level station by at most one job. Among
+the candidates that admit an order (below) the one with the least estimated
+work is solved, see MAM_CENSOR_SOLVE. Inside a set the levels present are
+renumbered by rank.</p>
+<p>THE ORDER. Censoring a set k adds, between the remaining states i and j, the
+paths i -&gt; k -&gt; … -&gt; k -&gt; j, and this fill depends on WHICH sets have been
+censored, not on the order: so the pattern each set has when its turn comes
+is fixed by the sets before it, and it only grows. A set must be block
+tridiagonal by level when censored (and the last one when solved), so an
+elimination that breaks any remaining set is never part of a valid order.
+The order is built greedily on the sparsity pattern: at each step a set is
+censored whose fill keeps every remaining set block tridiagonal, the one
+with the least fill. The values never cancel (the update is nonnegative), so
+the structural verdict is LDQBD_CENSOR’s numeric one.</p>
+<p>A reducible chain is solved on its recurrent class when it has exactly one;
+with several the answer depends on the initial state and the method refuses.</p>
+<p>INFO reports the level station, the set key (stateful node indices), the
+number of sets, the order found, the phase counts, the estimated work and
+how many candidate partitions were ordered.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mam_unique_closed_class">
+<span class="sig-name descname"><span class="pre">lal_mam_unique_closed_class</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mam_unique_closed_class" title="Link to this definition"></a></dt>
+<dd><p>TF = LAL_MAM_UNIQUE_CLOSED_CLASS(A) whether the directed graph with
+adjacency A (square, nonzero = edge) has exactly one closed communicating
+class. MATLAB port of solver_mam.lal_qbd.unique_closed_class.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ispn">
+<span class="sig-name descname"><span class="pre">solver_mam_ispn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ispn" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER,INFO] = SOLVER_MAM_ISPN(SN, OPTIONS)
+The ‘ispn’ method of SolverMAM: steady state of a stochastic Petri net with
+exactly one unbounded place, solved as a quasi-birth-death process by the
+matrix-geometric method (Haverkort 1998, ch. 17; SPN_ISPN).</p>
+<p>The net is flattened to (place, class) levels, place-major as in SPN_MDD, so
+level (p-1)*R+k is class k in place p. An open class arriving from a Source
+to a Place becomes a timed transition with no input place, firing at the
+arrival rate times the routing probability; tokens a mode sends to a Sink
+are dropped. The unbounded level is OPTIONS.config.ispn_place when set (a
+place name, or ‘place.class’ in a multiclass net), and otherwise the one
+level that no non-negative S-invariant covers: a covered level is bounded by
+its invariant, so the iSPN needs exactly one uncovered level.</p>
+<p>The measures are reported as SolverCTMC reports a Petri net: QN(ist,k) is the
+mean number of class-k tokens in the place, UN = QN (a Place is an INF
+station), TN(ist,k) is the token rate out of the place, the sum over the
+modes of their firing rate times the class-k input multiplicity, and RN =
+QN./TN by Little’s law. The Source row carries the arrival rate.</p>
+<p>INFO carries the SPN_ISPN result (RES), the flattened net and the level
+names.</p>
+<p>See also: <a class="reference internal" href="api.spn.html#spn_ispn" title="spn_ispn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_ispn()</span></code></a>, <a class="reference internal" href="#solver_mam_analyzer" title="solver_mam_analyzer"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">solver_mam_analyzer()</span></code></a>, <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverMAM</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mna_open">
+<span class="sig-name descname"><span class="pre">solver_mna_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mna_open" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mna_closed">
+<span class="sig-name descname"><span class="pre">solver_mna_closed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mna_closed" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MNA_CLOSED Closed matrix-analytic network approximation (MNA).</p>
+<p>[Q,U,R,T,C,X,LG,TOTITER] = SOLVER_MNA_CLOSED(SN, OPTIONS)</p>
+<p>This is an APPROXIMATION, not an exact method. It bisects the per-class
+throughput against the population, decomposing the network into
+MMAP[K]/PH[K]/1 stations whose arrival stream is the superposed departure
+flow of the others, and rescales each chain onto its population at the end.
+Measured against SolverCTMC (wave 10, 2026-12-19): the mean queue length is
+off by 2% to 39% (Delay+Queue, exponential, N = 5: 3.8%; two classes: 2.3%
+and 39%; hyperexponential service, N = 4: 13.3%) and the throughput by 3% to
+29%. The per-station marginal it forms is the open level distribution
+truncated at the population with the tail lumped into the last level; it
+serves only to rescale the mean and is NOT a reliable marginal (total
+variation .49 from the exact one on the Delay+Queue case). On those shapes
+the ‘default’ method (ldqbd or bgchain) is exact; use it, or SolverCTMC,
+when accuracy or marginals matter.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_transient_qbd">
+<span class="sig-name descname"><span class="pre">solver_mam_transient_qbd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_transient_qbd" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_TRANSIENT_QBD Transient analysis of a single-class open queue via
+the Laplace-domain transient QBD method plus numerical inverse Laplace.</p>
+<p>Supports single-server MAP/MAP/1 (infinite buffer) and MAP/MAP/1/N (finite
+buffer), where arrival and service are read uniformly as (D0,D1) MAPs from
+sn.proc; this subsumes M/M/1, M/PH/1 and correlated-MAP arrival/service that
+the libQBD/expm fast path (solver_mam_ldqbd_transient) cannot represent.</p>
+<p>The transient level-to-level transform V(s,0,m) is computed by
+mam_transient2_open (infinite) or mam_transient2 (finite) and inverted with
+the CME-based matrix inverse Laplace transform. Metrics returned in the
+[metric, time] layout used by getTranAvg.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_traffic_mmap">
+<span class="sig-name descname"><span class="pre">solver_mam_traffic_mmap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">DEP</span></em>, <em class="sig-param"><span class="pre">config</span></em>, <em class="sig-param"><span class="pre">fjSyncMap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_traffic_mmap" title="Link to this definition"></a></dt>
+<dd><p>ARV = SOLVER_MAM_TRAFFIC_MMAP(SN, DEP, CONFIG, FJSYNCMAP)
+FJ-aware traffic solver extending solver_mam_traffic with mmap_max
+synchronization at join points.</p>
+<p>DEP{i,r} is the departure process of class r from i in (D0,D1) format
+fjSyncMap is built by sn_build_fj_sync_map</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_traffic">
+<span class="sig-name descname"><span class="pre">solver_mam_traffic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">DEP</span></em>, <em class="sig-param"><span class="pre">config</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_traffic" title="Link to this definition"></a></dt>
+<dd><p>ARV = SOLVER_MAM_ESTFLOWS(QN, DEP, CONFIG)
+DEP{i,r} is the departure process of class r from i in (D0,D1) format</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_sync">
+<span class="sig-name descname"><span class="pre">solver_mam_sync</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_sync" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_SYNC(SN, OPTIONS)</p>
+<p>The ‘sync.faster’ and ‘sync.slower’ methods: the synchronous approximation
+of an M/G/c/K station with dual bounds, QSYS_MGCK_SYNC, on the shape
+MAM_SYNC_APPLICABLE accepts. ‘sync.faster’ returns lower bounds on the mean
+queue length, response time and loss probability, ‘sync.slower’ upper ones;
+options.config.sync_phases selects the phase expansion.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_retrial">
+<span class="sig-name descname"><span class="pre">solver_mam_retrial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_retrial" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_RETRIAL(SN, OPTIONS)</p>
+<p>Solves queueing models with customer impatience:</p>
+<ol class="arabic simple">
+<li><p>RETRIAL (orbit impatience): BMAP/PH/N/N bufferless retrial queues
+Reference: Dudin et al., “Analysis of BMAP/PH/N-Type Queueing System
+with Flexible Retrials Admission Control”, Mathematics 2025, 13(9), 1434.</p></li>
+<li><p>RENEGING (queue abandonment): MAP/M/s+G queues with patience
+Reference: O. Gursoy, K. A. Mehr, N. Akar, “The MAP/M/s + G Call Center
+Model with Generally Distributed Patience Times”</p></li>
+</ol>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_passage_time">
+<span class="sig-name descname"><span class="pre">solver_mam_passage_time</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">PH</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_passage_time" title="Link to this definition"></a></dt>
+<dd><p>[RD, RDSYS] = SOLVER_MAM_PASSAGE_TIME(SN, PH, OPTIONS)</p>
+<p>Response-time laws of an OPEN model under the MAM decomposition.</p>
+<p>RD{ist,k} = [F, t] is the sojourn-time CDF of class k at station ist, empty
+at the Source and wherever class k does not visit ist. Every station is fed
+by the marked arrival process the decomposition gives it: the source stream
+of each chain, time-scaled by the chain’s visits to the station and split
+into class marks by the visit ratios, chains superposed in class order.</p>
+<p>RDSYS{k} = [F, t] is the SYSTEM (end-to-end, Source to Sink) response-time
+CDF of a class-k arrival: the absorbing phase-type law over the (station,
+class) pairs the class can reach, composed through sn.rt from the
+per-visit sojourn laws (a series for a tandem, a geometric mixture under
+feedback, a mixture under branching). It treats successive sojourns as
+independent, as the decomposition does. It needs a phase-type sojourn law at
+every pair the class reaches (FCFS-type and infinite-server stations carry
+one); otherwise RDSYS{k} is empty, with a warning naming the station. With a
+single queue visited once, RDSYS{k} is the station row itself.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_mapmap1_exact">
+<span class="sig-name descname"><span class="pre">solver_mam_mapmap1_exact</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_mapmap1_exact" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_MAPMAP1_EXACT Exact MAP/MAP/1 solution for a single-class,
+single-server, open Source -&gt; FCFS Queue -&gt; Sink model. The Source may also
+route a share 1-p straight to the Sink: the queue then sees the thinned MAP
+(D0 + (1-p) D1, p D1). solver_mam_analyzer takes it for ‘default’ only.</p>
+<p>The decomposition methods (dec.source/dec.mmap) approximate this queue: they
+either fit the arrival to a simpler process or treat the service as a renewal
+phase-type, discarding autocorrelation. When the arrival or the service is a
+genuinely correlated (non-renewal) MAP, this routine returns the exact mean
+queue length via the matrix-geometric MAP/MAP/1 solver (Q_CT_MAP_MAP_1), which
+carries both phase processes across arrivals and departures.</p>
+<p>Returns ok=false (and empty metrics) when the model is not an exactly-solvable
+single MAP/MAP/1 queue, so the caller falls back to the decomposition methods.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_map_bmap_1">
+<span class="sig-name descname"><span class="pre">solver_mam_map_bmap_1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mapArr</span></em>, <em class="sig-param"><span class="pre">bmapSvc</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_map_bmap_1" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_MAP_BMAP_1 Solve MAP/BMAP/1 queue using GI/M/1-type analysis.</p>
+<dl>
+<dt>Solves a MAP/BMAP/1 queue where:</dt><dd><ul class="simple">
+<li><p>Arrivals follow a Markovian Arrival Process (MAP)</p></li>
+<li><p>Service follows a Batch Markovian Arrival Process (BMAP) for
+batch service completions</p></li>
+<li><p>Single server</p></li>
+</ul>
+</dd>
+<dt>The queue is modeled as a GI/M/1-type Markov chain because:</dt><dd><ul class="simple">
+<li><p>MAP arrivals increase level by exactly 1</p></li>
+<li><p>BMAP service can decrease level by 1, 2, 3, … (batch sizes)</p></li>
+</ul>
+</dd>
+<dt>USAGE:</dt><dd><p>[QN, UN, RN, TN] = solver_mam_map_bmap_1(mapArr, bmapSvc)
+[QN, UN, RN, TN, piAgg, R] = solver_mam_map_bmap_1(mapArr, bmapSvc)</p>
+</dd>
+<dt>INPUT:</dt><dd><p>mapArr  - MAP object or cell array {C0, C1} for arrivals
+bmapSvc - BMAP object or cell array {D0, D1, D2, …} for batch service</p>
+</dd>
+<dt>OUTPUT:</dt><dd><p>QN    - Mean queue length E[N]
+UN    - Server utilization rho
+RN    - Mean response time E[R]
+TN    - Throughput (arrival rate)
+piAgg - Aggregated stationary probabilities [pi0, pi1, piStar]
+R     - R matrix from GI/M/1-type solution</p>
+</dd>
+<dt>The GI/M/1-type structure for MAP/BMAP/1 is:</dt><dd><blockquote>
+<div><p>B1  A0  0   0   …
+B2  A1  A0  0   …</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Q = B3  A2  A1  A0  …</dt><dd><p>…</p>
+</dd>
+</dl>
+</dd>
+<dt>Where:</dt><dd><p>A0 = C1 ⊗ I_ms           (MAP arrival, level +1)
+A1 = C0 ⊗ I_ms + I_ma ⊗ D0  (phase changes, level 0)
+A_{k+1} = I_ma ⊗ D_k     (batch size k service, level -k)</p>
+</dd>
+</dl>
+<p class="rubric">References</p>
+<p>Riska, A., &amp; Smirni, E. (2003). ETAQA: An Efficient Technique for the
+Analysis of QBD-Processes by Aggregation. Performance Evaluation.</p>
+<p>See also: <code class="docutils literal notranslate"><span class="pre">solver_mam_bmap_m_1</span></code>, <a class="reference internal" href="lang.processes.html#MAP" title="MAP"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">MAP</span></code></a>, <a class="reference internal" href="lang.processes.html#BMAP" title="BMAP"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">BMAP</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ldqbd_transient">
+<span class="sig-name descname"><span class="pre">solver_mam_ldqbd_transient</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ldqbd_transient" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_LDQBD_TRANSIENT Transient analysis of open queues via standard QBD</p>
+<p>Supports single-class open models (Source -&gt; Queue -&gt; Sink).
+For M/M/c: scalar QBD levels (any number of servers).
+For M/PH/1: m-phase QBD levels.
+For M/PH/c, c &gt; 1: the exact multiset levels of ldqbd_mphc (the phase counts
+of the min(n,c) busy servers), level sizes growing over 0..c and repeating
+above.</p>
+<p>Infinite capacity: libQBD adaptive Taylor series.
+Finite capacity: direct matrix exponentiation (expm).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ldqbd_flatten">
+<span class="sig-name descname"><span class="pre">solver_mam_ldqbd_flatten</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ld</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ldqbd_flatten" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_LDQBD_FLATTEN Assemble a flat generator from LD-QBD blocks.</p>
+<p>[Q, LEVELOF] = SOLVER_MAM_LDQBD_FLATTEN(LD) takes the block-tridiagonal
+representation LD (fields Q0/Q1/Q2/Nlev as produced by solver_mam_ldqbd) and
+returns the dense infinitesimal generator Q over the level/phase state space,
+together with LEVELOF(s) = the queue level of flat state s.</p>
+<p>Level 0 is a single (empty-queue) state; levels 1..Nlev each carry nPhases
+phases (PH service) or a single state (exponential). Used by the SolverENV
+state-vector analyzer to propagate an entry distribution over the LD-QBD.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ldqbd_avg">
+<span class="sig-name descname"><span class="pre">solver_mam_ldqbd_avg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ld</span></em>, <em class="sig-param"><span class="pre">piflat</span></em>, <em class="sig-param"><span class="pre">levelOf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ldqbd_avg" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_LDQBD_AVG Map an LD-QBD state distribution to mean metrics.</p>
+<p>[QN,UN,RN,TN] = SOLVER_MAM_LDQBD_AVG(LD, PIFLAT, LEVELOF) takes a probability
+vector PIFLAT over the flat LD-QBD state space (with per-state level LEVELOF
+from solver_mam_ldqbd_flatten) and returns the per-(station,class) mean queue
+length, utilization, response time and throughput for the single-class
+Delay/Queue (closed) or Source/Queue (open) model described by LD.</p>
+<p>Mirrors the steady-state metric formulas in solver_mam_ldqbd, applied to an
+arbitrary (e.g. transient-averaged) distribution rather than the stationary
+one. Used by the SolverENV state-vector analyzer’s MAM backend.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ldqbd">
+<span class="sig-name descname"><span class="pre">solver_mam_ldqbd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ldqbd" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_LDQBD Solve single-class Delay/Queue networks using LD-QBD</p>
+<p>Uses a Level-Dependent Quasi-Birth-Death (LD-QBD) process to compute
+performance metrics for single-class networks with one infinite-server station
+and one FCFS Queue (multi-server, PH service supported).</p>
+<p>Exactness: exact for exponential service at any number of servers, and for PH
+service at any number of servers. The multiserver PH chain is built by
+LDQBD_MPHC, whose level coordinate is the MULTISET of the phases the min(n,c)
+busy servers sit in; the collapsed single-phase approximation this solver used
+until 2026-08-18 (one PH process run at min(n,c) times its speed, ~1e-2
+relative against SolverCTMC) is gone.</p>
+<dl class="simple">
+<dt>Two regimes are handled:</dt><dd><dl class="simple">
+<dt>CLOSED: one Delay (INF) + one Queue, finite population N. Level n = jobs at</dt><dd><p>the queue (0 &lt;= n &lt;= N); arrival rate from the delay is (N-n)*lambda.</p>
+</dd>
+<dt>OPEN:   one Source (EXT) + one Queue, open class. Level n = jobs at the</dt><dd><p>queue, truncated at M_trunc; M_trunc is taken from options.cutoff
+or chosen so the truncated tail probability is negligible. With
+Poisson arrivals the arrival rate is the constant lambda. With a
+MAP (any Markovian (D0,D1) stream: Erlang, HyperExp, PH, MMPP2,
+MAP, …) each level also carries the ARRIVAL PHASE, arrival-major:
+Q0 = kron(D1a, U), Q1 = kron(I, S_n) + kron(D0a, I), Q2 =
+kron(I, D_n), and at the top level the arrival clock keeps running
+with its arrivals lost, kron(D0a+D1a, I). U, S_n and D_n are the
+service blocks of LDQBD_MPHC at unit arrival rate, so every service
+law that path supports (PH, multiserver, load dependence, carried
+MAP service) composes with a MAP stream unchanged. Without
+options.cutoff the truncation level is DOUBLED until the top level
+holds at most 1e-10 of the mass, since a bursty stream decays more
+slowly than rho^n. A Poisson stream keeps its one-phase chain.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Both regimes share the same block-tridiagonal generator, differing only in the
+per-level arrival rate and the top level. Service is min(n,c)*mu (exact M/M/c
+boundary) or its PH generalisation.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_fj">
+<span class="sig-name descname"><span class="pre">solver_mam_fj</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_fj" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER,PERCRESULTS] = SOLVER_MAM_FJ(SN, OPTIONS)</p>
+<p>Analyze Fork-Join network using FJ_codes percentile approximation</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn - Network structure from getStruct()</strong></p></li>
+<li><p><strong>options - Solver options with FJ-specific fields</strong> –</p>
+<ul>
+<li><p>percentiles: percentile levels (default [0.90, 0.95, 0.99])</p></li>
+<li><p>fj_accuracy: C parameter for approximation (default 100)</p></li>
+<li><p>fj_tmode: ‘NARE’ or ‘Sylvester’ for T matrix computation (default ‘NARE’)</p></li>
+</ul>
+</li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><p>QN, UN, RN, TN, CN, XN - Standard LINE performance metrics matrices
+totiter - Number of iterations (N/A for FJ, returns 0)
+percResults - Percentile results structure with fields:</p>
+<blockquote>
+<div><p>.RT - cell array of percentile structs per class
+.K - number of parallel queues
+.method - ‘qiu’</p>
+</div></blockquote>
+</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Z. Qiu, J.F. Pérez, and P. Harrison, “Beyond the Mean in Fork-Join Queues:
+Efficient Approximation for Response-Time Tails”, IFIP Performance 2015.
+Copyright 2015 Imperial College London</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_dt">
+<span class="sig-name descname"><span class="pre">solver_mam_dt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">slotLength</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_dt" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER,METHOD,PQL] = SOLVER_MAM_DT(SN, OPTIONS, SLOTLENGTH)</p>
+<p>Discrete-time (slotted) analysis of an open network whose interarrival and
+service laws all live on the slot lattice. A single queueing station is
+solved EXACTLY by the Q-MAM discrete-time algorithms, Q_DT_PH_PH_1 when both
+laws are renewal discrete phase-type and Q_DT_MAP_MAP_1 when either side is a
+DMAP. Several stations are solved by a discrete-time parametric
+decomposition, which is an approximation: see solver_mam_dt_network below.</p>
+<p>Time is measured in slots internally and converted back on exit, so QN and
+UN are dimensionless, TN is per time unit and RN is in time units.</p>
+<p>Convention: late arrival system with delayed access (LAS-DA). Within a slot
+a completion resolves before the arrival, an arrival cannot enter service in
+the slot it arrives in, and every metric is read after both events. This is
+the convention of the Q-MAM discrete-time queues and of the LDES slotted
+engine, so the two are directly comparable.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_bmap_map_1">
+<span class="sig-name descname"><span class="pre">solver_mam_bmap_map_1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bmap</span></em>, <em class="sig-param"><span class="pre">service_map</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_bmap_map_1" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_BMAP_MAP_1 Solves a BMAP/MAP/1 queue using M/G/1 type analysis</p>
+<p>[QN, UN, RN, TN, PI, G] = SOLVER_MAM_BMAP_MAP_1(BMAP, SERVICE_MAP) solves a
+BMAP/MAP/1 queue with batch Markovian arrival process BMAP and Markovian
+service process SERVICE_MAP. Uses M/G/1 type matrix-analytic methods via
+the ETAQA algorithm.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>bmap        - BMAP object or cell array {D0, D1, D2, …, DK} where</dt><dd><p>D0: transitions without arrivals
+Dk: transitions triggering batch size k arrivals (k &gt;= 1)</p>
+</dd>
+<dt>service_map - MAP object or cell array {S0, S1} where</dt><dd><p>S0: transitions without service completions
+S1: transitions triggering service completions</p>
+</dd>
+<dt>options     - (optional) Options structure with fields:</dt><dd><p>.nMoments: number of queue length moments to compute (default: 3)</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>QN      - Mean queue length (1st moment)
+UN      - Server utilization
+RN      - Mean response time
+TN      - Throughput (arrival rate)
+pi      - Aggregated stationary probability [pi0, pi1, pi2+pi3+…]
+G       - G matrix (minimal nonnegative solution)</p>
+</dd>
+</dl>
+<p>The BMAP/MAP/1 queue is modeled as an M/G/1 type Markov chain where:
+- Level corresponds to queue length
+- Phases correspond to combined (BMAP phase, MAP phase) states</p>
+<dl class="simple">
+<dt>M/G/1 type structure (level can jump UP by any amount, DOWN by exactly 1):</dt><dd><p>A0 = I_ma ⊗ S1           (service completion, level -1)
+A1 = D0 ⊗ I_ms + I_ma ⊗ S0  (phase changes, level 0)
+A_{k+1} = D_k ⊗ I_ms     (batch arrival size k, level +k)</p>
+</dd>
+</dl>
+<p class="rubric">References</p>
+<ul class="simple">
+<li><p>Stathopoulos, Riska, Hua, Smirni: ETAQA algorithm</p></li>
+<li><p>MAMSolver: www.cs.wm.edu/MAMSolver</p></li>
+</ul>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_bgchain">
+<span class="sig-name descname"><span class="pre">solver_mam_bgchain</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_bgchain" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_BGCHAIN(SN, OPTIONS)</p>
+<p>Mixed-network solver that treats the CLOSED classes as a background
+modulating chain and the OPEN classes as matrix-analytic queues driven by it.</p>
+<p>The closed population vector of a mixed network is a finite continuous-time
+Markov chain in its own right: it is the only part of the model whose state
+space is bounded. This method solves it exactly (given the mean open
+occupancy) and hands the open classes a station-local Markovian ENVIRONMENT
+read off that chain, so each open station becomes a level-dependent QBD whose
+phase carries the number of closed jobs competing for its server. The two
+halves meet at a fixed point on the mean open occupancy: the background chain
+is built from it, and the QBDs recompute it.</p>
+<blockquote>
+<div><ol class="arabic simple">
+<li><dl class="simple">
+<dt>background chain    closed population vector over the stations the</dt><dd><p>closed classes visit, with the open classes present
+only through their mean occupancy (MAM_BGCHAIN_CTMC)</p>
+</dd>
+</dl>
+</li>
+<li><dl class="simple">
+<dt>environment         the chain lumped onto the closed occupancy of one</dt><dd><p>station (MAM_BGCHAIN_ENV)</p>
+</dd>
+</dl>
+</li>
+<li><dl class="simple">
+<dt>open station        MAP/PH/c queue modulated by that environment, solved</dt><dd><p>as a level-dependent QBD (MAM_BGCHAIN_STATION)</p>
+</dd>
+</dl>
+</li>
+<li><p>fixed point         the mean open occupancy feeds step 1 and closes</p></li>
+</ol>
+</div></blockquote>
+<p>A PURELY CLOSED MODEL IS THE DEGENERATE CASE OF THE SAME CONSTRUCTION, not a
+separate algorithm. With no open class steps 2-4 have nothing to do: CSHARE
+never leaves its initial min(e,c), which is exactly the capacity the closed
+jobs hold when no open work competes for it, so step 1 alone answers and it
+answers with the EXACT closed CTMC at chain granularity. The same limit is
+reached from the mixed side by letting the open arrival rate go to zero, and
+it agrees with exact MVA to the O(lambda) of that perturbation. What it costs
+is the state space below, which is why SOLVER_MAM_ANALYZER sizes the chain
+before choosing this method as the closed default.</p>
+<p>TAGGED-CLASS ITERATION. Step 1 is a population process of dimension (number
+of closed chains) x (number of stations), so its state space is exponential
+in the number of closed chains. With R &gt; 1 closed chains the method keeps ONE
+chain free at a time: the tagged chain r is carried exactly, the other R-1
+are replaced by flow-equivalent aggregate classes whose population is their
+total and whose service time and routing at each station are their
+throughput-weighted means (Chandy-Herzog-Woo aggregation). Every chain takes
+its turn as the tagged one and reads its own metrics off the chain it is
+exact in; the open-class results are averaged over the passes, all of which
+estimate the same quantity.</p>
+<p>HOW MUCH TO AGGREGATE is options.config.bgaggr, the number G of aggregate
+classes; the background chain then carries 1 + G classes.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>G = 1        the classic tagged/aggregate pair, and the default: the chain</dt><dd><p>stays two-class whatever R is, which is the cheapest option</p>
+</dd>
+</dl>
+<p>1 &lt; G &lt; R-1  the untagged chains are split into G groups
+G &gt;= R-1     nothing is aggregated. Every closed chain is a class of its</p>
+<blockquote>
+<div><p>own, the background chain is EXACT in the closed classes, and
+ONE pass answers for all of them – the tagged loop would
+otherwise solve the same chain R times over. Passing R reaches
+this, so asking for “no aggregation” needs no magic value</p>
+</div></blockquote>
+</div></blockquote>
+<p>What it costs is the state space, the product over the 1 + G classes of
+nchoosek(N_b + Mc - 1, Mc - 1), bounded by options.config.bgstates_max.</p>
+<p>WHICH CHAINS SHARE A GROUP is decided by similarity of per-station SERVICE
+DEMAND, in MAM_BGCHAIN_GROUPS. An aggregate carries the flow-weighted mean of
+its members’ service times and routing, so it is exact when they place the
+same demand at every station and distorts in proportion to how far apart they
+are. Grouping the demand-similar chains together is what keeps the
+aggregation where it is harmless and away from the chains it would
+misrepresent.</p>
+<p>EXACTNESS, as measured against SolverCTMC and exact MVA on mixed models of two
+to four stations:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>PS or INF, ANY service law (exponential, Erlang, HyperExp, Coxian), any</dt><dd><dl class="simple">
+<dt>number of servers, Poisson or MAP arrivals, one to four closed chains</dt><dd><p>agreement to 4-5 significant
+digits (&lt;= 0.06% on every
+queue length), where dec.source
+is 10-24% out</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>FCFS, class-INDEPENDENT service rates        same, 5 significant digits
+FCFS, class-DEPENDENT service rates          the closed queue lengths stay</p>
+<blockquote>
+<div><p>within ~1%, the open queue
+length reads 14-20% low</p>
+</div></blockquote>
+</div></blockquote>
+<p>PS is INSENSITIVE to the service law beyond its mean, and the method honours
+that rather than approximating it: at a PS station the open service is
+replaced by the exponential of the same mean before the QBD is built. That is
+not a shortcut. This QBD tracks ONE service phase for the whole station, so
+carrying the phase-type there makes the open queue length inherit the
+SCV-sensitivity of an M/PH/1 FCFS queue – measured, a HyperExp of SCV 4 read
+21% high where the exact answer is the exponential one to five digits.</p>
+<p>The remaining residual is FCFS-only and is one named approximation. A station
+serving classes at DIFFERENT rates under FCFS is served here in random order
+– the server is held by an open job with probability k/(k+e) – which is
+exact under PS but loses the head-of-line order FCFS actually imposes, and
+with it part of the variability of the wait. At an FCFS station the service
+law IS carried, collapsed into one phase-type process scaled by the share, the
+same collapse SOLVER_MAM_LDQBD documents. The background chain reads only the
+MEAN closed service time at a PS or INF station, which is exact by the same
+insensitivity; at a FCFS station serving a non-exponential law it carries the
+service phases of the closed jobs in service (MAM_BGCHAIN_CTMC_PHASED, since
+2026-12-04), which makes a single closed class exact there: a closed
+Delay+FCFS cycle with Erlang-3 service used to return the exponential answer,
+1.3% off SolverCTMC, and now agrees to 1e-16. The level space is truncated at
+options.cutoff, which costs nothing at the tail probabilities the default
+chooses.</p>
+<p>OPTIONS.CONFIG.BGENV selects what the QBD carries on its environment axis:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>‘lump’ (default)<span class="classifier">the background chain aggregated onto the number of closed</span></dt><dd><p>jobs THIS station holds (MAM_BGCHAIN_ENV)</p>
+</dd>
+<dt>‘full’<span class="classifier">the background chain itself (MAM_BGCHAIN_ENVFULL), at a</span></dt><dd><p>phase count bounded by OPTIONS.CONFIG.QBDPHASES_MAX</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>‘full’ IS AN ORACLE AND RETURNS THE SAME NUMBERS. The background chain is
+product-form by construction, so the lump is Norton-exact rather than
+approximate; the two agree to 6.7e-16 on every model measured. It is MATLAB
+ONLY, and it is here to re-check that property, not to improve on it. See
+MAM_BGCHAIN_ENVFULL for the argument and the measurements.</p>
+<p>THE NAME IS ‘full’, NOT ‘exact’, AND DELIBERATELY SO. It says what the QBD
+carries on its environment axis, and NOTHING about the answer: this method
+stays approximate under it, for the reasons listed above – the mean-only
+closed service time, the mean-field coupling to the other stations, the FCFS
+random-order surrogate, the multiserver collapse, the level truncation and,
+at G &lt; R-1, the Chandy-Herzog-Woo aggregation. Measured with ‘full’ selected,
+a two-chain FCFS model with class-dependent rates is still 83% out on a queue
+length against SolverCTMC.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_ANALYZER</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENV</span></code>,
+<code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENVFULL</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_STATION</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_basic_mmap_inner">
+<span class="sig-name descname"><span class="pre">solver_mam_basic_mmap_inner</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">lambda</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_basic_mmap_inner" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_BASIC_MMAP_INNER(SN, OPTIONS, LAMBDA)</p>
+<p>MAM/MMAP fork-join decomposition algorithm parameterised by per-class arrival
+rates LAMBDA. Performs the departure-process refinement loop only;
+population enforcement (closed networks) is the wrapper’s responsibility.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_ispn_refuse">
+<span class="sig-name descname"><span class="pre">solver_mam_ispn_refuse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">entryname</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_ispn_refuse" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_MAM_ISPN_REFUSE(SN, ENTRYNAME)</p>
+<p>Refuses the SolverMAM entry point ENTRYNAME on a stochastic Petri net model
+(one holding a Place node) with LINE:unsupported:Place. The ispn method
+(solver_mam_ispn) returns steady-state averages only, so no state
+probability, response time distribution, transient or MAM result entry point
+can answer on a Place model. The JAR (SolverMAM.refusePlace), Python
+(_refuse_place) and C++ (ispn_refuse_entry) raise the same id and wording.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_basic_mmap">
+<span class="sig-name descname"><span class="pre">solver_mam_basic_mmap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_basic_mmap" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_BASIC_MMAP(SN, OPTIONS)</p>
+<p>Top-level dispatcher for the MAM/MMAP fork-join decomposition.
+Open networks call solver_mam_basic_mmap_inner directly with arrival
+rates derived from the source/refstat. Closed networks go through
+solver_mam_basic_mmap_closed, which wraps the inner algorithm in an
+MNA-style bisection on per-class throughput.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_basic">
+<span class="sig-name descname"><span class="pre">solver_mam_basic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_basic" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X] = SOLVER_MAM_BASIC(QN, PH, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_analyzer">
+<span class="sig-name descname"><span class="pre">solver_mam_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,RUNTIME,METHOD] = SOLVER_MAM_ANALYZER(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam">
+<span class="sig-name descname"><span class="pre">solver_mam</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,totiter] = SOLVER_MAM(QN, PH, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_warn_carried">
+<span class="sig-name descname"><span class="pre">mam_warn_carried</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">corrSvc</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_warn_carried" title="Link to this definition"></a></dt>
+<dd><p>MAM_WARN_CARRIED  Name the approximations left at a carried-phase station.</p>
+<p>A station whose correlated MAP service is answered through QSYS_MMAPMAP1 has
+every class’s service phase carried across that class’s own services, so the
+autocorrelation is kept. Two things are still approximate and are said here
+by name rather than left silent:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>c &gt; 1 servers with K &gt; 1 classes (or a single class whose exact
+MAP/MAP/c chain was too large): there is no exact multiclass FCFS
+multiserver analysis, so the station runs on the single-fast-server
+surrogate (service scaled by 1/c plus a surrogate delay);</p></li>
+<li><p>a class that DECLARES a non-phase-type law (Det, Uniform, Gamma, Pareto,
+Weibull, Lognormal, ME): MMAP[K]/G[K]/1, which would read it exactly, takes
+i.i.d. service only, so next to a correlated class that law is read
+through its phase-type fit.</p></li>
+</ul>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_truncate_renorm">
+<span class="sig-name descname"><span class="pre">mam_truncate_renorm</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D_arr</span></em>, <em class="sig-param"><span class="pre">pie_cell</span></em>, <em class="sig-param"><span class="pre">D0_cell</span></em>, <em class="sig-param"><span class="pre">capK</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_truncate_renorm" title="Link to this definition"></a></dt>
+<dd><p>MAM_TRUNCATE_RENORM Finite-buffer marginal for MMAP[K]/PH[K]/1/FCFS.</p>
+<p>Solves the infinite-buffer MMAP[K]/PH[K]/1/FCFS queue via BUTools
+MMAPPH1FCFS, truncates the marginal queue length distribution at the
+buffer capacity capK, and renormalizes. For an M/M/1 input the
+renormalized distribution coincides exactly with the M/M/1/K marginal;
+for general MMAP/PH it is an ASTA-style approximation.</p>
+<dl>
+<dt>INPUT</dt><dd><dl class="simple">
+<dt>D_arr    - cell array passed as the MMAP argument to MMAPPH1FCFS,</dt><dd><p>e.g. {D0, D_class1, D_class2, …}</p>
+</dd>
+</dl>
+<p>pie_cell - cell array of per-class PH initial distributions
+D0_cell  - cell array of per-class PH subgenerators (T matrices)
+capK     - buffer capacity (max number of jobs in system, integer &gt;= 1)</p>
+</dd>
+<dt>OUTPUT</dt><dd><p>meanQ    - mean number of jobs in system (clipped to [0, capK])
+lossProb - blocking probability = renormalized boundary mass p(N=capK)</p>
+<blockquote>
+<div><p>(PASTA-exact for Poisson arrivals)</p>
+</div></blockquote>
+<p>p_norm   - renormalized truncated marginal as 1x(capK+1) row vector</p>
+</dd>
+</dl>
+<p>Multi-class: MMAPPH1FCFS returns the joint (aggregate) marginal at the
+station; callers split per-class with the lambda_k/lambda_total fraction
+(FCFS Little’s-law decomposition), mirroring the convention used by the
+closed-class branch of solver_mam_basic.</p>
+<p>Multi-server: callers must pre-scale the PH service mean by 1/c (the
+existing “surrogate-delay” trick); the helper then returns the marginal
+of the scaled M/M/1/K system, which is treated as an approximation of
+the M/M/c/K marginal. The c-1/c surrogate-delay term is omitted under
+finite cap because it would double-count physical jobs already bounded
+by capK.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MMAPPH1FCFS</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_mam_basic_mmap_closed">
+<span class="sig-name descname"><span class="pre">solver_mam_basic_mmap_closed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_mam_basic_mmap_closed" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,TOTITER] = SOLVER_MAM_BASIC_MMAP_CLOSED(SN, OPTIONS)</p>
+<p>Closed-network wrapper around solver_mam_basic_mmap_inner. Drives a
+per-class bisection on the surrogate arrival rate LAMBDA so that the
+inner solver’s queue lengths match the closed population SN.NJOBS.
+Mirrors the outer-loop structure of solver_mna_closed.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_transient2_open">
+<span class="sig-name descname"><span class="pre">mam_transient2_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">F</span></em>, <em class="sig-param"><span class="pre">Lv</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_transient2_open" title="Link to this definition"></a></dt>
+<dd><dl>
+<dt>MAM_TRANSIENT2_OPEN  Laplace-domain transient V(s,n,m) for an open (infinite) QBD.</dt><dd><p>V = MAM_TRANSIENT2_OPEN(B, L, F, Lv, T, n, m, s) returns the Laplace
+transform (at complex argument s) of the transient transition-probability
+matrix from level n to level m of a piecewise level-dependent QBD with
+regime thresholds T (the last regime repeats to infinity).</p>
+<dl class="simple">
+<dt>Block cell arrays are indexed by regime k = 1..K (K = length(T)):</dt><dd><p>B{k}  backward (level-down) block for regime k
+L{k}  local (level-internal) block used on repeating levels of regime k
+F{k}  forward (level-up) block for regime k
+Lv{k} local block on the boundary level T(k) of regime k</p>
+</dd>
+</dl>
+<p>Ported from the transient-QBD research code (Horvath et al. formulation).</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_transient2">
+<span class="sig-name descname"><span class="pre">mam_transient2</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">F</span></em>, <em class="sig-param"><span class="pre">Lv</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">s</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_transient2" title="Link to this definition"></a></dt>
+<dd><dl>
+<dt>MAM_TRANSIENT2  Laplace-domain transient V(s,n,m) for a closed (finite) QBD.</dt><dd><p>V = MAM_TRANSIENT2(B, L, F, Lv, T, n, m, s) returns the Laplace transform
+(at complex argument s) of the transient transition-probability matrix from
+level n to level m of a finite piecewise level-dependent QBD with regime
+thresholds T; the top level is T(end).</p>
+<p>Block cell arrays follow the same convention as MAM_TRANSIENT2_OPEN, with
+K = length(T)-1 regimes and Lv{K+1} the top boundary level.</p>
+<p>Ported from the transient-QBD research code (Horvath et al. formulation).</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_sync_applicable">
+<span class="sig-name descname"><span class="pre">mam_sync_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_sync_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON, PAR] = MAM_SYNC_APPLICABLE(SN, OPTIONS)</p>
+<p>Can the ‘sync.faster’ / ‘sync.slower’ methods of SolverMAM answer this
+model? REASON is ‘’ when they can and otherwise names what does not fit.
+PAR carries what QSYS_MGCK_SYNC needs: lambda, c, K, svc, nphases and the
+Source and Queue station indices.</p>
+<p>THE RULE IS A SHAPE: the synchronous approximation is a model of one
+M/G/c/K station, so the network must be a single open class with one
+Source (Poisson) and one FCFS Queue with a finite capacity and the drop
+rule, every completion leaving the network. The service law must be one the
+embedded chain can take exactly: deterministic, or phase type. The
+synchronous phase expansion (options.config.sync_phases &gt;= 1) needs it
+deterministic.</p>
+<p>ONE PREDICATE, THREE CALLERS: SolverMAM.supportsModelMethod, the analyzer arm
+and solver_mam_sync.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_svc_mixture">
+<span class="sig-name descname"><span class="pre">mam_svc_mixture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D_arr</span></em>, <em class="sig-param"><span class="pre">pie_cell</span></em>, <em class="sig-param"><span class="pre">D0_cell</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_svc_mixture" title="Link to this definition"></a></dt>
+<dd><p>SVC = MAM_SVC_MIXTURE(D_ARR, PIE_CELL, D0_CELL)</p>
+<p>Builds the arrival-weighted phase-type mixture of the per-class service
+laws at a station, as the service descriptor accepted by QSYS_MAPG1K and
+QSYS_MMAPG1K.</p>
+<blockquote>
+<div><p>D_ARR    - {D0, D_class1, …, D_classR} arrival MMAP
+PIE_CELL - per-class PH initial distributions
+D0_CELL  - per-class PH subgenerators</p>
+</div></blockquote>
+<p>The mixture is PH(alpha_mix, T_mix) with alpha_mix = [w_1*pie_1, …],
+T_mix = blkdiag(D0_1, …), and w_k = lambda_k/sum_j lambda_j the fraction
+of arrivals belonging to class k. It is therefore the service law of an
+arbitrary packet, and it reduces to the common law exactly (as a
+distribution) when every class shares one.</p>
+<p>This is the same construction MAM_TRUNCATE_RENORM already applies when a
+station carries more than one class, and it is factored out here so that
+the exact finite-buffer branch and the truncate-and-renormalize fallback
+rest on identical service assumptions and remain comparable.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">QSYS_MMAPG1K</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_TRUNCATE_RENORM</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_DETECT_MMCK</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_srcproc_is_renewal">
+<span class="sig-name descname"><span class="pre">mam_srcproc_is_renewal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">jst</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_srcproc_is_renewal" title="Link to this definition"></a></dt>
+<dd><p>MAM_SRCPROC_IS_RENEWAL  True if station JST’s class-1 process is renewal.</p>
+<p>Reads the (D0,D1) pair out of sn.proc and applies MAM_IS_RENEWAL_MAP. When no
+usable pair is present the answer is FALSE, which is the conservative side:
+the caller uses this to decide whether a marginal-only closed form may be
+applied, and applying one to a process whose correlation structure could not
+be established is exactly the failure this guard exists to prevent.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_source_feeds_station">
+<span class="sig-name descname"><span class="pre">mam_source_feeds_station</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">jst</span></em>, <em class="sig-param"><span class="pre">ist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_source_feeds_station" title="Link to this definition"></a></dt>
+<dd><p>TF = MAM_SOURCE_FEEDS_STATION(SN, JST, IST)</p>
+<p>True when station JST is a Source whose whole output IS the whole arrival
+stream of station IST.</p>
+<p>The exact GI/M/c closed forms (QSYS_PHMC, QSYS_DMC) take an INTER-ARRIVAL law
+and read it out of some station’s sn.proc. That substitution is only legitimate
+when the arrivals at IST are, sample path for sample path, the epochs that
+station generates: JST must be a Source (so its process is an inter-arrival
+law and not a service law), all of its flow must reach IST directly, and
+nothing else may reach IST. Anywhere else in a network the input of a station
+is a DEPARTURE process, which is not the upstream station’s service law and
+which only the decomposition produces.</p>
+<p>Both tests are written over SN_RT_STATIONS rather than over sn.rt, because
+sn.rt is indexed by stateful node and a Router, Cache or stateful class switch
+between the Source and IST would otherwise read as a foreign feeder.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_retrial_applicable">
+<span class="sig-name descname"><span class="pre">mam_retrial_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_retrial_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON] = MAM_RETRIAL_APPLICABLE(SN)</p>
+<p>Can the ‘retrial’ method of SolverMAM answer this model? REASON is ‘’ when it
+can, and otherwise names what is missing.</p>
+<p>THE RULE IS A “MUST BE PRESENT” ONE, which is why it cannot live in a feature
+set: a SolverFeatureSet says “I accept this construct”, so it can refuse a
+model for HAVING something and never for LACKING it. solver_mam_retrial needs
+an impatience configuration to analyze – either the BMAP/PH/N/N bufferless
+retrial topology of Dudin et al. (Mathematics 13(9), 2025) or a reneging
+patience law for the MAP/M/s+G analysis of Gursoy, Mehr and Akar – and a
+model carrying neither is not a smaller retrial model, it is a different one.</p>
+<p>ONE PREDICATE, TWO CALLERS: SolverMAM.supportsModelMethod asks it so the
+method is not offered by findSolver or SolverAUTO on a model it cannot
+answer, and solver_mam_analyzer asks it so a caller naming ‘retrial’ by hand
+gets the identical sentence.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_reneging_applicable">
+<span class="sig-name descname"><span class="pre">mam_reneging_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_reneging_applicable" title="Link to this definition"></a></dt>
+<dd><p>[ISRENEGING, INFO] = MAM_RENEGING_APPLICABLE(SN)</p>
+<p>Is this model the MAP/M/s+G shape the reneging analyzer of solver_mam_retrial
+solves (Gursoy, Mehr, Akar, “The MAP/M/s + G Call Center Model with
+Generally Distributed Patience Times”)? INFO carries the indices the
+analyzer reads (sourceIdx, queueIdx, classIdx, nServers, serviceRate) and,
+on a refusal, errorMsg naming the requirement that failed.</p>
+<p>Requirements:
+- Open model, single class
+- Single Queue station with reneging patience configured
+- MAP/BMAP arrival at the Source
+- Exponential service at the Queue (single-phase)
+- FCFS scheduling</p>
+<p>ONE PREDICATE, THREE CALLERS. solver_mam_retrial asks it to decide which of
+its two analyzers runs; MAM_RETRIAL_APPLICABLE asks it so that ‘retrial’ is
+offered only on a shape the analyzer answers; SolverMAM.supportsModelMethod
+asks it for ‘default’ on a reneging model, which the default routes here.
+Until 2026-09-05 it was a local function of solver_mam_retrial and the gate
+tested PRESENCE (MAM_HAS_RENEGING_PATIENCE) alone, so a two-queue reneging
+model was offered and then refused by the analyzer.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_mna_applicable">
+<span class="sig-name descname"><span class="pre">mam_mna_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_mna_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON] = MAM_MNA_APPLICABLE(SN)</p>
+<p>Can the ‘mna’ method of SolverMAM answer this model? REASON is ‘’ when it
+can and otherwise names what does not fit. Both sweeps are approximations;
+the closed one is measured in the header of SOLVER_MNA_CLOSED.</p>
+<p>These are the CORRECTNESS rules of SOLVER_MNA_OPEN and SOLVER_MNA_CLOSED,
+the ones a by-name request must clear; the default-method chooser in
+solver_mam_analyzer adds its own PREFERENCES on top (a multiserver PS
+station, a multiclass FCFS station), which are about accuracy and cost and
+do not refuse a caller who asks for mna by name.</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>no mixed open/closed model (the two analyzers are one each);</p></li>
+<li><p>round-robin routing in open models only (the deterministic split is
+carried by the open traffic equations; the closed sweep has none);</p></li>
+<li><p>no self-looping closed class (no inter-station flow to decompose);</p></li>
+<li><p>fork-join in OPEN models only, as MNA_FJ_REASON below states: every
+Fork paired with a Join, one task per link, a standard (non-quorum)
+Join, and branches that reach their Join without crossing another Fork
+or leaving the network. The closed sweep renormalizes each chain onto
+its population, which a fork does not conserve, so it keeps refusing;</p></li>
+<li><p>a closed model with one class per chain: SOLVER_MNA_CLOSED bisects over
+CLASSES but stores the throughput in the CHAIN-indexed lambda and
+renormalizes chain c with the class-indexed sn.njobs(c), which is only
+the same quantity when the two indexings coincide;</p></li>
+<li><p>INF, PS, FCFS and EXT stations only: a station under any other
+discipline is never updated by the flow sweep and keeps a zero queue
+length, which the table then reports as the answer.</p></li>
+</ul>
+</div></blockquote>
+<p>ONE PREDICATE, THREE CALLERS: SolverMAM.supportsModelMethod, the ‘mna’ arm
+of solver_mam_analyzer, and its default-method chooser (mnaApplies).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_ldqbd_applicable">
+<span class="sig-name descname"><span class="pre">mam_ldqbd_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_ldqbd_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON, REGIME] = MAM_LDQBD_APPLICABLE(SN)</p>
+<p>Can the ‘ldqbd’ method of SolverMAM answer this model? REASON is ‘’ when it
+can and otherwise names what does not fit; REGIME is ‘closed’ (one Delay
+and one FCFS Queue, finite population), ‘open’ (one Source and one FCFS
+Queue, Markovian arrivals) or ‘’ on a refusal.</p>
+<p>THE RULE IS A SHAPE, which a feature set cannot state: SOLVER_MAM_LDQBD
+builds one level-dependent QBD whose level is the queue length of THE
+station, so it needs exactly two stations and a single class. The open
+regime takes any Markovian arrival process whose sn.proc is an exact
+(D0,D1) pair: SOLVER_MAM_LDQBD carries its phase inside each level (since
+2026-12-18; Poisson only before). Matrix-exponential (ME, RAP), discrete
+(DMAP), marked and batch streams are refused, since none of them is a
+continuous-time chain of single, unlabelled arrivals; a non-Markovian
+stream is refused because its sn.proc is only a mean-matched Erlang fit.
+The stability test of the open regime is
+left to the analyzer: it depends on the load-dependent capacity factor the
+analyzer derives, not on the model shape.</p>
+<p>ONE PREDICATE, FOUR CALLERS. SolverMAM.supportsModelMethod asks it for
+‘ldqbd’, and for ‘default’ on a load-dependent model (the closed regime is
+the only MAM path that reads sn.lldscaling); solver_mam_analyzer asks it to
+route a single-class closed Delay+Queue to the exact chain; solver_mam_ldqbd
+asks it before building anything. Until 2026-09-05 each carried its own
+copy of the shape and the report offered ldqbd on models the analyzer then
+refused by name.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_is_renewal_map">
+<span class="sig-name descname"><span class="pre">mam_is_renewal_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_is_renewal_map" title="Link to this definition"></a></dt>
+<dd><p>MAM_IS_RENEWAL_MAP  True if the process (D0,D1) is a renewal process.</p>
+<p>A renewal process embedded as a MAP has D1 = t * alpha (rank one): the phase
+entered after an event does not depend on the phase the process was in at that
+event, so successive interarrival times are independent. Equivalently, the
+process carries no autocorrelation and is fully described by its interevent
+marginal.</p>
+<p>The test is on the algebraic structure alone, so it holds equally for a MAP,
+for a matrix-exponential (ME) and for a rational arrival process (RAP): an ME
+renewal stream satisfies it, a correlated MAP or RAP does not. That is what
+makes it the right guard in front of any closed form that reads only the
+marginal (a PH pair (pie, D0), a mean and an SCV), because such a form is
+exact for a renewal input and silently discards the correlation otherwise.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_is_markovian_map">
+<span class="sig-name descname"><span class="pre">mam_is_markovian_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_is_markovian_map" title="Link to this definition"></a></dt>
+<dd><p>TF = MAM_IS_MARKOVIAN_MAP(D0, D1)</p>
+<p>True when the pair (D0,D1) is a genuine Markovian arrival process: D0 has
+non-negative off-diagonal rates, D1 is non-negative, and (D0+D1) is an
+infinitesimal generator (zero row sums). A RAP or ME violates the sign
+conditions while still defining a valid point process, so a CTMC assembled
+from it is a rational generator whose stationary solution is a signed vector.
+Every consumer that builds a CTMC out of sn.proc must gate on this.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_has_retrial">
+<span class="sig-name descname"><span class="pre">mam_has_retrial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_has_retrial" title="Link to this definition"></a></dt>
+<dd><p>HASRETRIAL = MAM_HAS_RETRIAL(SN)</p>
+<p>True when some station-class pair configures a retrial orbit
+(Queue.setRetrial / setOrbit), read off sn.retrialProc, which refreshStruct
+fills only for a configured delay that is not the Disabled placeholder.
+retrialProc is the ambiguity-free test: retrialType is 0 both for “none”
+and, in MATLAB, for an exponential delay (see CLAUDE.md).</p>
+<p>Lifted beside MAM_HAS_RENEGING_PATIENCE so that SolverMAM.supportsModelMethod
+can ask whether ‘default’ and ‘dec.source’ have an orbit to route to the
+retrial analyzer: QSYS_IS_RETRIAL answers about the SHAPE that analyzer
+needs, not about whether an orbit exists, and a model with an orbit outside
+that shape fell through to solver_mam_basic, which reads no sn.retrial*
+field and answered with the refused jobs simply lost.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_has_reneging_patience">
+<span class="sig-name descname"><span class="pre">mam_has_reneging_patience</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_has_reneging_patience" title="Link to this definition"></a></dt>
+<dd><p>ISRENEGING = MAM_HAS_RENEGING_PATIENCE(SN)</p>
+<p>True when some station-class pair declares RENEGING impatience together with
+a patience distribution, i.e. when solver_mam_retrial has a MAP/M/s+G model
+to solve rather than a BMAP/PH/N/N retrial one.</p>
+<p>Lifted out of solver_mam_analyzer.m so that SolverMAM.supportsModelMethod can
+ask the same question: the gate decides whether to OFFER the ‘retrial’ method
+and the analyzer decides whether to run it, and two copies of the test are
+how the two come to disagree.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_gk1_applicable">
+<span class="sig-name descname"><span class="pre">mam_gk1_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">K</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_gk1_applicable" title="Link to this definition"></a></dt>
+<dd><p>MAM_GK1_APPLICABLE  True when station IST should be answered by MMAP[K]/G[K]/1.</p>
+<p>The generic MMAPPH1FCFS path reads the service law out of SN.PROC, which holds
+its PHASE-TYPE FIT: for a Uniform, a Gamma, a Pareto, a Weibull, a Lognormal or
+a Det that fit matches the mean and, once the SCV exceeds one, nothing else. He
+(2001) needs only the TRANSFORM of the original law, which SN.LST carries, so
+wherever a class declares one of those laws the exact analysis is available and
+the fit is not needed.</p>
+<p>Two structural conditions. The result is a /1, so a multiserver station is out.
+And every class must carry a usable transform handle, since the analysis takes
+all K of them together rather than one at a time.</p>
+<p>A matrix-exponential service qualifies too, its transform being rational and
+SN.LST evaluating it, which is why the ME warning about falling back to a
+phase-type approximation is suppressed when this returns true. A RAP does NOT
+qualify. He’s analysis assumes INDEPENDENT service times, so reading a
+correlated service through its marginal transform would discard exactly the
+autocorrelation the RAP was declared to carry.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_dt_supports">
+<span class="sig-name descname"><span class="pre">mam_dt_supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_dt_supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON] = MAM_DT_SUPPORTS(SN)</p>
+<p>Can the discrete-time (slotted) path of SolverMAM represent this model?
+REASON is ‘’ when it can and otherwise names the construct it cannot.</p>
+<p>SOLVER_MAM_ANALYZER routes EVERY method to SOLVER_MAM_DT when
+SN_IS_DISCRETE_TIME says the laws live on a slot lattice, before the method
+name is read, so these rules bind every MAM method on such a model:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>open models only (a closed slotted model needs a level-dependent
+discrete chain the Q-MAM discrete-time catalogue does not cover);</p></li>
+<li><p>one class only (independent per-class lattice sources fire in the same
+slot with positive probability, and a batch of simultaneous arrivals of
+different classes is not an MMAP[K]);</p></li>
+<li><p>FCFS single-server stations and the Source only (a slotted multiserver
+queue needs the level-dependent boundary of Geo/Geo/c).</p></li>
+</ul>
+</div></blockquote>
+<p>ONE PREDICATE, TWO CALLERS: solver_mam_dt raises with it and
+SolverMAM.supportsModelMethod answers with it. It was a local function of
+solver_mam_dt until 2026-09-05, so the report offered every MAM method on a
+closed or multiclass slotted model and the run refused it.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_detect_mmck">
+<span class="sig-name descname"><span class="pre">mam_detect_mmck</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">K</span></em>, <em class="sig-param"><span class="pre">mmapNode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_detect_mmck" title="Link to this definition"></a></dt>
+<dd><p>MAM_DETECT_MMCK Decide if station ist matches the M/M/c/K assumptions.</p>
+<dl>
+<dt>Returns isMmck=true (and the shared service rate muRate) only when:</dt><dd><ul class="simple">
+<li><p>the aggregated arrival MMAP at the node is single-phase (i.e. Poisson
+superposition of class arrivals)</p></li>
+<li><p>every active class has Exp service (procid==EXP) at the station</p></li>
+<li><p>all active classes share the same exponential service rate</p></li>
+</ul>
+</dd>
+<dt>INPUT</dt><dd><p>sn       - network struct
+ist      - station index
+K        - number of classes
+mmapNode - cell array {D0, D1, D_c1, D_c2, …} for the aggregated</p>
+<blockquote>
+<div><p>arrival MMAP at the node</p>
+</div></blockquote>
+</dd>
+<dt>OUTPUT</dt><dd><p>isMmck   - logical, true if the M/M/c/K closed form is exact
+muRate   - the shared service rate (NaN when isMmck is false)</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_declares_reneging">
+<span class="sig-name descname"><span class="pre">mam_declares_reneging</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_declares_reneging" title="Link to this definition"></a></dt>
+<dd><p>TF = MAM_DECLARES_RENEGING(SN)</p>
+<p>True when some station-class pair declares RENEGING impatience, with or
+without a patience law the MAP/M/s+G analyzer can read. The gates and the
+analyzer dispatch must ask THIS, not MAM_HAS_RENEGING_PATIENCE: a Det or
+Gamma patience carries no (D0,D1) pair in sn.patienceProc, and read off the
+presence test alone such a model would fall through to dec.source and be
+solved with the patience ignored. MAM_RENEGING_APPLICABLE then refuses it,
+naming the law. JAR Solver_mam_reneging.declaresReneging, Python
+qsys/retrial.py declares_reneging, C++ mam_declares_reneging.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_corr_service_classes">
+<span class="sig-name descname"><span class="pre">mam_corr_service_classes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">PH</span></em>, <em class="sig-param"><span class="pre">K</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_corr_service_classes" title="Link to this definition"></a></dt>
+<dd><p>MAM_CORR_SERVICE_CLASSES  Classes whose MAP service at IST is correlated.</p>
+<p>CORR(k) is true when class k is served at station IST by a Markovian arrival
+process that is NOT renewal (a MAP or MMPP2 with D1 ~= (-D0 e) alpha), i.e.
+when successive class-k service times are autocorrelated. Those are the
+classes a marginal (renewal) analysis such as MMAPPH1FCFS, MMAP[K]/G[K]/1 or
+the PH/c chain would read wrongly, since the marginal is all they see.</p>
+<p>ME and RAP services are excluded: they are not Markovian and have their own
+RAP/RAP/1 route and warning. PH{ist}{k} is the (possibly 1/c-scaled) service
+MAP held by solver_mam_basic; scaling does not change whether it is renewal.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_transient_qbd_applicable">
+<span class="sig-name descname"><span class="pre">mam_transient_qbd_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_transient_qbd_applicable" title="Link to this definition"></a></dt>
+<dd><p>MAM_TRANSIENT_QBD_APPLICABLE True when transient analysis of the model should
+use the Laplace-domain transient QBD solver (solver_mam_transient_qbd) rather
+than the libQBD/expm fast path (solver_mam_ldqbd_transient).</p>
+<p>The Laplace solver is selected for single-server open queues whose arrival is
+non-Poisson (correlated/PH-renewal MAP with &gt;1 phase) or whose service is a
+correlated MAP (non-renewal), which the fast path cannot represent exactly.
+Poisson arrival with PH/exp service (M/M/1, M/PH/1) and M/M/c stay on the fast
+path.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_buffer_refusal">
+<span class="sig-name descname"><span class="pre">mam_buffer_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_buffer_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = MAM_BUFFER_REFUSAL(SN)</p>
+<p>Why no MAM method can answer a model whose finite buffer a CLOSED class can
+fill, or ‘’ when every binding buffer is reached by open classes only.</p>
+<p>A MAM analyzer represents a finite buffer as a LOSS buffer: solver_mam_basic
+(default, dec.source, dec.poisson) solves an M/M/c/K or an MMAP[K]/G/1/K, and
+solver_mam (dec.mmap), solver_mam_basic_mmap (dec.source.mmap) and
+solver_mna_open (mna) truncate and renormalize the same way. That is the
+right model for an OPEN class, whose refused arrival is lost. A closed job
+that finds no room BLOCKS instead – LINE disables the upstream departure
+and holds the job where it is – and no MAM analyzer blocks: the loss
+formulas answer a different system, and the closed routes of ‘default’
+(solver_mam_ldqbd, solver_mam_bgchain, solver_mna_closed) read no sn.cap or
+sn.classcap at all. So the pair is refused rather than answered.</p>
+<p>ONE PREDICATE, TWO CALLERS: SolverMAM.supportsModelMethod reports it and
+solver_mam_analyzer raises it. Only a buffer that can BIND counts, which is
+what SN_GET_BUFFER_SIZE decides: refreshCapacity derives a finite classcap
+(the chain population) at every station of every closed model, so a plain
+finiteness test would refuse every closed model. A Cache builds its own
+capped retrieval queues and is exempt, as in sn_has_blocking.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_station">
+<span class="sig-name descname"><span class="pre">mam_bgchain_station</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Da0</span></em>, <em class="sig-param"><span class="pre">Da1</span></em>, <em class="sig-param"><span class="pre">alpha_s</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">esup</span></em>, <em class="sig-param"><span class="pre">nservers</span></em>, <em class="sig-param"><span class="pre">gref</span></em>, <em class="sig-param"><span class="pre">Kmax</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_station" title="Link to this definition"></a></dt>
+<dd><p>RES = MAM_BGCHAIN_STATION(DA0, DA1, ALPHA_S, T, A, ESUP, NSERVERS, GREF, KMAX, OPTIONS)</p>
+<p>Solves the open classes of one station as a level-dependent QBD MODULATED by
+the background chain: level = number of open jobs held by the station, phase
+= (arrival MAP phase, environment state, service phase).</p>
+<p>The station is an MAP/PH/c queue whose server is shared with the closed jobs.
+With k open and e closed jobs present the open aggregate completes at rate</p>
+<blockquote>
+<div><p>phi(k,e) = min(k+e, c) * k/(k+e)</p>
+</div></blockquote>
+<p>times the phase-type completion rate of one busy server, i.e. the open class
+receives the share k/(k+e) of the min(k+e,c) busy servers. The dependence on
+k is what makes the QBD level-dependent; the dependence on e is what makes it
+modulated. The c parallel servers are collapsed into a single phase-type
+process scaled by phi, which is exact for exponential service at any c and
+for phase-type service at c = 1, and approximates the multiset of in-service
+phases otherwise – the same collapse SOLVER_MAM_LDQBD documents.</p>
+<p>The environment is level-dependent too, and for the same reason. A lumped
+transition that LOWERS the closed occupancy of this station is a closed
+completion here, so it carries the closed share min(e+k,c)*e/(e+k) of the
+server; the background chain built it at the averaged share GREF, and level k
+rescales it by the ratio of the two. A transition that RAISES the occupancy is
+an arrival from elsewhere and is left alone. Without this the closed jobs
+would drain at their mean-field rate however long the open queue is, and the
+positive correlation between the two occupancies – the very thing a congested
+station produces – would be lost.</p>
+<p>The level space is truncated at KMAX. An arrival at the top level is lost but
+still advances the arrival phase, so the arrival process keeps its exact
+marginal and autocorrelation and only the queue tail is cut; RES.ploss
+reports the probability mass sitting at the top level.</p>
+<dl>
+<dt>Inputs</dt><dd><p>DA0, DA1  (ma x ma)  aggregate open arrival MAP at the station
+ALPHA_S   (1 x ms)   initial vector of the open service phase-type law
+T         (ms x ms)  subgenerator of the open service phase-type law
+A         (me x me)  environment generator, either the LUMPED chain from</p>
+<blockquote>
+<div><p>MAM_BGCHAIN_ENV or the unlumped one from
+MAM_BGCHAIN_ENVFULL; this function only needs to know
+how many closed jobs each of its states holds here</p>
+</div></blockquote>
+<dl class="simple">
+<dt>ESUP      (1 x me)   closed jobs each environment state stands for. It is</dt><dd><p>strictly increasing for the lumped chain and REPEATS
+for the unlumped one, where many chain states hold the
+same number of jobs at this station</p>
+</dd>
+</dl>
+<p>NSERVERS  scalar     number of servers
+GREF      (1 x me)   closed capacity share A was built at
+KMAX      scalar     truncation level of the open queue</p>
+</dd>
+<dt>Output (struct RES)</dt><dd><p>.QLen   mean number of open jobs at the station
+.Util   mean fraction of the servers held by open jobs
+.Tput   open departure rate
+.ploss  stationary probability of the truncation level
+.plev   (1 x KMAX+1) level distribution of the open queue
+.penv   (1 x ne)  stationary probability of holding each DISTINCT number of</p>
+<blockquote>
+<div><p>closed jobs; states that hold the same number are folded together,
+which is the identity for the lumped environment</p>
+</div></blockquote>
+<dl class="simple">
+<dt>.cshare (1 x ne)  E[min(e+k,c)*e/(e+k) | e], the closed capacity share the</dt><dd><p>background chain reads back</p>
+</dd>
+<dt>.esup   (1 x ne)  the distinct entries of ESUP, ascending: the index of</dt><dd><p>.penv and .cshare</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENV</span></code>, <code class="docutils literal notranslate"><span class="pre">LDQBD_R</span></code>, <code class="docutils literal notranslate"><span class="pre">LDQBD_PI</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_states">
+<span class="sig-name descname"><span class="pre">mam_bgchain_states</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_states" title="Link to this definition"></a></dt>
+<dd><p>NSTATES = MAM_BGCHAIN_STATES(SN, OPTIONS)</p>
+<p>Number of states of the background-chain CTMC that SOLVER_MAM_BGCHAIN would
+build on this model, WITHOUT building it. The size is what decides whether
+bgchain is affordable, and MAM_BGCHAIN_CTMC only discovers it after the
+partition is fixed, so the default-method chooser needs it up front.</p>
+<p>The count mirrors the partition SOLVER_MAM_BGCHAIN uses: a pass carries the
+tagged closed chain as background class 1 and the demand-similar groups of
+the other closed chains as classes 2..1+G, each class enumerating the
+compositions of its population over the stations its members visit. Merging
+two chains onto the UNION of their supports can raise the count as easily as
+lower it, so the passes are enumerated rather than bounded, and the largest
+is returned: that is the one MAM_BGCHAIN_CTMC would refuse.</p>
+<p>The per-class count below is the ROW COUNT OF STATE.SPACECLOSEDSINGLE(m, Nb),
+the primitive MAM_BGCHAIN_CTMC enumerates each block with, evaluated in closed
+form as nchoosek(Nb+m-1, m-1) so that the size can be compared without paying
+for the enumeration.</p>
+<p>Returns 0 when bgchain does not apply to the model at all (no closed chain,
+or no station visited by one), which leaves the caller to its own guard.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_GROUPS</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_groups">
+<span class="sig-name descname"><span class="pre">mam_bgchain_groups</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">G</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_groups" title="Link to this definition"></a></dt>
+<dd><p>GRP = MAM_BGCHAIN_GROUPS(D, G)</p>
+<p>Groups the columns of D into G clusters by similarity of their per-station
+SERVICE DEMAND, for the aggregation SOLVER_MAM_BGCHAIN applies to the closed
+chains it is not carrying exactly.</p>
+<dl>
+<dt>Inputs</dt><dd><dl class="simple">
+<dt>D  (Mc x n)  one column per chain; D(i,c) is the demand chain c places on</dt><dd><p>station i (visits times mean service time, Lchain)</p>
+</dd>
+</dl>
+<p>G  scalar    number of groups wanted, clamped to [1, n]</p>
+</dd>
+<dt>Output</dt><dd><p>GRP (1 x n)  group index in 1..G of each chain</p>
+</dd>
+</dl>
+<p>WHY DEMAND IS THE RIGHT CRITERION. The aggregate that replaces a group carries
+the flow-weighted mean of its members’ service times and routing, so the group
+aggregates EXACTLY when its members place the same demand at every station and
+distorts both quantities in proportion to how far apart they are. The distance
+is therefore the symmetric relative L1 gap between the demand vectors,</p>
+<blockquote>
+<div><p>dist(a,b) = sum_i <a href="#id1"><span class="problematic" id="id2">|D(i,a) - D(i,b)|</span></a> / ((sum_i D(i,a) + sum_i D(i,b))/2),</p>
+</div></blockquote>
+<p>which is scale-relative rather than absolute: it separates two chains whose
+demand PROFILE across the stations differs and two chains whose profile agrees
+but whose magnitude does not, and being dimensionless it groups a model the
+same way whatever its time unit.</p>
+<p>WHY COMPLETE LINKAGE. The clustering is agglomerative from singletons, merging
+at each step the pair of clusters whose WORST member-to-member distance is
+smallest. The aggregation error inside a group is driven by its worst mismatch
+and not by its average one, so complete linkage is the criterion that bounds
+what the aggregation actually costs; average or single linkage would let one
+distant chain ride along inside an otherwise tight group.</p>
+<p>DETERMINISM. Ties are broken by the lexicographically smallest pair of cluster
+indices and the groups are relabelled by their smallest member, so the same D
+gives the same grouping in MATLAB, the JAR, Python and C++.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_envfull">
+<span class="sig-name descname"><span class="pre">mam_bgchain_envfull</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bg</span></em>, <em class="sig-param"><span class="pre">i</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_envfull" title="Link to this definition"></a></dt>
+<dd><p>[A, PHI, ESUP] = MAM_BGCHAIN_ENVFULL(BG, I)</p>
+<p>The background modulating chain BG itself, as the environment station I sees,
+WITHOUT the lumping MAM_BGCHAIN_ENV applies.</p>
+<p>THIS IS AN ORACLE, NOT AN IMPROVEMENT, AND THE DIFFERENCE WAS MEASURED.
+MAM_BGCHAIN_ENV aggregates BG.Q over the level sets {s : totocc(s,i) = e},
+which is exact just when the partition is lumpable in Kemeny-Snell’s sense,
+and nothing in the method checks that it is. It looks like the one
+uncontrolled approximation left in the open half. IT IS NOT ONE: the
+background chain is PRODUCT-FORM BY CONSTRUCTION – its rates are
+CSHARE(i,e+1) * (n_{i,b}/e) * mu_{i,b}, a load-dependent capacity shared in
+proportion to the class counts, under Markov routing – so given n_i = e the
+conditional law of the OTHER stations is the product-form law over the
+remaining population, whatever the tagged station’s occupancy has been doing.
+The pi-weighted aggregation is then Norton-exact, and the level-dependent
+rescaling (a function of e alone) preserves it. Measured: 6.7e-16 between the
+two on a 3-station single-chain cycle whose up-rates are 0/1/2 within one
+class, 6.7e-16 on a two-background-class chain whose down-rates are 5 and 0.5
+within one class, and no difference at any printed digit on four driver-level
+models checked against SolverCTMC. An INDEPENDENT explicit CTMC of the
+modulated queue agrees to 1.2e-11.</p>
+<p>The lumping being exact is a property of the CHAIN, not of the QBD: fed an
+environment that is not a product-form network the QBD does separate the two
+(2.9% on a 4-state counterexample). So keep this function as the check that
+the property still holds if the chain’s rate law ever changes – and do not
+expect it to move a number today. It exists so that the next person to suspect
+the lumping can settle it in one run instead of rebuilding this.</p>
+<p>Returns the chain unlumped, so the QBD’s environment axis
+carries the whole closed population vector and the closed dynamics it sees are
+exactly BG.Q. Two things follow:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>the environment is Markovian by CONSTRUCTION rather than by assumption,
+and transitions between states that hold the SAME number of closed jobs at
+station i – closed jobs moving among the OTHER stations – exist here and
+are simply absent from the lumped chain;</p></li>
+<li><p>the phase count of the QBD grows from (distinct occupancies at i) to
+(states of the background chain), which is what OPTIONS.CONFIG.QBDPHASES_MAX
+is there to bound.</p></li>
+</ul>
+</div></blockquote>
+<p>What it does NOT remove is the mean-field coupling to the OTHER stations: the
+rates of BG.Q at station j were built at j’s capacity share CSHARE(j,.),
+already averaged over j’s open occupancy. This is exact in the closed state
+at station I, and mean-field elsewhere.</p>
+<p>Unreachable states are dropped, as MAM_BGCHAIN_ENV drops unreachable
+environment states, and the diagonal is rebuilt so what is returned is a
+generator over the states that remain.</p>
+<dl>
+<dt>Outputs</dt><dd><p>A     (me x me)  generator of the background chain, restricted to its support
+PHI   (1 x me)   stationary probability of each state
+ESUP  (1 x me)   closed jobs station i holds in each state; UNLIKE</p>
+<blockquote>
+<div><p>MAM_BGCHAIN_ENV’s, this vector REPEATS – many chain states
+hold the same number of jobs at station i, which is exactly
+the information the lumping throws away</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENV</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_env">
+<span class="sig-name descname"><span class="pre">mam_bgchain_env</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bg</span></em>, <em class="sig-param"><span class="pre">i</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_env" title="Link to this definition"></a></dt>
+<dd><p>[A, PHI, ESUP] = MAM_BGCHAIN_ENV(BG, I)</p>
+<p>Lumps the background modulating chain BG onto the number of closed jobs held
+by station I, giving the Markovian environment that the open classes at that
+station see.</p>
+<p>Station i does not observe the whole closed population vector, only how many
+closed jobs compete with the open ones for its server. The lumped generator
+is the stationary-weighted aggregation of BG.Q over the level sets
+{s : totocc(s,i) = e},</p>
+<blockquote>
+<div><p>A(e,e’) = sum_{s in e} pi(s) * sum_{s’ in e’} Q(s,s’) / sum_{s in e} pi(s),</p>
+</div></blockquote>
+<p>which is exact when the partition is lumpable in Kemeny-Snell’s sense and is
+the standard exact-aggregation approximation otherwise. The diagonal is set
+from the off-diagonal row sums, so A is a proper generator whatever the
+lumping error is, and PHI (the aggregated stationary vector) is by
+construction the stationary vector of the aggregated chain when the partition
+is lumpable.</p>
+<dl class="simple">
+<dt>Outputs</dt><dd><p>A     (me x me)  lumped environment generator
+PHI   (1 x me)   stationary probability of each environment state
+ESUP  (1 x me)   number of closed jobs each environment state stands for</p>
+</dd>
+</dl>
+<p>Environment states of zero stationary probability are unreachable and are
+dropped, so ESUP need not be 0:N.</p>
+<p>The aggregation being exact here is not luck: the background chain is
+product-form by construction, so this is Norton’s flow-equivalent rather than
+an approximation. MAM_BGCHAIN_ENVFULL is the oracle that re-establishes it.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENVFULL</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_ctmc">
+<span class="sig-name descname"><span class="pre">mam_bgchain_ctmc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Nb</span></em>, <em class="sig-param"><span class="pre">STb</span></em>, <em class="sig-param"><span class="pre">Pb</span></em>, <em class="sig-param"><span class="pre">sched</span></em>, <em class="sig-param"><span class="pre">nservers</span></em>, <em class="sig-param"><span class="pre">cshare</span></em>, <em class="sig-param"><span class="pre">supp</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">phb</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_ctmc" title="Link to this definition"></a></dt>
+<dd><p>BG = MAM_BGCHAIN_CTMC(NB, STB, PB, SCHED, NSERVERS, CSHARE, SUPP, OPTIONS, PHB)</p>
+<p>Builds and solves the BACKGROUND MODULATING CHAIN of a mixed network: the
+continuous-time Markov chain of the closed-class population vector, with the
+open classes present only through their mean occupancy QOPEN.</p>
+<p>The chain carries B = 1 or 2 background classes. B = 1 is the single closed
+class of the model; B = 2 is the tagged/aggregate pair built by
+SOLVER_MAM_BGCHAIN when the model has several closed chains (class 1 is the
+tagged chain r, class 2 the flow-equivalent aggregate of the other R-1).</p>
+<dl>
+<dt>Inputs</dt><dd><p>NB       (1 x B)      population of each background class
+STB      (Mc x B)     mean service time of each background class per station
+PB       cell(1 x B)  (Mc x Mc) row-stochastic routing matrix per class
+SCHED    (Mc x 1)     SchedStrategy id of each station
+NSERVERS (Mc x 1)     number of servers of each station
+CSHARE   (Mc x Nmax+1) CSHARE(i,e+1) is the mean number of servers the</p>
+<blockquote>
+<div><p>closed jobs of station i hold when they number e,
+i.e. E[min(e+k,c) * e/(e+k)] over the open occupancy
+k – min(e,c) when the station carries no open work</p>
+</div></blockquote>
+<dl class="simple">
+<dt>SUPP     (Mc x B)     logical; SUPP(i,b) is true when station i is on the</dt><dd><p>route of background class b</p>
+</dd>
+</dl>
+<p>OPTIONS               solver options (reads options.config.bgstates_max)
+PHB      cell(1 x B)  optional; PHB{b}{i} is the phase-type service law of</p>
+<blockquote>
+<div><p>class b at station i (MAM_BGCHAIN_CLASSPH). When some
+FCFS station serves a class under a law
+of order above one (MAM_BGCHAIN_PHASED), the chain
+carries the phases of the jobs in service there and is
+built by MAM_BGCHAIN_CTMC_PHASED instead; the rates
+below are then the ones of every OTHER station.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>SUPP IS NOT AN OPTIMIZATION. A closed chain that never visits a station cannot
+hold jobs there, and enumerating the population vector over the union of every
+chain’s stations puts probability on configurations it can never reach. Worse,
+those configurations ABSORB: the chain’s routing matrix has a zero row at a
+station it does not visit, which row-normalizes to a self-loop, so a job
+placed there never leaves. The generator turns reducible and the chain’s
+population conservation silently fails – measured, half the mass of a one-job
+chain sat in states it could not reach. Each class is therefore enumerated
+over ITS OWN stations only, which also shrinks the state space.</p>
+<p>THE BLOCK OF ONE BACKGROUND CLASS IS STATE.SPACECLOSEDSINGLE, the same lattice
+primitive SOLVER_CTMC enumerates a closed population over, and the joint space
+is their cartesian product in class-major order (STATE.CARTESIAN’s convention:
+the first class is the slowest index). Only the SUPPORT differs – the columns
+are this class’s own stations rather than every station – so the enumeration
+order and the row count are the reference’s, not this file’s. Do not restore a
+private composition routine here: MAM_BGCHAIN_STATES predicts the row count of
+this same primitive in closed form, and a second enumeration would be free to
+drift from it.</p>
+<p>A station holding n_{i,1} + n_{i,2} = e closed jobs serves background class b
+at rate</p>
+<blockquote>
+<div><p>INF                : n_{i,b} / STB(i,b)
+any other discipline: CSHARE(i,e+1) * (n_{i,b}/e) / STB(i,b)</p>
+</div></blockquote>
+<p>The second line splits the capacity the closed jobs hold over the background
+classes in proportion to their counts, which is exact under PS and is the
+standard random-order surrogate under FCFS.</p>
+<p>The open classes enter ONLY through CSHARE, which is what makes this a
+MODULATING chain rather than a joint model. Note that the exchanged quantity
+is the SHARE, already averaged over the open occupancy, and not the mean open
+occupancy itself: e/(e+k) is convex in k, so rebuilding the share from a mean
+k would bias the closed service rate downwards by Jensen’s inequality, and the
+closed throughput with it. SOLVER_MAM_BGCHAIN closes the loop by reading
+CSHARE back out of the modulated QBDs, where the same expectation is taken
+against the joint law of (level, environment).</p>
+<dl class="simple">
+<dt>Outputs (struct BG)</dt><dd><p>.space   (nstates x Mc x B)  population vector of every state
+.pi      (1 x nstates)       stationary distribution
+.Q       (nstates x nstates) generator
+.QLen    (Mc x B)            mean queue length per station per class
+.Tput    (Mc x B)            mean completion rate per station per class
+.Ubusy   (Mc x B)            mean fraction of the servers held by the class
+.totocc  (nstates x Mc)      total closed occupancy per station per state</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SOLVER_MAM_BGCHAIN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAM_BGCHAIN_ENV</span></code>.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_bgchain_applicable">
+<span class="sig-name descname"><span class="pre">mam_bgchain_applicable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_bgchain_applicable" title="Link to this definition"></a></dt>
+<dd><p>[TF, REASON] = MAM_BGCHAIN_APPLICABLE(SN, OPTIONS)</p>
+<p>Can the ‘bgchain’ method of SolverMAM answer this model? REASON is ‘’ when
+it can and otherwise names what is missing.</p>
+<dl class="simple">
+<dt>The rules are the ones SOLVER_MAM_BGCHAIN and MAM_BGCHAIN_CTMC raise:</dt><dd><ul class="simple">
+<li><p>at least one closed chain (the background chain IS the closed
+population vector, so a purely open model has nothing to build it from);</p></li>
+<li><p>the closed chains visit some station (the support of the chain);</p></li>
+<li><p>no class priorities at an HOL or FCFSPRPRIO station (the open classes
+are aggregated into one phase-type mixture per station, which cannot
+express a priority order);</p></li>
+<li><p>no fork-join (the chain conserves the closed population per station,
+which a fork violates);</p></li>
+<li><p>a background chain within options.config.bgstates_max states, sized by
+MAM_BGCHAIN_STATES without building it.</p></li>
+</ul>
+</dd>
+</dl>
+<p>ONE PREDICATE, THREE CALLERS. SolverMAM.supportsModelMethod asks it so the
+method is not offered on a model it cannot answer; solver_mam_analyzer asks
+it before choosing bgchain as the closed or mixed default; solver_mam_bgchain
+asks it before building anything, so a caller naming the method gets the
+same sentence. Until 2026-09-05 the analyzer kept a private copy
+(bgchainApplies) and the gate a second one, and the state-space cap sat in
+neither, so the report offered bgchain on models MAM_BGCHAIN_CTMC refused.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mam_chain_arrival_is_markovian">
+<span class="sig-name descname"><span class="pre">mam_chain_arrival_is_markovian</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">c</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mam_chain_arrival_is_markovian" title="Link to this definition"></a></dt>
+<dd><p>MAM_CHAIN_ARRIVAL_IS_MARKOVIAN  True unless chain C is fed by an ME/RAP source.</p>
+<p>The system arrival MMAP of an open chain is assembled from the process of each
+of the chain’s classes at its reference station, which for an open chain is the
+source. When any of those is a matrix-exponential (ME) or rational arrival
+process (RAP), the assembled (D0,D1) pair is legitimately non-Markovian: D0 may
+carry negative off-diagonal entries.</p>
+<p>Callers use this to decide whether MMAP_NORMALIZE may be applied. That routine
+clips negative entries to zero and re-derives the diagonal, which repairs
+numerical noise on a genuine MAP but on an ME or RAP substitutes a DIFFERENT,
+Markovian process with different autocorrelation. The distinction has to be
+made on the declared process type rather than on the sign pattern, because a
+MAP perturbed by roundoff also shows small negative entries and does need the
+repair.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.LN.html" class="btn btn-neutral float-left" title="solvers.LN" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.MVA.html" class="btn btn-neutral float-right" title="solvers.MVA" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

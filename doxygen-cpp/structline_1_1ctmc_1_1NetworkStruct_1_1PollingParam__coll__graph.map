@@ -1,0 +1,13 @@
+<map id="line::ctmc::NetworkStruct&lt; T &gt;::PollingParam" name="line::ctmc::NetworkStruct&lt; T &gt;::PollingParam">
+<area shape="rect" id="Node000001" title="The polling controller of a POLLING station, keyed by station index." alt="" coords="85,368,272,408"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,160,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,268,149,343,166,366,162,369,144,345,98,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="70,5,109,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="88,45,83,101,82,165,84,217,79,217,77,165,77,101,83,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="162,101,291,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="119,36,211,99,208,103,116,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="149,129,128,139,110,153,99,167,92,184,86,218,81,217,87,183,95,164,106,149,125,134,147,124"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="184,225,371,250"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="244,137,250,150,266,190,277,224,272,225,261,192,246,152,239,140"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="271,265,254,304,229,346,205,370,202,366,225,342,249,302,266,262"/>
+</map>

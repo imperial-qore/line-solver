@@ -1,0 +1,656 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Examples &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Core Modules" href="core_reference.html" />
+    <link rel="prev" title="Solver Reference" href="solver_reference.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../generated/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Examples</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/pages/examples.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solver_reference.html" class="btn btn-neutral float-left" title="Solver Reference" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="core_reference.html" class="btn btn-neutral float-right" title="Core Modules" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="examples">
+<h1>Examples<a class="headerlink" href="#examples" title="Link to this heading"></a></h1>
+<p>This section contains examples demonstrating LINE Solver MATLAB capabilities, organized by complexity and topic. All examples are available in the <cite>matlab/examples/</cite> directory.</p>
+<section id="gallery-examples">
+<h2>Gallery Examples<a class="headerlink" href="#gallery-examples" title="Link to this heading"></a></h2>
+<p>The gallery contains fundamental queueing models used for validation and benchmarking.</p>
+<section id="single-server-models">
+<h3>Single Server Models<a class="headerlink" href="#single-server-models" title="Link to this heading"></a></h3>
+<p><strong>M/M/1 Queue</strong> (<cite>examples/gallery/gallery_mm1.m</cite>)</p>
+<p>Classic single-server queue with Poisson arrivals and exponential service times.</p>
+<p><strong>M/M/1 with Processor Sharing</strong> (<cite>examples/gallery/gallery_mm1_ps.m</cite>)</p>
+<p>Single-server queue with processor sharing scheduling.</p>
+<p><strong>M/M/1 with Priority Classes</strong> (<cite>examples/gallery/gallery_mm1_prio.m</cite>)</p>
+<p>Single-server queue with multiple priority classes.</p>
+<p><strong>M/M/1 with Multiclass</strong> (<cite>examples/gallery/gallery_mm1_multiclass.m</cite>)</p>
+<p>Single-server queue with multiple job classes.</p>
+<p><strong>M/M/1 with Linear Service</strong> (<cite>examples/gallery/gallery_mm1_linear.m</cite>)</p>
+<p>Single-server queue with load-dependent linear service rates.</p>
+<p><strong>M/M/1 with Feedback</strong> (<cite>examples/gallery/gallery_mm1_feedback.m</cite>)</p>
+<p>Single-server queue with probabilistic feedback routing.</p>
+<p><strong>M/M/1 Tandem Network</strong> (<cite>examples/gallery/gallery_mm1_tandem.m</cite>)</p>
+<p>Series of M/M/1 queues in tandem.</p>
+<p><strong>M/M/1 Reentrant Network</strong> (<cite>examples/gallery/gallery_mm1_reentrant.m</cite>)</p>
+<p>Jobs can revisit the same queue multiple times.</p>
+</section>
+<section id="multi-server-and-specialized-models">
+<h3>Multi-Server and Specialized Models<a class="headerlink" href="#multi-server-and-specialized-models" title="Link to this heading"></a></h3>
+<p><strong>M/M/k Queue</strong> (<cite>examples/gallery/gallery_mmk.m</cite>)</p>
+<p>Multi-server queue with exponential service times.</p>
+<p><strong>HyperExp/M/1 Queue</strong> (<cite>examples/gallery/gallery_hypm1.m</cite>)</p>
+<p>Single-server queue with hyper-exponential arrivals.</p>
+<p><strong>M/HyperExp/1 Queue</strong> (<cite>examples/gallery/gallery_mhyp1.m</cite>)</p>
+<p>Single-server queue with hyper-exponential service times.</p>
+<p><strong>Gamma/M/1 Queue</strong> (<cite>examples/gallery/gallery_gamm1.m</cite>)</p>
+<p>Single-server queue with Gamma arrivals.</p>
+<p><strong>Det/M/1 Queue</strong> (<cite>examples/gallery/gallery_detm1.m</cite>)</p>
+<p>Single-server queue with deterministic arrivals.</p>
+<p><strong>M/Erlang/1 Queue</strong> (<cite>examples/gallery/gallery_merl1.m</cite>)</p>
+<p>Single-server queue with Erlang service times.</p>
+<p><strong>Erlang/M/1 Queue</strong> (<cite>examples/gallery/gallery_erlm1.m</cite>)</p>
+<p>Single-server queue with Erlang arrivals.</p>
+</section>
+<section id="network-models">
+<h3>Network Models<a class="headerlink" href="#network-models" title="Link to this heading"></a></h3>
+<p><strong>Closed Queueing Network</strong> (<cite>examples/gallery/gallery_cqn.m</cite>)</p>
+<p>Basic closed queueing network with fixed population.</p>
+<p><strong>Multiclass Closed Network</strong> (<cite>examples/gallery/gallery_cqn_multiclass.m</cite>)</p>
+<p>Closed network with multiple job classes.</p>
+<p><strong>Repairmen Model</strong> (<cite>examples/gallery/gallery_repairmen.m</cite>)</p>
+<p>Classic machine repair model with limited repairmen.</p>
+</section>
+</section>
+<section id="basic-examples">
+<h2>Basic Examples<a class="headerlink" href="#basic-examples" title="Link to this heading"></a></h2>
+<section id="open-queueing-networks">
+<h3>Open Queueing Networks<a class="headerlink" href="#open-queueing-networks" title="Link to this heading"></a></h3>
+<p><strong>Basic Open Network</strong> (<cite>examples/basic/openQN/oqn_basic.m</cite>)</p>
+<p>Simple open queueing network with multiple solvers comparison.</p>
+<p><strong>One-Line Open Model</strong> (<cite>examples/basic/openQN/oqn_oneline.m</cite>)</p>
+<p>Minimal open model created in a single line of code.</p>
+<p><strong>Four-Queue Network</strong> (<cite>examples/basic/openQN/oqn_fourqueues.m</cite>)</p>
+<p>Open network with four interconnected queues.</p>
+<p><strong>Class-Switching Routing</strong> (<cite>examples/basic/openQN/oqn_cs_routing.m</cite>)</p>
+<p>Open network with class-switching routing behavior.</p>
+<p><strong>Trace-Driven Model</strong> (<cite>examples/basic/openQN/oqn_trace_driven.m</cite>)</p>
+<p>Open network driven by empirical trace data.</p>
+<p><strong>Multiple Sinks</strong> (<cite>examples/basic/openQN/oqn_vsinks.m</cite>)</p>
+<p>Open network with multiple sink nodes.</p>
+</section>
+<section id="closed-queueing-networks">
+<h3>Closed Queueing Networks<a class="headerlink" href="#closed-queueing-networks" title="Link to this heading"></a></h3>
+<p><strong>One-Line Closed Model</strong> (<cite>examples/basic/closedQN/cqn_oneline.m</cite>)</p>
+<p>Minimal closed model created in a single line of code.</p>
+<p><strong>Multi-Queue Network</strong> (<cite>examples/basic/closedQN/cqn_twoqueues_multi.m</cite>)</p>
+<p>Closed network with multiple queues and routing.</p>
+<p><strong>Multi-Server Network</strong> (<cite>examples/basic/closedQN/cqn_multiserver.m</cite>)</p>
+<p>Closed network with multi-server queues.</p>
+<p><strong>Repairmen Model</strong> (<cite>examples/basic/closedQN/cqn_repairmen.m</cite>)</p>
+<p>Machine repair model with multiple repairmen.</p>
+<p><strong>Multi-Repairmen Model</strong> (<cite>examples/basic/closedQN/cqn_repairmen_multi.m</cite>)</p>
+<p>Extended repairmen model with complex routing.</p>
+<p><strong>BCMP Theorem Example</strong> (<cite>examples/basic/closedQN/cqn_bcmp_theorem.m</cite>)</p>
+<p>Example demonstrating BCMP network properties.</p>
+<p><strong>DPS Scheduling</strong> (<cite>examples/basic/closedQN/cqn_scheduling_dps.m</cite>)</p>
+<p>Closed network with Discriminatory Processor Sharing.</p>
+<p><strong>MMPP/2 Service</strong> (<cite>examples/basic/closedQN/cqn_mmpp2_service.m</cite>)</p>
+<p>Closed network with MMPP/2 service process.</p>
+<p><strong>Two-Class Erlang</strong> (<cite>examples/basic/closedQN/cqn_twoclass_erl.m</cite>)</p>
+<p>Two-class closed network with Erlang distributions.</p>
+<p><strong>Two-Class HyperExp</strong> (<cite>examples/basic/closedQN/cqn_twoclass_hyperl.m</cite>)</p>
+<p>Two-class closed network with hyper-exponential distributions.</p>
+<p><strong>Three-Class HyperExp</strong> (<cite>examples/basic/closedQN/cqn_threeclass_hyperl.m</cite>)</p>
+<p>Three-class closed network with hyper-exponential distributions.</p>
+</section>
+<section id="mixed-queueing-networks">
+<h3>Mixed Queueing Networks<a class="headerlink" href="#mixed-queueing-networks" title="Link to this heading"></a></h3>
+<p><strong>Basic Mixed Network</strong> (<cite>examples/basic/mixedQN/mqn_basic.m</cite>)</p>
+<p>Network with both open and closed job classes.</p>
+<p><strong>Single-Server FCFS</strong> (<cite>examples/basic/mixedQN/mqn_singleserver_fcfs.m</cite>)</p>
+<p>Mixed network with single-server FCFS scheduling.</p>
+<p><strong>Single-Server PS</strong> (<cite>examples/basic/mixedQN/mqn_singleserver_ps.m</cite>)</p>
+<p>Mixed network with single-server processor sharing.</p>
+<p><strong>Multi-Server FCFS</strong> (<cite>examples/basic/mixedQN/mqn_multiserver_fcfs.m</cite>)</p>
+<p>Mixed network with multi-server FCFS scheduling.</p>
+<p><strong>Multi-Server PS</strong> (<cite>examples/basic/mixedQN/mqn_multiserver_ps.m</cite>)</p>
+<p>Mixed network with multi-server processor sharing.</p>
+</section>
+<section id="fork-join-networks">
+<h3>Fork-Join Networks<a class="headerlink" href="#fork-join-networks" title="Link to this heading"></a></h3>
+<p><strong>Basic Fork-Join</strong> (<cite>examples/basic/forkJoin/fj_basic.m</cite>)</p>
+<p>Simple fork-join parallel processing model.</p>
+<p><strong>Basic Nesting</strong> (<cite>examples/basic/forkJoin/fj_basic_nesting.m</cite>)</p>
+<p>Fork-join network with nested parallel sections.</p>
+<p><strong>Three Branches</strong> (<cite>examples/basic/forkJoin/fj_threebranches.m</cite>)</p>
+<p>Fork-join with three parallel processing branches.</p>
+<p><strong>Serial Fork-Join (Closed)</strong> (<cite>examples/basic/forkJoin/fj_serialfjs_closed.m</cite>)</p>
+<p>Serial combination of fork-join sections in closed network.</p>
+<p><strong>Route Overlap</strong> (<cite>examples/basic/forkJoin/fj_route_overlap.m</cite>)</p>
+<p>Fork-join with overlapping routing paths.</p>
+<p><strong>With Delays</strong> (<cite>examples/basic/forkJoin/fj_delays.m</cite>)</p>
+<p>Fork-join network including delay nodes.</p>
+<p><strong>Complex Serial</strong> (<cite>examples/basic/forkJoin/fj_complex_serial.m</cite>)</p>
+<p>Complex serial arrangement of fork-join sections.</p>
+<p><strong>Class-Switching Pre-Fork</strong> (<cite>examples/basic/forkJoin/fj_cs_prefork.m</cite>)</p>
+<p>Class-switching before fork operations.</p>
+<p><strong>Class-Switching Multi-Visits</strong> (<cite>examples/basic/forkJoin/fj_cs_multi_visits.m</cite>)</p>
+<p>Class-switching with multiple revisits in fork-join.</p>
+</section>
+<section id="priority-and-scheduling-models">
+<h3>Priority and Scheduling Models<a class="headerlink" href="#priority-and-scheduling-models" title="Link to this heading"></a></h3>
+<p><strong>Identical Priority Classes</strong> (<cite>examples/basic/prioModel/prio_identical.m</cite>)</p>
+<p>Multiple job classes with identical priorities.</p>
+<p><strong>FCFS Priority Open</strong> (<cite>examples/basic/prioModel/prio_hol_open.m</cite>)</p>
+<p>Open network with first-come first-served priority scheduling.</p>
+<p><strong>FCFS Priority Closed</strong> (<cite>examples/basic/prioModel/prio_hol_closed.m</cite>)</p>
+<p>Closed network with first-come first-served priority scheduling.</p>
+<p><strong>PS Priority</strong> (<cite>examples/basic/prioModel/prio_psprio.m</cite>)</p>
+<p>Processor sharing with priority classes.</p>
+</section>
+<section id="class-switching-models">
+<h3>Class Switching Models<a class="headerlink" href="#class-switching-models" title="Link to this heading"></a></h3>
+<p><strong>Implicit Class Switching</strong> (<cite>examples/basic/classSwitching/cs_implicit.m</cite>)</p>
+<p>Network with implicit class switching behavior.</p>
+<p><strong>Single Diamond</strong> (<cite>examples/basic/classSwitching/cs_single_diamond.m</cite>)</p>
+<p>Diamond-shaped routing with class switching.</p>
+<p><strong>Multi Diamond</strong> (<cite>examples/basic/classSwitching/cs_multi_diamond.m</cite>)</p>
+<p>Multiple diamond routing patterns with class switching.</p>
+<p><strong>Transient Class</strong> (<cite>examples/basic/classSwitching/cs_transient_class.m</cite>)</p>
+<p>Class switching with transient job classes.</p>
+</section>
+<section id="cache-models">
+<h3>Cache Models<a class="headerlink" href="#cache-models" title="Link to this heading"></a></h3>
+<p><strong>FIFO Replacement</strong> (<cite>examples/basic/cacheModel/cache_replc_fifo.m</cite>)</p>
+<p>Cache model with FIFO replacement policy.</p>
+<p><strong>Round-Robin Replacement</strong> (<cite>examples/basic/cacheModel/cache_replc_rr.m</cite>)</p>
+<p>Cache model with round-robin replacement policy.</p>
+<p><strong>Routing-Based Cache</strong> (<cite>examples/basic/cacheModel/cache_replc_routing.m</cite>)</p>
+<p>Cache model with routing-based replacement.</p>
+<p><strong>Replacement Policy Comparison</strong> (<cite>examples/basic/cacheModel/cache_compare_replc.m</cite>)</p>
+<p>Comparison of different cache replacement policies.</p>
+</section>
+<section id="layered-queueing-networks">
+<h3>Layered Queueing Networks<a class="headerlink" href="#layered-queueing-networks" title="Link to this heading"></a></h3>
+<p><strong>Basic LQN</strong> (<cite>examples/basic/layeredModel/lqn_basic.m</cite>)</p>
+<p>Basic layered queueing network model.</p>
+<p><strong>Serial LQN</strong> (<cite>examples/basic/layeredModel/lqn_serial.m</cite>)</p>
+<p>Serial arrangement of layered stochastic services.</p>
+<p><strong>Two Tasks</strong> (<cite>examples/basic/layeredModel/lqn_twotasks.m</cite>)</p>
+<p>Layered model with two interacting tasks.</p>
+<p><strong>Setup and Delay-Off</strong> (<cite>examples/basic/layeredModel/lqn_setup.m</cite>)</p>
+<p>Layered model whose servers switch off when idle and pay a setup time on reactivation.</p>
+<p><strong>BPMN Workflow</strong> (<cite>examples/basic/layeredModel/lqn_bpmn.m</cite>)</p>
+<p>BPMN workflow modeled as layered queueing network.</p>
+<p><strong>Multi-Solver LQN</strong> (<cite>examples/basic/layeredModel/lqn_multi_solvers.m</cite>)</p>
+<p>Layered model solved with multiple solvers.</p>
+<p><strong>Workflow Example</strong> (<cite>examples/basic/layeredModel/lqn_workflows.m</cite>)</p>
+<p>Complex workflow modeled with layered networks.</p>
+<p><strong>OFBiz Example</strong> (<cite>examples/basic/layeredModel/lqn_ofbiz.m</cite>)</p>
+<p>Real-world OFBiz application modeled as LQN.</p>
+</section>
+<section id="stochastic-petri-nets">
+<h3>Stochastic Petri Nets<a class="headerlink" href="#stochastic-petri-nets" title="Link to this heading"></a></h3>
+<p><strong>Basic Open SPN</strong> (<cite>examples/basic/stochPetriNet/spn_basic_open.m</cite>)</p>
+<p>Open stochastic Petri net model.</p>
+<p><strong>Basic Closed SPN</strong> (<cite>examples/basic/stochPetriNet/spn_basic_closed.m</cite>)</p>
+<p>Closed stochastic Petri net model.</p>
+<p><strong>Two Places Closed</strong> (<cite>examples/basic/stochPetriNet/spn_closed_twoplaces.m</cite>)</p>
+<p>Closed SPN with two places.</p>
+<p><strong>Four Places Closed</strong> (<cite>examples/basic/stochPetriNet/spn_closed_fourplaces.m</cite>)</p>
+<p>Closed SPN with four places.</p>
+<p><strong>Seven Places Open</strong> (<cite>examples/basic/stochPetriNet/spn_open_sevenplaces.m</cite>)</p>
+<p>Open SPN with seven places.</p>
+<p><strong>Two Modes</strong> (<cite>examples/basic/stochPetriNet/spn_twomodes.m</cite>)</p>
+<p>SPN with two operational modes.</p>
+<p><strong>Four Modes</strong> (<cite>examples/basic/stochPetriNet/spn_fourmodes.m</cite>)</p>
+<p>SPN with four operational modes.</p>
+<p><strong>Inhibiting Arcs</strong> (<cite>examples/basic/stochPetriNet/spn_inhibiting.m</cite>)</p>
+<p>SPN with inhibiting arc constraints.</p>
+</section>
+</section>
+<section id="advanced-examples">
+<h2>Advanced Examples<a class="headerlink" href="#advanced-examples" title="Link to this heading"></a></h2>
+<section id="state-probabilities">
+<h3>State Probabilities<a class="headerlink" href="#state-probabilities" title="Link to this heading"></a></h3>
+<p><strong>Aggregated State Probabilities</strong> (<cite>examples/advanced/stateProbabilities/statepr_aggr.m</cite>)</p>
+<p>Computing aggregated state probabilities for network analysis.</p>
+<p><strong>Large Model Aggregation</strong> (<cite>examples/advanced/stateProbabilities/statepr_aggr_large.m</cite>)</p>
+<p>Aggregated state probabilities for large-scale models.</p>
+<p><strong>System Aggregation</strong> (<cite>examples/advanced/stateProbabilities/statepr_sys_aggr.m</cite>)</p>
+<p>System-level aggregated state probability analysis.</p>
+<p><strong>Large System Aggregation</strong> (<cite>examples/advanced/stateProbabilities/statepr_sys_aggr_large.m</cite>)</p>
+<p>System aggregation for large-scale network models.</p>
+<p><strong>All Probabilities FCFS</strong> (<cite>examples/advanced/stateProbabilities/statepr_allprobs_fcfs.m</cite>)</p>
+<p>Complete state probability enumeration for FCFS scheduling.</p>
+<p><strong>All Probabilities PS</strong> (<cite>examples/advanced/stateProbabilities/statepr_allprobs_ps.m</cite>)</p>
+<p>Complete state probability enumeration for processor sharing.</p>
+</section>
+<section id="state-dependent-routing">
+<h3>State-Dependent Routing<a class="headerlink" href="#state-dependent-routing" title="Link to this heading"></a></h3>
+<p><strong>Open State-Dependent Routing</strong> (<cite>examples/advanced/stateDepRouting/sdroute_open.m</cite>)</p>
+<p>Open network with routing decisions based on system state.</p>
+<p><strong>Closed State-Dependent Routing</strong> (<cite>examples/advanced/stateDepRouting/sdroute_closed.m</cite>)</p>
+<p>Closed network with state-dependent routing policies.</p>
+<p><strong>Two-Class State-Dependent</strong> (<cite>examples/advanced/stateDepRouting/sdroute_twoclasses_closed.m</cite>)</p>
+<p>Two-class closed network with state-dependent routing.</p>
+</section>
+<section id="initial-state-specification">
+<h3>Initial State Specification<a class="headerlink" href="#initial-state-specification" title="Link to this heading"></a></h3>
+<p><strong>FCFS Exponential Init</strong> (<cite>examples/advanced/initState/init_state_fcfs_exp.m</cite>)</p>
+<p>FCFS network with exponential service and specified initial state.</p>
+<p><strong>FCFS Non-Exponential Init</strong> (<cite>examples/advanced/initState/init_state_fcfs_nonexp.m</cite>)</p>
+<p>FCFS network with non-exponential service and initial state.</p>
+<p><strong>PS Initial State</strong> (<cite>examples/advanced/initState/init_state_ps.m</cite>)</p>
+<p>Processor sharing network with specified initial state.</p>
+</section>
+<section id="load-dependent-services">
+<h3>Load-Dependent Services<a class="headerlink" href="#load-dependent-services" title="Link to this heading"></a></h3>
+<p><strong>Multi-Server PS</strong> (<cite>examples/advanced/loadDependent/ld_multiserver_ps.m</cite>)</p>
+<p>Multi-server processor sharing with load-dependent rates.</p>
+<p><strong>Multi-Server PS Two-Class</strong> (<cite>examples/advanced/loadDependent/ld_multiserver_ps_twoclasses.m</cite>)</p>
+<p>Two-class multi-server PS with load dependence.</p>
+<p><strong>Multi-Server FCFS</strong> (<cite>examples/advanced/loadDependent/ld_multiserver_fcfs.m</cite>)</p>
+<p>Multi-server FCFS with load-dependent service rates.</p>
+<p><strong>Class Dependence</strong> (<cite>examples/advanced/loadDependent/ld_class_dependence.m</cite>)</p>
+<p>Load dependence based on specific job classes.</p>
+</section>
+<section id="random-environment-models">
+<h3>Random Environment Models<a class="headerlink" href="#random-environment-models" title="Link to this heading"></a></h3>
+<p><strong>Two-Stage Repairmen</strong> (<cite>examples/advanced/randomEnv/renv_twostages_repairmen.m</cite>)</p>
+<p>Two-stage random environment with repairmen model.</p>
+<p><strong>Three-Stage Repairmen</strong> (<cite>examples/advanced/randomEnv/renv_threestages_repairmen.m</cite>)</p>
+<p>Three-stage random environment with repairmen model.</p>
+<p><strong>Four-Stage Repairmen</strong> (<cite>examples/advanced/randomEnv/renv_fourstages_repairmen.m</cite>)</p>
+<p>Four-stage random environment with repairmen model.</p>
+</section>
+<section id="switchover-times">
+<h3>Switchover Times<a class="headerlink" href="#switchover-times" title="Link to this heading"></a></h3>
+<p><strong>Basic Switchover</strong> (<cite>examples/advanced/switchoverTimes/switchover_basic.m</cite>)</p>
+<p>Queueing model with switchover times between service modes.</p>
+</section>
+<section id="reward-models">
+<h3>Reward Models<a class="headerlink" href="#reward-models" title="Link to this heading"></a></h3>
+<p><strong>Reward-Based CTMC Analysis</strong> (<cite>examples/advanced/rewardModel/rewardModel_mm1k.m</cite>)</p>
+<p>Demonstrates custom reward functions for CTMC analysis using setReward, getReward, and getAvgReward methods.</p>
+</section>
+<section id="layered-cache-queueing-models">
+<h3>Layered Cache-Queueing Models<a class="headerlink" href="#layered-cache-queueing-models" title="Link to this heading"></a></h3>
+<p><strong>Single Host</strong> (<cite>examples/advanced/layeredCQ/lcq_singlehost.m</cite>)</p>
+<p>Layered cache-queueing model with single host.</p>
+<p><strong>Three Hosts</strong> (<cite>examples/advanced/layeredCQ/lcq_threehosts.m</cite>)</p>
+<p>Layered cache-queueing model with three hosts.</p>
+</section>
+</section>
+<section id="getting-started">
+<h2>Getting Started<a class="headerlink" href="#getting-started" title="Link to this heading"></a></h2>
+<p>For new users, we recommend starting with these examples in order:</p>
+<ol class="arabic simple">
+<li><p><strong>Basic M/M/1</strong> - <cite>examples/gallery/gallery_mm1.m</cite></p></li>
+<li><p><strong>Open Network</strong> - <cite>examples/basic/openQN/oqn_basic.m</cite></p></li>
+<li><p><strong>Closed Network</strong> - <cite>examples/basic/closedQN/cqn_twoqueues_multi.m</cite></p></li>
+<li><p><strong>Mixed Network</strong> - <cite>examples/basic/mixedQN/mqn_basic.m</cite></p></li>
+</ol>
+</section>
+<section id="example-code-pattern">
+<h2>Example Code Pattern<a class="headerlink" href="#example-code-pattern" title="Link to this heading"></a></h2>
+<p>Most examples follow this general pattern:</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Create model</span>
+<span class="n">model</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Network</span><span class="p">(</span><span class="s">'MyModel'</span><span class="p">);</span>
+
+<span class="c">% Define nodes</span>
+<span class="n">source</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Source</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Source'</span><span class="p">);</span>
+<span class="n">queue</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Queue</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Queue'</span><span class="p">,</span><span class="w"> </span><span class="n">SchedStrategy</span><span class="p">.</span><span class="n">FCFS</span><span class="p">);</span>
+<span class="n">sink</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Sink</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Sink'</span><span class="p">);</span>
+
+<span class="c">% Define job classes and service processes</span>
+<span class="n">jobclass</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">OpenClass</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Jobs'</span><span class="p">);</span>
+<span class="n">source</span><span class="p">.</span><span class="n">setArrival</span><span class="p">(</span><span class="n">jobclass</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">1.0</span><span class="p">));</span>
+<span class="n">queue</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">jobclass</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">2.0</span><span class="p">));</span>
+
+<span class="c">% Define routing</span>
+<span class="n">P</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">initRoutingMatrix</span><span class="p">();</span>
+<span class="n">P</span><span class="p">{</span><span class="n">jobclass</span><span class="p">}(</span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">queue</span><span class="p">)</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">;</span>
+<span class="n">P</span><span class="p">{</span><span class="n">jobclass</span><span class="p">}(</span><span class="n">queue</span><span class="p">,</span><span class="w"> </span><span class="n">sink</span><span class="p">)</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">;</span>
+<span class="n">model</span><span class="p">.</span><span class="n">link</span><span class="p">(</span><span class="n">P</span><span class="p">);</span>
+
+<span class="c">% Solve with preferred solver</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+<span class="nb">disp</span><span class="p">(</span><span class="n">avgTable</span><span class="p">);</span>
+</pre></div>
+</div>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solver_reference.html" class="btn btn-neutral float-left" title="Solver Reference" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="core_reference.html" class="btn btn-neutral float-right" title="Core Modules" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

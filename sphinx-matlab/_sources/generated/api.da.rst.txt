@@ -1,0 +1,7 @@
+api.da
+======
+
+.. mat:automodule:: api.da
+   :members:
+   :undoc-members:
+   :show-inheritance:

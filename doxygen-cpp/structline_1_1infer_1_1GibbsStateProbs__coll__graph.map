@@ -1,0 +1,13 @@
+<map id="line::infer::GibbsStateProbs&lt; T &gt;" name="line::infer::GibbsStateProbs&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The empirical state distribution built from the traces." alt="" coords="52,293,289,319"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="5,197,160,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,231,162,291,158,295,101,235"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="15,101,150,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="85,141,85,197,80,197,80,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="184,197,333,223"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="240,235,183,295,180,291,237,231"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="194,101,323,127"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="261,141,261,197,256,197,256,141"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="239,5,278,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="261,45,261,101,256,101,256,45"/>
+</map>

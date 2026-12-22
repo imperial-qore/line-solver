@@ -1,0 +1,9 @@
+<map id="line::perm::PermSpmResult" name="line::perm::PermSpmResult">
+<area shape="rect" id="Node000001" title="Outcome of the saddle&#45;point expansion: the estimate and what produced it." alt="" coords="5,293,205,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="23,197,188,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="108,237,108,293,103,293,103,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="41,101,170,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="108,141,108,197,103,197,103,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="86,5,125,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="108,45,108,101,103,101,103,45"/>
+</map>

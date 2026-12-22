@@ -1,0 +1,7 @@
+<map id="line::qsys::Mm1TandemLindleyResult&lt; T &gt;" name="line::qsys::Mm1TandemLindleyResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Mirrors the struct MATLAB returns from qsys_mm1_tandem_lindley." alt="" coords="5,191,228,231"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="73,95,160,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="119,134,119,190,114,190,114,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="47,5,186,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="119,59,119,94,114,94,114,59"/>
+</map>

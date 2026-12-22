@@ -1,0 +1,9 @@
+<map id="line::lqn::BoolGraph" name="line::lqn::BoolGraph">
+<area shape="rect" id="Node000001" title="A boolean sparse relation over element indices, e.g." alt="" coords="17,328,168,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,180,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="95,271,95,328,90,328,90,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="28,101,157,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="95,141,95,217,90,217,90,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="73,5,112,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="95,45,95,101,90,101,90,45"/>
+</map>

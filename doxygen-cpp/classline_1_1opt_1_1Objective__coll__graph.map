@@ -1,0 +1,14 @@
+<map id="line::opt::Objective" name="line::opt::Objective">
+<area shape="rect" id="Node000001" title=" " alt="" coords="121,392,266,417"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="90,296,297,321"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="196,335,196,392,191,392,191,335"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,200,221,225"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="134,234,185,294,181,298,130,238"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="55,101,212,127"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="110,138,101,152,99,164,100,176,109,199,104,201,95,177,93,163,96,150,105,135"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="186,5,225,31"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="190,43,144,103,140,99,186,40"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="215,151,345,176"/>
+<area shape="poly" id="edge6_Node000006_Node000005" title=" " alt="" coords="220,42,276,149,272,152,215,44"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="277,190,264,231,241,274,214,298,211,294,237,270,259,229,272,189"/>
+</map>

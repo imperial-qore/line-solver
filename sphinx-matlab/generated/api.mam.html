@@ -1,0 +1,1827 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.mam &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.mapqn" href="api.mapqn.html" />
+    <link rel="prev" title="api.lti" href="api.lti.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.mam</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.mam.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.lti.html" class="btn btn-neutral float-left" title="api.lti" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.mapqn.html" class="btn btn-neutral float-right" title="api.mapqn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-mam">
+<h1>api.mam<a class="headerlink" href="#api-mam" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.mam">
+<dt class="sig sig-object mat" id="qbd_setupdelayoff_mmk">
+<span class="sig-name descname"><span class="pre">qbd_setupdelayoff_mmk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">alpharate</span></em>, <em class="sig-param"><span class="pre">alphascv</span></em>, <em class="sig-param"><span class="pre">betarate</span></em>, <em class="sig-param"><span class="pre">betascv</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_setupdelayoff_mmk" title="Link to this definition"></a></dt>
+<dd><p>Mean number present and throughput of an M/M/k with setup and delayed-off servers</p>
+<p>The M/M/k/setup/delayedoff model of Gandhi, Harchol-Balter and Adan (Performance Evaluation 67(11), 2010), solved exactly as a finite CTMC over its REACHABLE states, under the admission rules of the LDES engine (Solver_ssj_ln.admitWithSetup), which are what a SetupTask means:</p>
+<ul class="simple">
+<li><p>an arrival takes an ACTIVE idle server if one exists, else one still counting down its delay-off (the countdown is cancelled and it pays nothing), else it queues and wakes ONE off server, if any is off; - a server that completes takes the head of the queue, or starts its delay-off when the queue is empty, and powers off when that expires; - a setup is never cancelled: a server finishing it takes the head of the queue, or stays ACTIVE and idle with no countdown when the queue is empty.</p></li>
+</ul>
+<p>A state is (queued, busy, active-idle, setup phase counts, delay-off phase counts), the remaining servers being off. Both phases are taken in canonical Coxian form, entered at phase 1 for every SCV; servers in a phase are exchangeable, so an arrival that catches a delay-off server catches one in phase j with probability proportional to the count there, which is exact whenever the delay-off is exponential. With k = 1 the chain is the one qbd_setupdelayoff_closed solves.</p>
+<p>With N finite the population is closed and ARV is the complementary delay Z, so lambda(n) = (N-n)/Z. With N = Inf ARV is the Poisson rate and the level is truncated where the probability of the top level falls below GlobalConstants.Zero, doubling the truncation until it does; the queue must then be stable, arv &lt; k*mu.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>k</strong> – Number of servers</p></li>
+<li><p><strong>N</strong> – Closed population, or Inf for an open queue</p></li>
+<li><p><strong>arv</strong> – Complementary delay Z when N is finite, arrival rate when it is not</p></li>
+<li><p><strong>mu</strong> – Service rate of one server</p></li>
+<li><p><strong>alpharate</strong> – Rate of the setup phase</p></li>
+<li><p><strong>alphascv</strong> – Squared coefficient of variation of the setup phase</p></li>
+<li><p><strong>betarate</strong> – Rate of the delay-off phase</p></li>
+<li><p><strong>betascv</strong> – Squared coefficient of variation of the delay-off phase</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – Mean number at the station: queued, waiting for a setup or in service
+XN: Throughput of the station</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">XN</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_setupdelayoff_mmk</span><span class="p">(</span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">N</span><span class="p">,</span><span class="w"> </span><span class="n">arv</span><span class="p">,</span><span class="w"> </span><span class="n">mu</span><span class="p">,</span><span class="w"> </span><span class="n">alpharate</span><span class="p">,</span><span class="w"> </span><span class="n">alphascv</span><span class="p">,</span><span class="w"> </span><span class="n">betarate</span><span class="p">,</span><span class="w"> </span><span class="n">betascv</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_setupdelayoff">
+<span class="sig-name descname"><span class="pre">qbd_setupdelayoff</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">alpharate</span></em>, <em class="sig-param"><span class="pre">alphascv</span></em>, <em class="sig-param"><span class="pre">betarate</span></em>, <em class="sig-param"><span class="pre">betascv</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_setupdelayoff" title="Link to this definition"></a></dt>
+<dd><p>Analyzes queue length for system with setup and turn-off phases</p>
+<p>Performs queue-length analysis for a queueing system with setup delay and turn-off periods using QBD methods.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – Arrival rate</p></li>
+<li><p><strong>mu</strong> – Service rate</p></li>
+<li><p><strong>alpharate</strong> – Rate of setup delay phase</p></li>
+<li><p><strong>alphascv</strong> – Squared coefficient of variation for setup delay</p></li>
+<li><p><strong>betarate</strong> – Rate of turn-off phase</p></li>
+<li><p><strong>betascv</strong> – Squared coefficient of variation for turn-off period</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – Average queue length</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">QN</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_setupdelayoff</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">mu</span><span class="p">,</span><span class="w"> </span><span class="n">alpharate</span><span class="p">,</span><span class="w"> </span><span class="n">alphascv</span><span class="p">,</span><span class="w"> </span><span class="n">betarate</span><span class="p">,</span><span class="w"> </span><span class="n">betascv</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_setupdelayoff_closed">
+<span class="sig-name descname"><span class="pre">qbd_setupdelayoff_closed</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">Z</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">alpharate</span></em>, <em class="sig-param"><span class="pre">alphascv</span></em>, <em class="sig-param"><span class="pre">betarate</span></em>, <em class="sig-param"><span class="pre">betascv</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_setupdelayoff_closed" title="Link to this definition"></a></dt>
+<dd><p>Mean queue length and throughput of a CLOSED setup/delay-off queue</p>
+<p>The closed twin of qbd_setupdelayoff. The population N is finite and Z is the complementary delay, the mean time a customer spends away from this station, so the arrival rate is state dependent, lambda(n) = (N-n)/Z, and the level index is bounded by N. That makes the chain a LEVEL-DEPENDENT QBD over finitely many levels, i.e. a finite CTMC, and it is solved exactly rather than by a matrix-geometric tail.</p>
+<p>THE SEMANTICS ARE THE SIMULATOR’S, not the mean-value shortcut’s. When the queue empties the server begins a delay-off period; an arrival DURING it finds the server still warm and resumes without setup (Solver_ssj’s cancelDelayoff), and only an arrival after the delay-off has expired pays the setup. That is an M/M/1 with setup time AND close-down time. The per-instance cold-start race p_cold*E[setup] + S this replaces raced the delay-off against the per-instance idle time and carried NO queueing term, so it described a serverless instance pool rather than a single-server vacation queue and left the reported response time byte-identical across a tenfold change in the setup mean.</p>
+<p>The phase index is overloaded by level, exactly as in the open twin: at level 0 phase 1 is the OFF server and the rest are the delay-off; above level 0 the phases are the setup and the last one is the busy server. Both phases are taken in CANONICAL COXIAN form because an arrival to an off server has to enter the setup at phase 1, which is what that form guarantees for every SCV.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>N</strong> – Population of the closed chain</p></li>
+<li><p><strong>Z</strong> – Complementary delay, the mean time a customer spends away</p></li>
+<li><p><strong>mu</strong> – Service rate of the station</p></li>
+<li><p><strong>alpharate</strong> – Rate of the setup phase</p></li>
+<li><p><strong>alphascv</strong> – Squared coefficient of variation of the setup phase</p></li>
+<li><p><strong>betarate</strong> – Rate of the delay-off phase</p></li>
+<li><p><strong>betascv</strong> – Squared coefficient of variation of the delay-off phase</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – Mean number of jobs at the station
+XN: Throughput of the station</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">XN</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_setupdelayoff_closed</span><span class="p">(</span><span class="n">N</span><span class="p">,</span><span class="w"> </span><span class="n">Z</span><span class="p">,</span><span class="w"> </span><span class="n">mu</span><span class="p">,</span><span class="w"> </span><span class="n">alpharate</span><span class="p">,</span><span class="w"> </span><span class="n">alphascv</span><span class="p">,</span><span class="w"> </span><span class="n">betarate</span><span class="p">,</span><span class="w"> </span><span class="n">betascv</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_raprap1">
+<span class="sig-name descname"><span class="pre">qbd_raprap1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">RAPa</span></em>, <em class="sig-param"><span class="pre">RAPs</span></em>, <em class="sig-param"><span class="pre">util</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_raprap1" title="Link to this definition"></a></dt>
+<dd><p>Analyzes RAP/RAP/1 queue using Quasi-Birth-Death process</p>
+<p>Solves a RAP/RAP/1 queue (Rational Arrival Process) using QBD methods, computing throughput, queue length, utilization, and other performance metrics.</p>
+<p>The two RAPs are INDEPENDENT of each other, so the QBD phase space is the product of the two phase spaces and the blocks factor as Kronecker products. This function is the thin product-space wrapper; the analysis itself is the block-level core qbd_rap.m, which solves an arbitrary QBD with RAP components. A model whose arrival process and sequence of service times share a phase space, and are therefore cross-correlated, has no such product structure and must call qbd_rap directly.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>RAPa</strong> – Arrival process (RAP)</p></li>
+<li><p><strong>RAPs</strong> – Service process (RAP)</p></li>
+<li><p><strong>util</strong> – (Optional) Target utilization to scale service rate</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>XN</em> – System throughput
+QN: Mean queue length
+UN: Utilization
+pqueue: Queue length distribution
+R: Rate matrix R
+eta: Caudal characteristic
+G: Rate matrix G
+B: Backward transition block
+L: Local transition block
+F: Forward transition block</p>
+</dd>
+</dl>
+<p class="rubric">References</p>
+<p>N. G. Bean and B. F. Nielsen, “Quasi-Birth-and-Death Processes with
+Rational Arrival Process Components”, Stochastic Models, 26(3), 2010,
+pp. 309-334. The analysis rests on the prediction-process interpretation
+of a RAP due to Asmussen and Bladt, which is what allows a QBD argument
+to be carried over to matrices that are not nonnegative. The same
+prediction process underlies the conditional-vector RAP sampler in
+rap_sample.m.</p>
+<dl class="simple">
+<dt>Phase ordering:</dt><dd><p>The QBD phase is the pair (arrival phase, service phase) laid out with
+the ARRIVAL phase major and the service phase minor, i.e. the phase index
+is (a-1)*ns + s. That is the ordering produced by kron(RAPa, eye(ns)) and
+kron(eye(na), RAPs), and pqueue is indexed by it downstream in
+solver_mam_basic, so the two Kronecker factors must not be swapped.</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">XN</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_raprap1</span><span class="p">(</span><span class="n">RAPa</span><span class="p">,</span><span class="w"> </span><span class="n">RAPs</span><span class="p">)</span>
+<span class="p">[</span><span class="n">XN</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_raprap1</span><span class="p">(</span><span class="n">RAPa</span><span class="p">,</span><span class="w"> </span><span class="n">RAPs</span><span class="p">,</span><span class="w"> </span><span class="n">util</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[XN,QN,UN,PQUEUE,R,ETA]=QBD_RAPRAP1(RAPA,RAPS,UTIL)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_rap">
+<span class="sig-name descname"><span class="pre">qbd_rap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A0</span></em>, <em class="sig-param"><span class="pre">A1</span></em>, <em class="sig-param"><span class="pre">A2</span></em>, <em class="sig-param"><span class="pre">B0</span></em>, <em class="sig-param"><span class="pre">B1</span></em>, <em class="sig-param"><span class="pre">numLevels</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_rap" title="Link to this definition"></a></dt>
+<dd><p>Equilibrium analysis of a Quasi-Birth-and-Death process with Rational Arrival Process (RAP) components</p>
+<p>The process is specified directly by its level-independent blocks (A0,A1,A2) and its boundary blocks (B0,B1), where A0 drives level increases, A2 drives level decreases and A1 the within-level evolution. Unlike a Markovian QBD the blocks need not be nonnegative: they are only required to be conservative, (A0+A1+A2)*e = 0, and to define a genuine RAP through the prediction-process interpretation. This makes qbd_rap strictly more general than qbd_raprap1, which builds a product-space QBD from two INDEPENDENT RAPs; here the arrival process and the sequence of service times may be driven from a shared phase space and therefore be cross-correlated.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>A0</strong> – Level-up block (m x m)</p></li>
+<li><p><strong>A1</strong> – Local block (m x m)</p></li>
+<li><p><strong>A2</strong> – Level-down block (m x m)</p></li>
+<li><p><strong>B0</strong> – (Optional) boundary level-up block, default A0</p></li>
+<li><p><strong>B1</strong> – (Optional) boundary local block, default A1</p></li>
+<li><p><strong>numLevels</strong> – (Optional) highest level reported, default 20</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>levelProb</em> – Row vector of marginal level probabilities, levels 0..numLevels
+QN: Mean queue length (exact, pi0*R*inv(I-R)^2*e)
+R: Rate matrix R
+G: Matrix G solving A0*G^2 + A1*G + A2 = 0
+U: Matrix U = A1 + A0*G
+spr: Spectral radius Sp(R)
+pqueue: (numLevels+1) x m matrix of the vectors pi_n
+pi0: Level-0 vector pi_0, the boundary vector of Theorem 7</p>
+</dd>
+</dl>
+<p class="rubric">References</p>
+<p>N. G. Bean and B. F. Nielsen, “Quasi-Birth-and-Death Processes with
+Rational Arrival Process Components”, Stochastic Models, 26(3), 2010,
+pp. 309-334 (DTU technical report IMM-2007-20). The equilibrium
+construction below is their Theorem 7 and the stability test is their
+Corollary 8. The argument rests on the prediction-process interpretation
+of a RAP due to Asmussen and Bladt, which is what allows a QBD argument
+to be carried over to matrices that are not nonnegative; the same
+prediction process underlies the conditional-vector RAP sampler in
+rap_sample.m.</p>
+<dl>
+<dt>Algorithm (Theorem 7):</dt><dd><ol class="arabic simple">
+<li><p>Solve A0*G^2 + A1*G + A2 = 0 for G.</p></li>
+<li><p>U = A1 + A0*G.</p></li>
+<li><p>R = A0*inv(-U).</p></li>
+<li><p>Find the row vector pihat0 with pihat0*(B1 + R*A2) = 0, pihat0*e = 1.</p></li>
+<li><p>pi0 = K*pihat0 with K chosen so that pi0*inv(I-R)*e = 1.</p></li>
+</ol>
+<p>6. pi_n = pi0*R^n, and the marginal level probability is pi_n*e.
+The process is positive recurrent iff Sp(R) &lt; 1 and step 4 has a solution.</p>
+</dd>
+<dt>Computation of G:</dt><dd><p>The blocks are not nonnegative, so the probabilistic iterations used for
+Markovian QBDs (logarithmic reduction, cyclic reduction) carry no
+convergence guarantee here, and the paper explicitly leaves the general
+case open (“The issue of justifying algorithms for the evaluation of the
+matrix G for such processes has not been undertaken”, Section 6). Two
+paths are therefore taken:
+- If A2 has rank one, A2 = u*v, then G = e*v/(v*e) solves the equation</p>
+<blockquote>
+<div><p>exactly. This is immediate from conservativity: G is idempotent and
+(A0+A1)*e = -A2*e = -u*(v*e), so (A0+A1)*e*v/(v*e) = -u*v = -A2. This
+is the case covered by the paper’s example, and the residual is checked.</p>
+</div></blockquote>
+<ul class="simple">
+<li><p>Otherwise the quadratic matrix equation is solved numerically by
+natural functional iteration G &lt;- inv(-A1)*(A2 + A0*G^2) used as a warm
+start, followed by Newton’s method on the Sylvester-form Jacobian,
+(A0*G+A1)*H + A0*H*G = -(A0*G^2 + A1*G + A2), solved through its
+Kronecker expansion. If the residual does not reach roundoff level, or
+the iterate does not satisfy the stochastic-analogue constraint G*e = e,
+an error is raised rather than returning an unconverged G.</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">levelProb</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">,</span><span class="w"> </span><span class="n">spr</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rap</span><span class="p">(</span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">A2</span><span class="p">)</span>
+<span class="p">[</span><span class="n">levelProb</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">,</span><span class="w"> </span><span class="n">spr</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rap</span><span class="p">(</span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">A2</span><span class="p">,</span><span class="w"> </span><span class="n">B0</span><span class="p">,</span><span class="w"> </span><span class="n">B1</span><span class="p">)</span>
+<span class="p">[</span><span class="n">levelProb</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">,</span><span class="w"> </span><span class="n">spr</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rap</span><span class="p">(</span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">A2</span><span class="p">,</span><span class="w"> </span><span class="n">B0</span><span class="p">,</span><span class="w"> </span><span class="n">B1</span><span class="p">,</span><span class="w"> </span><span class="n">numLevels</span><span class="p">)</span>
+
+<span class="n">This</span><span class="w"> </span><span class="s">is</span><span class="w"> </span><span class="s">the</span><span class="w"> </span><span class="s">block-level</span><span class="w"> </span><span class="s">core</span><span class="w"> </span><span class="s">of</span><span class="w"> </span><span class="s">the</span><span class="w"> </span><span class="s">RAP</span><span class="w"> </span><span class="s">QBD</span><span class="w"> </span><span class="s">family.</span><span class="w"> </span><span class="s">qbd_raprap1</span><span class="w"> </span><span class="s">is</span><span class="w"> </span><span class="s">the</span>
+<span class="n">thin</span><span class="w"> </span><span class="s">wrapper</span><span class="w"> </span><span class="s">over</span><span class="w"> </span><span class="s">it</span><span class="w"> </span><span class="s">that</span><span class="w"> </span><span class="s">builds</span><span class="w"> </span><span class="s">the</span><span class="w"> </span><span class="s">product-space</span><span class="w"> </span><span class="s">blocks</span><span class="w"> </span><span class="s">of</span><span class="w"> </span><span class="s">two</span>
+<span class="n">INDEPENDENT</span><span class="w"> </span><span class="s">RAPs</span><span class="p">;</span><span class="w"> </span><span class="n">callers</span><span class="w"> </span><span class="s">with</span><span class="w"> </span><span class="s">a</span><span class="w"> </span><span class="s">coupled</span><span class="w"> </span><span class="s">model,</span><span class="w"> </span><span class="s">in</span><span class="w"> </span><span class="s">which</span><span class="w"> </span><span class="s">arrivals</span><span class="w"> </span><span class="s">and</span>
+<span class="n">services</span><span class="w"> </span><span class="s">share</span><span class="w"> </span><span class="s">a</span><span class="w"> </span><span class="s">phase</span><span class="w"> </span><span class="s">space,</span><span class="w"> </span><span class="s">must</span><span class="w"> </span><span class="s">call</span><span class="w"> </span><span class="s">qbd_rap</span><span class="w"> </span><span class="s">directly</span><span class="w"> </span><span class="s">because</span><span class="w"> </span><span class="s">no</span>
+<span class="n">product</span><span class="w"> </span><span class="s">form</span><span class="w"> </span><span class="s">exists</span><span class="w"> </span><span class="s">to</span><span class="w"> </span><span class="s">factor</span><span class="w"> </span><span class="s">out.</span>
+</pre></div>
+</div>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">g</span><span class="w">  </span><span class="p">=</span><span class="w"> </span><span class="mf">0.25</span><span class="p">;</span>
+<span class="n">A1</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="o">-</span><span class="mi">2</span><span class="o">/</span><span class="mi">3</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="mi">2</span><span class="o">/</span><span class="mi">3</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="p">];</span>
+<span class="n">Da</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="mi">14</span><span class="o">/</span><span class="mi">5</span><span class="w"> </span><span class="o">-</span><span class="mi">9</span><span class="o">/</span><span class="mi">10</span><span class="w"> </span><span class="o">-</span><span class="mi">9</span><span class="o">/</span><span class="mi">10</span><span class="p">;</span><span class="w"> </span><span class="mi">26</span><span class="o">/</span><span class="mi">15</span><span class="w"> </span><span class="o">-</span><span class="mi">8</span><span class="o">/</span><span class="mi">15</span><span class="w"> </span><span class="o">-</span><span class="mi">8</span><span class="o">/</span><span class="mi">15</span><span class="p">;</span><span class="w"> </span><span class="mi">58</span><span class="o">/</span><span class="mi">15</span><span class="w"> </span><span class="o">-</span><span class="mi">19</span><span class="o">/</span><span class="mi">15</span><span class="w"> </span><span class="o">-</span><span class="mi">19</span><span class="o">/</span><span class="mi">15</span><span class="p">];</span>
+<span class="n">Ds</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="mi">2</span><span class="o">/</span><span class="mi">3</span><span class="p">;</span><span class="w"> </span><span class="mi">4</span><span class="o">/</span><span class="mi">3</span><span class="p">]</span><span class="o">*</span><span class="p">[</span><span class="mi">3</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="p">];</span>
+<span class="p">[</span><span class="n">levelProb</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rap</span><span class="p">(</span><span class="n">g</span><span class="o">*</span><span class="n">Da</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="mi">1</span><span class="o">-</span><span class="n">g</span><span class="p">)</span><span class="o">*</span><span class="n">Ds</span><span class="p">,</span><span class="w"> </span><span class="n">g</span><span class="o">*</span><span class="n">Da</span><span class="p">,</span><span class="w"> </span><span class="n">g</span><span class="o">*</span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">);</span>
+<span class="c">% levelProb reproduces Table 1 of Bean and Nielsen (2010)</span>
+</pre></div>
+</div>
+<p>[LEVELPROB,QN,R,G,U,SPR,PQUEUE,PI0]=QBD_RAP(A0,A1,A2,B0,B1,NUMLEVELS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_mapmap1">
+<span class="sig-name descname"><span class="pre">qbd_mapmap1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">util</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_mapmap1" title="Link to this definition"></a></dt>
+<dd><p>Analyzes MAP/MAP/1 queue using Quasi-Birth-Death process</p>
+<p>Solves a MAP/MAP/1 queue using QBD (Quasi-Birth-Death) methods, computing throughput, queue length, utilization, and other performance metrics.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Arrival process (MAP)</p></li>
+<li><p><strong>MAPs</strong> – Service process (MAP)</p></li>
+<li><p><strong>util</strong> – (Optional) Target utilization to scale service rate</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>XN</em> – System throughput
+QN: Mean queue length
+UN: Utilization
+pqueue: Queue length distribution
+R: Rate matrix R
+eta: Caudal characteristic
+G: Rate matrix G
+A_1: Downward transition block
+A0: Local transition block
+A1: Upward transition block
+U: Matrix U
+MAPs: Scaled service process</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">XN</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">A_1</span><span class="p">,</span><span class="w"> </span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_mapmap1</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">)</span>
+<span class="p">[</span><span class="n">XN</span><span class="p">,</span><span class="w"> </span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">pqueue</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">A_1</span><span class="p">,</span><span class="w"> </span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_mapmap1</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">util</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[XN,QN,UN,PQUEUE,R,ETA]=QBD_MAPMAP1(MAPA,MAPS,UTIL)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_fundmat">
+<span class="sig-name descname"><span class="pre">qbd_fundmat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">F</span></em>, <em class="sig-param"><span class="pre">matrices</span></em>, <em class="sig-param"><span class="pre">precision</span></em>, <em class="sig-param"><span class="pre">maxNumIt</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_fundmat" title="Link to this definition"></a></dt>
+<dd><dl>
+<dt>QBD_FUNDMAT  Cyclic-reduction fundamental matrices G (and optionally R) of a QBD.</dt><dd><p>Operates directly on the raw level blocks (B,L,F) of a homogeneous QBD and
+supports complex-valued L (as required when L is shifted by -s*I in a
+Laplace-domain transient analysis). This differs from QBD_RG, which builds
+the blocks from MAP representations and is only exercised at real argument.</p>
+<p>VARARGOUT = QBD_FUNDMAT(B, L, F, MATRICES) returns the matrices named by
+the character codes in MATRICES (default ‘G’), in that order. Supported
+codes: ‘G’, ‘R’, ‘GR’, ‘RG’.</p>
+<p>The G matrix is obtained by cyclic reduction (Bini-Meini logarithmic
+reduction); R is recovered from G as R = Fm*(I-(Lm+Fm*G))^-1.</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_depproc_jointmom">
+<span class="sig-name descname"><span class="pre">qbd_depproc_jointmom</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">iset</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_depproc_jointmom" title="Link to this definition"></a></dt>
+<dd><p>Computes joint moments E[X_0^i * X_1^j] of consecutive inter-departure times</p>
+<p>Given arrival and service MAPs for a MAP/MAP/1 queue, this function computes joint moments of consecutive inter-departure times using the QBD structure. The initial vector is constructed from the stationary distribution at departure epochs via ETAQA.</p>
+<p>The departure SCV and lag-1 ACF can be obtained as: E1  = qbd_depproc_jointmom(MAPa, MAPs, [1,0])  % E[X] E2  = qbd_depproc_jointmom(MAPa, MAPs, [2,0])  % E[X^2] E11 = qbd_depproc_jointmom(MAPa, MAPs, [1,1])  % E[X_0*X_1] SCV = (E2 - E1^2) / E1^2 ACF = (E11 - E1^2) / (E2 - E1^2)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Arrival process in MAP format {D0, D1}</p></li>
+<li><p><strong>MAPs</strong> – Service process in MAP format {D0, D1}</p></li>
+<li><p><strong>iset</strong> – Matrix of moment orders [i1,j1; i2,j2; …] where each</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>JM</em> – Vector of joint moments, one per row of iset</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">JM</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_depproc_jointmom</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">iset</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_depproc_etaqa_ps">
+<span class="sig-name descname"><span class="pre">qbd_depproc_etaqa_ps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_depproc_etaqa_ps" title="Link to this definition"></a></dt>
+<dd><p>Builds a MAP approximation of the departure process for a MAP/MAP/1 PS queue</p>
+<p>Constructs a finite-state MAP {D0, D1} representation of the departure process from a MAP/MAP/1 queue with Processor Sharing (PS) discipline, using ETAQA truncation at QBD level n.</p>
+<p>Compared to the FCFS variant (qbd_depproc_etaqa), the PS discipline splits service completions at level j into a departure component B*(1/j) and an internal transition component B*(1-1/j), reflecting the rate-dependent sharing of the server among j jobs. The tail approximation at level n uses Bbar and Bhat matrices weighted by 1/n and (n-1)/n respectively.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Arrival process in MAP format {D0, D1}</p></li>
+<li><p><strong>MAPs</strong> – Service process in MAP format {D0, D1}</p></li>
+<li><p><strong>n</strong> – Truncation level (number of QBD levels to represent explicitly)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>D</em> – Departure process in MAP format {D0, D1}</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">D</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_depproc_etaqa_ps</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_depproc_etaqa">
+<span class="sig-name descname"><span class="pre">qbd_depproc_etaqa</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_depproc_etaqa" title="Link to this definition"></a></dt>
+<dd><p>Builds a MAP approximation of the departure process for a MAP/MAP/1 FCFS queue</p>
+<p>Constructs a finite-state MAP {D0, D1} representation of the departure process from a MAP/MAP/1 queue with FCFS discipline, using ETAQA truncation at QBD level n. The resulting MAP captures both the SCV (squared coefficient of variation) and autocorrelation structure of inter-departure times.</p>
+<p>The QBD process is formed with forward matrix F = kron(MAPa{2}, I_ns), local matrix L = krons(MAPa{1}, MAPs{1}), and backward matrix B = kron(I_na, MAPs{2}). Levels 0..n-1 are represented explicitly, and level n aggregates every level &gt;= n through the G matrix (ETAQA). The aggregation is exact in distribution, but the representation is signed (a RAP): the block B-F*G from level n to n-1 may hold negative entries, so a caller needing a nonnegative MAP must normalize it (map_normalize), which gives up the exactness.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Arrival process in MAP format {D0, D1}</p></li>
+<li><p><strong>MAPs</strong> – Service process in MAP format {D0, D1}</p></li>
+<li><p><strong>n</strong> – Truncation level (number of QBD levels to represent explicitly)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>D</em> – Departure process in MAP format {D0, D1}</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">D</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_depproc_etaqa</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_bmapbmap1">
+<span class="sig-name descname"><span class="pre">qbd_bmapbmap1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">pbatcha</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_bmapbmap1" title="Link to this definition"></a></dt>
+<dd><p>Constructs QBD blocks for batch arrival/service queue</p>
+<p>Computes the level transition blocks of a BMAP/MAP/1 queue: batch arrivals, and a MAP service process with single departures (A_1 uses D1s with no batch-size law, despite the name). A batch of size b raises the level by b, so the chain is of M/G/1 type, with one up-block per batch size.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Arrival process (MAP)</p></li>
+<li><p><strong>pbatcha</strong> – Probability distribution of batch sizes</p></li>
+<li><p><strong>MAPs</strong> – Service process (MAP)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>A0</em> – Local block D0a (+) D0s (no event)
+A_1: Downward block I (x) D1s (service completion)
+A1: Cell array, A1{b} = (D1a*pbatcha(b)) (x) I (batch of size b)
+B0: Level-zero local block kron(D0a, I), as in qbd_mapmap1 (equal to A0bar)
+B1: Cell array of level-zero up-blocks, equal to A1
+A0bar: kron(D0a, I), the level-zero block used by qbd_mapmap1</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">A0</span><span class="p">,</span><span class="w"> </span><span class="n">A_1</span><span class="p">,</span><span class="w"> </span><span class="n">A1</span><span class="p">,</span><span class="w"> </span><span class="n">B0</span><span class="p">,</span><span class="w"> </span><span class="n">B1</span><span class="p">,</span><span class="w"> </span><span class="n">A0bar</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_bmapbmap1</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">pbatcha</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_rg">
+<span class="sig-name descname"><span class="pre">qbd_rg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAPa</span></em>, <em class="sig-param"><span class="pre">MAPs</span></em>, <em class="sig-param"><span class="pre">util</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_rg" title="Link to this definition"></a></dt>
+<dd><p>Computes QBD transition matrices for MAP/MAP/1 queue</p>
+<p>Computes the QBD (Quasi-Birth-Death) matrices R and G along with transition blocks B, L, F for a MAP/MAP/1 queue.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAPa</strong> – Markovian Arrival Process for arrivals</p></li>
+<li><p><strong>MAPs</strong> – Markovian Arrival Process for service</p></li>
+<li><p><strong>util</strong> – (Optional) Target utilization for scaling service rate</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>R</em> – Rate matrix R (forward transitions)
+G: Rate matrix G (backward transitions)
+B: Backward transition matrix
+L: Local transition matrix
+F: Forward transition matrix
+U: Utilization</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rg</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">)</span>
+<span class="p">[</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">G</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">U</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_rg</span><span class="p">(</span><span class="n">MAPa</span><span class="p">,</span><span class="w"> </span><span class="n">MAPs</span><span class="p">,</span><span class="w"> </span><span class="n">util</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[XN,QN,UN,PQUEUE,R,ETA]=QBD_MAPMAP1(MAPA,MAPS,UTIL)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ldqbd_censor">
+<span class="sig-name descname"><span class="pre">ldqbd_censor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">phases</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ldqbd_censor" title="Link to this definition"></a></dt>
+<dd><p>Stationary distribution of connected LDQBDs by successive censoring</p>
+<p>Implements the successive censoring algorithm of Baer, Al Hanbali, Boucherie and van Ommeren (2022) for a finite continuous-time Markov chain whose state space is split into S sets, each of which is a level-dependent QBD (LDQBD) when observed on its own. Set s has levels 1..L_s and level l of set s has phases{s}(l) phases. States are ordered lexicographically by (set, level, phase), which is also the ordering of the rows and columns of Q and of the returned vector pi.</p>
+<p>Transitions between different sets are arbitrary. The algorithm eliminates (censors out) sets 1, 2, …, S-1 in turn:</p>
+<p>Q^{k+1}_{ij} = Q^k_{ij} + Q^k_{ik} (-Q^k_{kk})^{-1} Q^k_{kj},  i,j &gt; k</p>
+<p>then solves the remaining LDQBD Q^S with a level-reduction (Gaver) recursion, and expands back:</p>
+<p>pi_k = ( sum_{i&gt;k} pi_i Q^k_{ik} ) (-Q^k_{kk})^{-1}</p>
+<p>It is applicable exactly when every diagonal block Q^k_{kk}, after the earlier sets have been censored out, is still block tridiagonal by level (the paper’s Algorithm 2 checks this from transition types; here it is checked directly on Q^k_{kk}, whose update has no cancellation since it is a sum of nonnegative terms). If it is not, the function raises LINE:unsupported:Structure naming the set that lost the structure; the order of the sets matters (Remark 2 of the paper), so a different ordering of the sets may succeed.</p>
+<p>The inverses (-Q^k_{kk})^{-1} are never formed: each transient LDQBD is factored once by block-tridiagonal LU (block Thomas algorithm, no pivoting needed since every Schur complement is a nonsingular M-matrix) and the factorisation is reused for the censoring and expansion steps. Only the columns of Q^k_{k,B} and rows of Q^k_{B,k} that carry nonzero transitions enter the update.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> – Infinitesimal generator (dense or sparse), ordered by</p></li>
+<li><p><strong>phases</strong> – Cell array of S vectors; phases{s}(l) is the number of</p></li>
+<li><p><strong>options</strong> – Optional struct with field tol (default 1e-10): the</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pi</em> – Row vector, stationary distribution in the ordering of Q
+pi_cell: Cell array, pi_cell{s}{l} is the row vector of the</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#ldqbd" title="ldqbd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd()</span></code></a>, <a class="reference internal" href="#ldqbd_pi" title="ldqbd_pi"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd_pi()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">pi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_censor</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="w"> </span><span class="n">phases</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">pi</span><span class="p">,</span><span class="w"> </span><span class="n">pi_cell</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_censor</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="w"> </span><span class="n">phases</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>N. Baer, A. Al Hanbali, R. J. Boucherie, J. C. W. van Ommeren, “A
+successive censoring algorithm for a system of connected LDQBD-processes”,
+Annals of Operations Research 310:389-410, 2022.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ph_multisets">
+<span class="sig-name descname"><span class="pre">ph_multisets</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ph_multisets" title="Link to this definition"></a></dt>
+<dd><p>PH_MULTISETS Configurations of k identical servers over p service phases.</p>
+<p>M = PH_MULTISETS(P, K) returns the compositions of K into P nonnegative
+parts, one per row: M(r,i) is the number of the K busy servers sitting in
+phase i. There are NCHOOSEK(K+P-1, P-1) rows, the multiset count of Asmussen
+and Moller (2001): identical servers are exchangeable, so only the phase
+COUNTS carry information and the ordered space of size P^K collapses onto
+this one.</p>
+<p>The order is fixed and shared by every caller, so a configuration index means
+the same thing in each of them: the first part descends. K = 1 therefore
+yields the identity rows e_1 … e_p in phase order, which is what makes the
+c = 1 case of LDQBD_MPHC coincide with the plain phase indexing.</p>
+<p class="rubric">Examples</p>
+<p>ph_multisets(2, 0) -&gt; [0 0]
+ph_multisets(3, 1) -&gt; [1 0 0; 0 1 0; 0 0 1]
+ph_multisets(2, 2) -&gt; [2 0; 1 1; 0 2]</p>
+<p class="rubric">References</p>
+<p>S. Asmussen and J.R. Moller, “Calculation of the steady state waiting time
+distribution in GI/PH/c and MAP/PH/c queues”, Queueing Systems 37(1):9-29,
+2001.</p>
+<p>See also <a class="reference internal" href="#ldqbd_mphc" title="ldqbd_mphc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd_mphc()</span></code></a>, <a class="reference internal" href="api.qsys.html#qsys_mapphc" title="qsys_mapphc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">qsys_mapphc()</span></code></a></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_R">
+<span class="sig-name descname"><span class="pre">qbd_R</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">F</span></em>, <em class="sig-param"><span class="pre">iter_max</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_R" title="Link to this definition"></a></dt>
+<dd><p>Computes QBD rate matrix R via successive substitutions</p>
+<p>Computes the rate matrix R for a Quasi-Birth-Death (QBD) process using the successive substitutions method.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>B</strong> – Backward transition block A_(-1)</p></li>
+<li><p><strong>L</strong> – Local transition block A_0</p></li>
+<li><p><strong>F</strong> – Forward transition block A_1</p></li>
+<li><p><strong>iter_max</strong> – (Optional) Maximum iterations (default: 100000)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>R</em> – Rate matrix R</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_R</span><span class="p">(</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">)</span>
+<span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_R</span><span class="p">(</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">iter_max</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Successive substitutions method</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="qbd_R_logred">
+<span class="sig-name descname"><span class="pre">qbd_R_logred</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">F</span></em>, <em class="sig-param"><span class="pre">iter_max</span></em><span class="sig-paren">)</span><a class="headerlink" href="#qbd_R_logred" title="Link to this definition"></a></dt>
+<dd><p>Computes QBD rate matrix R via logarithmic reduction</p>
+<p>Computes the rate matrix R for a Quasi-Birth-Death (QBD) process using the logarithmic reduction method.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>B</strong> – Backward transition block A_(-1)</p></li>
+<li><p><strong>L</strong> – Local transition block A_0</p></li>
+<li><p><strong>F</strong> – Forward transition block A_1</p></li>
+<li><p><strong>iter_max</strong> – (Optional) Maximum iterations (default: 100000)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>R</em> – Rate matrix R</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_R_logred</span><span class="p">(</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">)</span>
+<span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">qbd_R_logred</span><span class="p">(</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">iter_max</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Logarithmic reduction method</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mmdp_isfeasible">
+<span class="sig-name descname"><span class="pre">mmdp_isfeasible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mmdp_isfeasible" title="Link to this definition"></a></dt>
+<dd><p>MMDP_ISFEASIBLE Check if (Q, R) defines a valid MMDP</p>
+<p>bool = MMDP_ISFEASIBLE(Q, R)</p>
+<p>Checks if the given matrices define a valid Markov-Modulated
+Deterministic Process (MMDP).</p>
+<p>Requirements:
+- Q must be a valid generator (square, row sums = 0, proper signs)
+- R must be diagonal with non-negative entries
+- Q and R must have compatible dimensions</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> (<em>matrix</em>) – n×n generator matrix</p></li>
+<li><p><strong>R</strong> (<em>matrix</em>) – n×n diagonal rate matrix</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>bool (logical)</em> – True if (Q, R) defines a valid MMDP</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mmap_compress">
+<span class="sig-name descname"><span class="pre">mmap_compress</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MMAP</span></em>, <em class="sig-param"><span class="pre">config</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mmap_compress" title="Link to this definition"></a></dt>
+<dd><p>Compresses a Marked MAP into a smaller representation</p>
+<p>Compresses an MMAP (Marked Markovian Arrival Process) into a smaller representation using various compression methods including mixture fitting, MAMAP2, and M3PP approaches.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MMAP</strong> – Original Marked Markovian Arrival Process</p></li>
+<li><p><strong>config</strong> – (Optional) Configuration struct with compression method</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>MMAP</em> – Compressed MMAP</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">MMAP</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mmap_compress</span><span class="p">(</span><span class="n">MMAP</span><span class="p">)</span>
+<span class="n">MMAP</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mmap_compress</span><span class="p">(</span><span class="n">MMAP</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mg1_dt_queue">
+<span class="sig-name descname"><span class="pre">mg1_dt_queue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ARV</span></em>, <em class="sig-param"><span class="pre">SVC</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mg1_dt_queue" title="Link to this definition"></a></dt>
+<dd><p>Discrete-time single-server queue with batch DMAP arrivals</p>
+<p>Solves the DBMAP/DMAP/1 queue on a slotted time scale under the late arrival system with delayed access (LAS-DA): within a slot the service completion resolves first, arrivals are appended at the end of the slot and cannot enter service before the next slot, and the level is read after both. This is the convention of Q_DT_MAP_MAP_1, whose QBD blocks this function reproduces for a single arrival per slot, and of the LDES slotted engine.</p>
+<p>The chain is M/G/1-type because a slot may deliver a batch: with arrival matrices A_k and service pair (S0,S1), A^(-1) = kron(A_0,S1),  A^(k) = kron(A_k,S0) + kron(A_{k+1},S1), B^(k)  = kron(A_k,I), the boundary row holding the empty system, where no service runs.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ARV</strong> – Cell {A_0, A_1, …} of arrival batch matrices</p></li>
+<li><p><strong>SVC</strong> – Cell {S0, S1} of the service DMAP</p></li>
+<li><p><strong>options</strong> – (Optional) reads config.space_max and config.dt_maxlevel</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QN</em> – Mean number in system at slot boundaries (LAS-DA)
+UN: Utilization, i.e. fraction of slots with the server busy
+TN: Throughput in jobs per slot
+ql: Queue length pmf, ql(i) = Prob[i-1 in system]
+DEP: Departure process as a DMAP {D0,D1} on the truncated chain</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">TN</span><span class="p">,</span><span class="w"> </span><span class="n">ql</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mg1_dt_queue</span><span class="p">(</span><span class="n">ARV</span><span class="p">,</span><span class="w"> </span><span class="n">SVC</span><span class="p">)</span>
+<span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">TN</span><span class="p">,</span><span class="w"> </span><span class="n">ql</span><span class="p">,</span><span class="w"> </span><span class="n">DEP</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mg1_dt_queue</span><span class="p">(</span><span class="n">ARV</span><span class="p">,</span><span class="w"> </span><span class="n">SVC</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_sojourn">
+<span class="sig-name descname"><span class="pre">mfq_sojourn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">Rin</span></em>, <em class="sig-param"><span class="pre">Rout</span></em>, <em class="sig-param"><span class="pre">Q0</span></em>, <em class="sig-param"><span class="pre">transToPH</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_sojourn" title="Link to this definition"></a></dt>
+<dd><p>Sojourn-time distribution of a fluid queue as an ME/PH representation.</p>
+<p>Thin LINE wrapper around FluidQueueSTD. Returns the distribution of the time a fluid drop spends in a Markov-modulated fluid queue with input rate matrix Rin and output (service) rate matrix Rout, modulated by generator Q, as a matrix-exponential (ME) or phase-type (PH) representation (alpha, A).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> – (N,N) generator of the background Markov chain</p></li>
+<li><p><strong>Rin</strong> – (N,N) diagonal input fluid-rate matrix</p></li>
+<li><p><strong>Rout</strong> – (N,N) diagonal output (service) fluid-rate matrix</p></li>
+<li><p><strong>Q0</strong> – (Optional) level-0 generator (default: Q)</p></li>
+<li><p><strong>transToPH</strong> – (Optional) true to return a PH (else ME) representation</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_sojourn</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="n">Rin</span><span class="p">,</span><span class="n">Rout</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_sojourn</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="n">Rin</span><span class="p">,</span><span class="n">Rout</span><span class="p">,</span><span class="n">Q0</span><span class="p">,</span><span class="n">transToPH</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>alpha, A</em> – ME/PH representation of the sojourn-time distribution.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_prio_queue">
+<span class="sig-name descname"><span class="pre">mfq_prio_queue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">d</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_prio_queue" title="Link to this definition"></a></dt>
+<dd><p>Analyzes an MMAP[K]/PH[K]/1-type fluid priority queue.</p>
+<p>Thin LINE wrapper around the BUTools-family routine FluidPrioQueue, implementing the method of G. Horvath, “Efficient analysis of the MMAP[K]/PH[K]/1 priority queue”, EJOR 246(1):128-139, 2015. A background Markov chain with generator Q modulates the per-class fluid input rates (matrix R, one row per priority class) and the fluid is drained at the constant service rate d, higher-priority fluid first.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> – (N,N) generator of the modulating Markov chain</p></li>
+<li><p><strong>R</strong> – (K,N) per-class fluid input rates in the background states</p></li>
+<li><p><strong>d</strong> – Constant fluid service rate (scalar, positive)</p></li>
+<li><p><strong>…</strong> – Measure/option pairs: ‘flMoms’,’flDistr’,’stMoms’,’stDistr’,</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">varargout</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_prio_queue</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">,</span><span class="w"> </span><span class="k">...</span><span class="c">)</span>
+<span class="p">[</span><span class="n">flM</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_prio_queue</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">,</span><span class="w"> </span><span class="s">'flMoms'</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span>
+<span class="p">[</span><span class="n">cdf</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_prio_queue</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">,</span><span class="w"> </span><span class="s">'stDistr'</span><span class="p">,</span><span class="w"> </span><span class="n">points</span><span class="p">,</span><span class="w"> </span><span class="s">'erlMaxOrder'</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>One output per requested performance measure; each column corresponds to a
+priority class.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_multiregime">
+<span class="sig-name descname"><span class="pre">mfq_multiregime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">Qt</span></em>, <em class="sig-param"><span class="pre">Rt</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">pdfpoints</span></em>, <em class="sig-param"><span class="pre">cdfpoints</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_multiregime" title="Link to this definition"></a></dt>
+<dd><p>Solves a multi-regime feedback Markovian fluid queue.</p>
+<p>Thin LINE wrapper around the multiregime routine implementing the method of H. E. Kankaya and N. Akar, “Solving Multi-Regime Feedback Fluid Queues”. The generator and drift rates are regime dependent, with separate boundary behaviour (feedback) generators/rates at each threshold.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> – Cell of (N,N) generators, one per regime k=1..K</p></li>
+<li><p><strong>R</strong> – Cell of (N,N) diagonal drift-rate matrices per regime</p></li>
+<li><p><strong>Qt</strong> – Cell of boundary generators, k=0..K</p></li>
+<li><p><strong>Rt</strong> – Cell of boundary drift-rate matrices, k=0..K</p></li>
+<li><p><strong>T</strong> – Vector of regime thresholds (length K)</p></li>
+<li><p><strong>pdfpoints</strong> – Levels at which to evaluate density / density derivative</p></li>
+<li><p><strong>cdfpoints</strong> – Levels at which to evaluate the distribution function</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">pdf</span><span class="p">,</span><span class="n">pdfd</span><span class="p">,</span><span class="n">cdf</span><span class="p">,</span><span class="n">cdfm</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_multiregime</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="n">R</span><span class="p">,</span><span class="n">Qt</span><span class="p">,</span><span class="n">Rt</span><span class="p">,</span><span class="n">T</span><span class="p">,</span><span class="n">pdfpoints</span><span class="p">,</span><span class="n">cdfpoints</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>pdf, pdfd (density derivative), cdf P(X&lt;p), and cdfm P(X&lt;=p).</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_ld_solve">
+<span class="sig-name descname"><span class="pre">mfq_ld_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_ld_solve" title="Link to this definition"></a></dt>
+<dd><p>Matrix-exponential solution of a multi-regime Markovian fluid queue.</p>
+<p>Thin LINE wrapper around SecondOrderLevelDependentFluidSolve. The generator, drift and (optionally) variance change at threshold fluid levels, yielding a piecewise-homogeneous first- or second-order (Brownian) fluid queue. Setting the variance cells S to zero reduces the model to first order. The returned matrix-exponential building blocks are consumed by mfq_ld_distr / mfq_ld_mean.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q</strong> – Cell of (N,N) generators, one per regime</p></li>
+<li><p><strong>R</strong> – Cell of (N,N) diagonal drift-rate matrices per regime</p></li>
+<li><p><strong>S</strong> – Cell of (N,N) diagonal variance matrices per regime (0 = first order)</p></li>
+<li><p><strong>T</strong> – Vector of regime thresholds (length K)</p></li>
+<li><p><strong>boundaryL/U</strong> – (Optional) per-state boundary flag (0 reflective, 1 absorbing)</p></li>
+<li><p><strong>Qt</strong> – (Optional) cell of boundary generators</p></li>
+<li><p><strong>prec</strong> – (Optional) numerical precision (default 1e-14)</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">masses</span><span class="p">,</span><span class="n">iniF</span><span class="p">,</span><span class="n">KF</span><span class="p">,</span><span class="n">cloF</span><span class="p">,</span><span class="n">iniB</span><span class="p">,</span><span class="n">KB</span><span class="p">,</span><span class="n">cloB</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_ld_solve</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span><span class="n">R</span><span class="p">,</span><span class="n">S</span><span class="p">,</span><span class="n">T</span><span class="p">)</span>
+<span class="p">[</span><span class="k">...</span><span class="c">] = mfq_ld_solve(Q,R,S,T,boundaryL,boundaryU,Qt,prec)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>masses (K+1 point-mass vectors) and per-regime forward/backward
+matrix-exponential parameters iniF,KF,cloF,iniB,KB,cloB.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_ld_mean">
+<span class="sig-name descname"><span class="pre">mfq_ld_mean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">masses</span></em>, <em class="sig-param"><span class="pre">iniF</span></em>, <em class="sig-param"><span class="pre">KF</span></em>, <em class="sig-param"><span class="pre">cloF</span></em>, <em class="sig-param"><span class="pre">iniB</span></em>, <em class="sig-param"><span class="pre">KB</span></em>, <em class="sig-param"><span class="pre">cloB</span></em>, <em class="sig-param"><span class="pre">T</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_ld_mean" title="Link to this definition"></a></dt>
+<dd><p>Stationary mean fluid level from mfq_ld_solve output.</p>
+<p>Thin LINE wrapper around LevelDependentFluidStationaryMean. Returns the scalar mean fluid level E[X] of a first/second-order level-dependent fluid queue in closed form, using the matrix-exponential building blocks returned by mfq_ld_solve.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>masses,iniF..cloB</strong> – Building blocks returned by mfq_ld_solve</p></li>
+<li><p><strong>T</strong> – Vector of regime thresholds (length K)</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">res</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_ld_mean</span><span class="p">(</span><span class="n">masses</span><span class="p">,</span><span class="n">iniF</span><span class="p">,</span><span class="n">KF</span><span class="p">,</span><span class="n">cloF</span><span class="p">,</span><span class="n">iniB</span><span class="p">,</span><span class="n">KB</span><span class="p">,</span><span class="n">cloB</span><span class="p">,</span><span class="n">T</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>res</em> – scalar mean fluid level E[X].</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_ld_distr">
+<span class="sig-name descname"><span class="pre">mfq_ld_distr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">masses</span></em>, <em class="sig-param"><span class="pre">iniF</span></em>, <em class="sig-param"><span class="pre">KF</span></em>, <em class="sig-param"><span class="pre">cloF</span></em>, <em class="sig-param"><span class="pre">iniB</span></em>, <em class="sig-param"><span class="pre">KB</span></em>, <em class="sig-param"><span class="pre">cloB</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">what</span></em>, <em class="sig-param"><span class="pre">points</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_ld_distr" title="Link to this definition"></a></dt>
+<dd><p>Stationary fluid-level distribution from mfq_ld_solve output.</p>
+<p>Thin LINE wrapper around LevelDependentFluidStationaryDistr. Evaluates the stationary density or distribution of a first/second-order level-dependent fluid queue at the requested points, using the matrix-exponential building blocks returned by mfq_ld_solve.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>masses,iniF..cloB</strong> – Building blocks returned by mfq_ld_solve</p></li>
+<li><p><strong>T</strong> – Vector of regime thresholds (length K)</p></li>
+<li><p><strong>what</strong> – ‘pdf’, ‘pdfd’ (density derivative), ‘cdf’ P(X&lt;p), or ‘cdfm’ P(X&lt;=p)</p></li>
+<li><p><strong>points</strong> – Fluid levels at which to evaluate</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">res</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_ld_distr</span><span class="p">(</span><span class="n">masses</span><span class="p">,</span><span class="n">iniF</span><span class="p">,</span><span class="n">KF</span><span class="p">,</span><span class="n">cloF</span><span class="p">,</span><span class="n">iniB</span><span class="p">,</span><span class="n">KB</span><span class="p">,</span><span class="n">cloB</span><span class="p">,</span><span class="n">T</span><span class="p">,</span><span class="nb">what</span><span class="p">,</span><span class="n">points</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>res</em> – (numel(points), N) matrix with the per-state values at each point.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mfq_fluflu_sojourn">
+<span class="sig-name descname"><span class="pre">mfq_fluflu_sojourn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Qin</span></em>, <em class="sig-param"><span class="pre">Rin</span></em>, <em class="sig-param"><span class="pre">Qout</span></em>, <em class="sig-param"><span class="pre">Rout</span></em>, <em class="sig-param"><span class="pre">srv0stop</span></em>, <em class="sig-param"><span class="pre">transToPH</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mfq_fluflu_sojourn" title="Link to this definition"></a></dt>
+<dd><p>Sojourn-time distribution of a fluid queue with fluid-modulated service.</p>
+<p>Thin LINE wrapper around FluFluSTD. Returns the sojourn-time distribution of a fluid queue in which both the arrival and the service processes are Markov-modulated fluid flows, as a matrix-exponential (ME) or phase-type (PH) representation (alpha, A).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Qin</strong> – (Na,Na) generator of the arrival-modulating chain</p></li>
+<li><p><strong>Rin</strong> – (Na,Na) diagonal arrival fluid-rate matrix</p></li>
+<li><p><strong>Qout</strong> – (Ns,Ns) generator of the service-modulating chain</p></li>
+<li><p><strong>Rout</strong> – (Ns,Ns) diagonal service fluid-rate matrix</p></li>
+<li><p><strong>srv0stop</strong> – true if service stops when the server fluid level hits zero</p></li>
+<li><p><strong>transToPH</strong> – (Optional) true to return a PH (else ME) representation</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_fluflu_sojourn</span><span class="p">(</span><span class="n">Qin</span><span class="p">,</span><span class="n">Rin</span><span class="p">,</span><span class="n">Qout</span><span class="p">,</span><span class="n">Rout</span><span class="p">,</span><span class="n">srv0stop</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">mfq_fluflu_sojourn</span><span class="p">(</span><span class="n">Qin</span><span class="p">,</span><span class="n">Rin</span><span class="p">,</span><span class="n">Qout</span><span class="p">,</span><span class="n">Rout</span><span class="p">,</span><span class="n">srv0stop</span><span class="p">,</span><span class="n">transToPH</span><span class="p">)</span>
+</pre></div>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>alpha, A</em> – ME/PH representation of the sojourn-time distribution.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_mam">
+<span class="sig-name descname"><span class="pre">mexify_mam</span></span><a class="headerlink" href="#mexify_mam" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">mam_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of MAM (Matrix
+Analytic Methods) functions for improved performance.</p>
+<dl class="simple">
+<dt>Skipped functions (Coder-incompatible):</dt><dd><p>ldqbd, ldqbd_R, ldqbd_pi           - cell array arguments
+qbd_rg, qbd_mapmap1, qbd_raprap1   - cell array arguments
+qbd_bmapbmap1                       - cell array arguments
+map_ccdf_derivative                 - cell/struct MAP argument
+map_jointpdf_derivative             - cell/struct MAP argument
+map_m1ps_h_recursive                - cell return values
+map_m1ps_sojourn                    - function handle validators
+map_m1ps_cdfrespt                   - function handles + nested functions
+mmap_compress                       - struct/cell arguments</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_m1ps_sojourn">
+<span class="sig-name descname"><span class="pre">map_m1ps_sojourn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_m1ps_sojourn" title="Link to this definition"></a></dt>
+<dd><p>MAP_M1PS_SOJOURN Compute sojourn time distribution in MAP/M/1-PS queue</p>
+<p>W_bar = MAP_M1PS_SOJOURN(C, D, mu, x) computes the complementary
+distribution function of the sojourn time in a MAP/M/1 processor-sharing
+queue at the points specified in x.</p>
+<p>[W_bar, W_bar_n] = MAP_M1PS_SOJOURN(C, D, mu, x) also returns the
+conditional complementary distributions W_bar_n{i} for customers finding
+i-1 customers in the system on arrival.</p>
+<p>[…] = MAP_M1PS_SOJOURN(C, D, mu, x, ‘Param’, Value) specifies optional
+:Parameters: * <strong>‘Epsilon’       - Truncation parameter for queue length (default</strong> – 1e-11)</p>
+<blockquote>
+<div><ul class="simple">
+<li><p><strong>‘EpsilonPrime’  - Truncation parameter for uniformization (default</strong> – 1e-10)</p></li>
+<li><p><strong>‘Verbose’       - Display computation progress (default</strong> – false)</p></li>
+</ul>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><p>C   - M x M matrix governing MAP transitions without arrivals
+D   - M x M matrix governing MAP transitions with arrivals
+mu  - Service rate (scalar, mu &gt; 0)
+x   - Vector of time points at which to evaluate W_bar(x) = Pr[W &gt; x]</p>
+</dd>
+<dt>Output:</dt><dd><p>W_bar    - Vector of same size as x, containing Pr[W &gt; x]
+W_bar_n  - Cell array of conditional distributions (optional)</p>
+</dd>
+</dl>
+<p>The processor-sharing (PS) discipline shares the server equally among
+all customers. When n customers are present, each receives service at
+rate 1/n.</p>
+<dl class="simple">
+<dt>The algorithm implements Theorem 1 from:</dt><dd><p>Masuyama, H., &amp; Takine, T. (2003). Sojourn time distribution in a
+MAP/M/1 processor-sharing queue. Operations Research Letters, 31(6),
+406-412.</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>% M/M/1-PS queue with lambda=0.8, mu=1
+lambda = 0.8; mu = 1;
+C = -lambda; D = lambda;  % Poisson arrivals
+x = linspace(0, 10, 100);
+W_bar = map_m1ps_sojourn(C, D, mu, x);
+plot(x, W_bar);
+xlabel(‘x’); ylabel(‘Pr[W &gt; x]’);
+title(‘Sojourn time distribution for M/M/1-PS’);</p>
+<p>See also: <code class="docutils literal notranslate"><span class="pre">MAP_M1PS_H_RECURSIVE</span></code>, <code class="docutils literal notranslate"><span class="pre">MAP_COMPUTE_R</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_m1ps_cdfrespt">
+<span class="sig-name descname"><span class="pre">map_m1ps_cdfrespt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_m1ps_cdfrespt" title="Link to this definition"></a></dt>
+<dd><p>MAP_M1PS_CDFRESPT Compute sojourn time distribution in MAP/M/1-PS queue</p>
+<p>W_bar = MAP_M1PS_CDFRESPT(C, D, mu, x) computes the complementary
+distribution function of the sojourn time in a MAP/M/1 processor-sharing
+queue at the points specified in x.</p>
+<p>[W_bar, W_bar_n] = MAP_M1PS_CDFRESPT(C, D, mu, x) also returns the
+conditional complementary distributions W_bar_n{i} for customers finding
+i-1 customers in the system on arrival.</p>
+<p>[…] = MAP_M1PS_CDFRESPT(C, D, mu, x, ‘Param’, Value) specifies optional
+:Parameters: * <strong>‘Epsilon’       - Truncation parameter for queue length (default</strong> – 1e-11)</p>
+<blockquote>
+<div><ul class="simple">
+<li><p><strong>‘EpsilonPrime’  - Truncation parameter for uniformization (default</strong> – 1e-10)</p></li>
+<li><p><strong>‘Verbose’       - Display computation progress (default</strong> – false)</p></li>
+</ul>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><p>C   - M x M matrix governing MAP transitions without arrivals
+D   - M x M matrix governing MAP transitions with arrivals
+mu  - Service rate (scalar, mu &gt; 0)
+x   - Vector of time points at which to evaluate W_bar(x) = Pr[W &gt; x]</p>
+</dd>
+<dt>Output:</dt><dd><p>W_bar    - Vector of same size as x, containing Pr[W &gt; x]
+W_bar_n  - Cell array of conditional distributions (optional)</p>
+</dd>
+</dl>
+<p>The processor-sharing (PS) discipline shares the server equally among
+all customers. When n customers are present, each receives service at
+rate 1/n.</p>
+<dl class="simple">
+<dt>The algorithm implements Theorem 1 from:</dt><dd><p>Masuyama, H., &amp; Takine, T. (2003). Sojourn time distribution in a
+MAP/M/1 processor-sharing queue. Operations Research Letters, 31(6),
+406-412.</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>% M/M/1-PS queue with lambda=0.8, mu=1
+lambda = 0.8; mu = 1;
+C = -lambda; D = lambda;  % Poisson arrivals
+x = linspace(0, 10, 100);
+W_bar = map_m1ps_cdfrespt(C, D, mu, x);
+plot(x, W_bar);
+xlabel(‘x’); ylabel(‘Pr[W &gt; x]’);
+title(‘Sojourn time distribution for M/M/1-PS’);</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_m1ps_h_recursive">
+<span class="sig-name descname"><span class="pre">map_m1ps_h_recursive</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">K</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_m1ps_h_recursive" title="Link to this definition"></a></dt>
+<dd><p>MAP_M1PS_H_RECURSIVE Recursive computation of h_{n,k} coefficients</p>
+<p>h = MAP_M1PS_H_RECURSIVE(C, D, mu, N, K) computes the h_{n,k} vectors
+used in the sojourn time distribution for a MAP/M/1-PS queue.</p>
+<dl>
+<dt>The h_{n,k} vectors satisfy the recursion (Theorem 1 in paper):</dt><dd><p>h_{n,0} = e (vector of ones), for n = 0, 1, …
+h_{n,k+1} = 1/(theta+mu) * [n*mu/(n+1) * h_{n-1,k} + (theta*I + C) * h_{n,k}</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>D * h_{n+1,k}]</p></li>
+</ul>
+</div></blockquote>
+<p>where h_{-1,k} = 0 for all k</p>
+</dd>
+<dt>Input:</dt><dd><p>C   - M x M matrix governing MAP transitions without arrivals
+D   - M x M matrix governing MAP transitions with arrivals
+mu  - Service rate (scalar)
+N   - Maximum value of n to compute (determines rows)
+K   - Maximum value of k to compute (determines columns)</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>h   - Cell array of size (N+1) x (K+1)</dt><dd><p>h{n+1, k+1} contains the M x 1 vector h_{n,k}
+(indices shifted by 1 for MATLAB 1-based indexing)</p>
+</dd>
+</dl>
+</dd>
+<dt>Reference:</dt><dd><p>Masuyama, H., &amp; Takine, T. (2003). Sojourn time distribution in a
+MAP/M/1 processor-sharing queue. Operations Research Letters, 31(6),
+406-412.</p>
+</dd>
+</dl>
+<p>See also: <code class="docutils literal notranslate"><span class="pre">MAP_M1PS_SOJOURN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAP_COMPUTE_R</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_compute_R">
+<span class="sig-name descname"><span class="pre">map_compute_R</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_compute_R" title="Link to this definition"></a></dt>
+<dd><p>MAP_COMPUTE_R Compute rate matrix R for MAP/M/1 queue</p>
+<p>R = MAP_COMPUTE_R(C, D, mu) computes the matrix R, which is the minimal
+nonnegative solution of the matrix equation:</p>
+<blockquote>
+<div><p>D + R(C - mu*I) + mu*R^2 = O</p>
+</div></blockquote>
+<p>This matrix is used in the analysis of MAP/M/1 queues based on
+quasi-birth-death processes.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>C   - M x M matrix governing MAP transitions without arrivals
+D   - M x M matrix governing MAP transitions with arrivals
+mu  - Service rate (scalar)</p>
+</dd>
+<dt>Output:</dt><dd><p>R   - M x M rate matrix (minimal nonnegative solution)</p>
+</dd>
+<dt>Reference:</dt><dd><p>Masuyama, H., &amp; Takine, T. (2003). Sojourn time distribution in a
+MAP/M/1 processor-sharing queue. Operations Research Letters, 31(6),
+406-412.</p>
+</dd>
+</dl>
+<p>See also: <code class="docutils literal notranslate"><span class="pre">MAP_M1PS_SOJOURN</span></code>, <code class="docutils literal notranslate"><span class="pre">MAP_M1PS_H_RECURSIVE</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_ccdf_derivative">
+<span class="sig-name descname"><span class="pre">map_ccdf_derivative</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAP</span></em>, <em class="sig-param"><span class="pre">i</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_ccdf_derivative" title="Link to this definition"></a></dt>
+<dd><p>Computes derivative at zero of MAP complementary CDF</p>
+<p>Computes the derivative at 0 of a MAP’s Complementary Cumulative Distribution Function (CCDF). Based on A. Horvath et al. “A Joint Moments Based Analysis of Networks of MAP/MAP/1 Queues”.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAP</strong> – Markovian Arrival Process {D0, D1}</p></li>
+<li><p><strong>i</strong> – Order of the derivative</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>nu</em> – Calculated derivative value</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">nu</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">map_ccdf_derivative</span><span class="p">(</span><span class="n">MAP</span><span class="p">,</span><span class="w"> </span><span class="nb">i</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>derivative at 0 of a MAP CCDF
+A. Horvath et al. A Joint Moments Based Analysis of Networks of
+MAP/MAP/1 Queues</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map_jointpdf_derivative">
+<span class="sig-name descname"><span class="pre">map_jointpdf_derivative</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">MAP</span></em>, <em class="sig-param"><span class="pre">iset</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map_jointpdf_derivative" title="Link to this definition"></a></dt>
+<dd><p>Computes partial derivative at zero of MAP joint PDF</p>
+<p>Computes the partial derivative at 0 of a MAP’s joint probability density function. Based on A. Horvath et al. “A Joint Moments Based Analysis of Networks of MAP/MAP/1 Queues”.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>MAP</strong> – Markovian Arrival Process {D0, D1}</p></li>
+<li><p><strong>iset</strong> – Vector of indices defining the partial derivative</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>gamma</em> – Calculated derivative value</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">gamma</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">map_jointpdf_derivative</span><span class="p">(</span><span class="n">MAP</span><span class="p">,</span><span class="w"> </span><span class="n">iset</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>partial derivative at 0 of a MAP’s joint PDF
+A. Horvath et al. A Joint Moments Based Analysis of Networks of
+MAP/MAP/1 Queues</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ldqbd_pi">
+<span class="sig-name descname"><span class="pre">ldqbd_pi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">Q0</span></em>, <em class="sig-param"><span class="pre">Q1</span></em>, <em class="sig-param"><span class="pre">Q2</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ldqbd_pi" title="Link to this definition"></a></dt>
+<dd><p>Computes the stationary distribution for a level-dependent QBD</p>
+<p>Implements Algorithm 3 from the Phung-Duc et al. paper for computing the stationary distribution of level-dependent QBD processes.</p>
+<p>The algorithm uses: 1. Boundary equation: pi_0 * (Q1^(0) + R^(1)*Q2^(1)) = 0 2. Forward recursion: pi_n = pi_{n-1} * R^(n) 3. Normalize: sum(pi) = 1</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>R</strong> – Cell array {R^(1), R^(2), …, R^(N)} - rate matrices from ldqbd_R</p></li>
+<li><p><strong>Q0</strong> – Cell array {Q0^(0), Q0^(1), …, Q0^(N-1)} - upward transitions</p></li>
+<li><p><strong>Q1</strong> – Cell array {Q1^(0), Q1^(1), …, Q1^(N)} - local transitions</p></li>
+<li><p><strong>Q2</strong> – Cell array {Q2^(1), Q2^(2), …, Q2^(N)} - downward transitions</p></li>
+<li><p><strong>options</strong> – Optional struct with fields: verbose (default false)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pi</em> – Row vector [pi_0, pi_1, …, pi_N] - stationary distribution
+pi_cell: (Optional) Cell array with full phase-level distributions</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">pi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_pi</span><span class="p">(</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">)</span>
+<span class="nb">pi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_pi</span><span class="p">(</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>T. Phung-Duc, H. Masuyama, S. Kasahara, Y. Takahashi, “A Simple Algorithm
+for the Rate Matrices of Level-Dependent QBD Processes”, QTNA 2010.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ldqbd_mphc">
+<span class="sig-name descname"><span class="pre">ldqbd_mphc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">c</span></em>, <em class="sig-param"><span class="pre">arrRate</span></em>, <em class="sig-param"><span class="pre">sf</span></em>, <em class="sig-param"><span class="pre">carry</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ldqbd_mphc" title="Link to this definition"></a></dt>
+<dd><p>LDQBD_MPHC Level-dependent QBD blocks of an M/PH/c queue, exact in the phases.</p>
+<p>[Q0, Q1, Q2] = LDQBD_MPHC(D0, D1, ALPHA, C, ARRRATE) returns the
+block-tridiagonal generator of a c-server FCFS queue whose service is the
+Markovian process (D0, D1) restarted from ALPHA, with a level-dependent
+arrival rate. Level n is the number of jobs at the station; the coordinate
+INSIDE a level is the MULTISET of the phases the min(n,c) busy servers sit
+in, so the chain is exact for phase-type service at any number of servers.</p>
+<p>[Q0, Q1, Q2] = LDQBD_MPHC(…, SF) additionally scales the station’s total
+service rate at level n by SF(n) (load dependence). Each busy server then
+runs at SF(n)/min(n,c) of its nominal speed, so the aggregate capacity is
+SF(n) times nominal and SF(n) = min(n,c) reproduces the unscaled queue
+exactly. Pass [] for no scaling.</p>
+<p>[Q0, Q1, Q2] = LDQBD_MPHC(…, SF, CARRY) with CARRY true builds the chain of
+a correlated (non-renewal) MAP service carried from one service to the next in
+START order, idle periods included: each job’s service begins in the phase the
+previous job’s service ended in, which is how JMT and LDES sample it. ALPHA is
+then unused. Each busy server is a pair (i, j) of current phase i and end phase
+j, run under D0 conditioned on ending in j, and each level also carries the
+end phase h of the job started last (index (row-1)*p + h). At C = 1 this is
+the frozen-phase MAP/MAP/1 chain; for a renewal MAP it equals the PH/c chain
+in law. Omitted or false keeps the restart-from-ALPHA construction.</p>
+<p>&#64;par Parameters:
+&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Name&lt;th&gt;Description
+&lt;tr&gt;&lt;td&gt;D0&lt;td&gt;service sub-generator (p x p): phase changes without completion
+&lt;tr&gt;&lt;td&gt;D1&lt;td&gt;service completion block (p x p); D1 = (-D0*1)*ALPHA for a PH
+&lt;tr&gt;&lt;td&gt;ALPHA&lt;td&gt;1 x p vector a server starts each new job in
+&lt;tr&gt;&lt;td&gt;C&lt;td&gt;number of identical servers (&gt;= 1; capped at the top level)
+&lt;tr&gt;&lt;td&gt;ARRRATE&lt;td&gt;1 x (Nlev+1); ARRRATE(n+1) is the arrival rate out of level n
+&lt;tr&gt;&lt;td&gt;SF&lt;td&gt;optional 1 x Nlev total-service-rate multiplier per level
+&lt;/table&gt;</p>
+<p>&#64;par Returns:
+&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Name&lt;th&gt;Description
+&lt;tr&gt;&lt;td&gt;Q0&lt;td&gt;{Nlev x 1}; Q0{n+1} is the upward block, level n -&gt; n+1
+&lt;tr&gt;&lt;td&gt;Q1&lt;td&gt;{(Nlev+1) x 1}; Q1{n+1} is the local block of level n
+&lt;tr&gt;&lt;td&gt;Q2&lt;td&gt;{Nlev x 1}; Q2{n} is the downward block, level n -&gt; n-1
+&lt;/table&gt;</p>
+<p>WHY THE MULTISET. The collapsed alternative – one PH process run at
+min(n,c) times its speed – gets the aggregate rate right but forgets which
+phase each busy server is in, which is not a detail: it makes the c servers
+behave like one fast server whose remaining work is a single phase-type
+variable. Tracking counts rather than an ordered tuple costs
+NCHOOSEK(min(n,c)+p-1, p-1) states per level instead of p^min(n,c), because
+identical servers are exchangeable.</p>
+<p>Level sizes therefore GROW over the boundary levels 0..c and repeat above
+them: level 0 is the single empty configuration, and Q0{1}, Q2{1} are the
+rectangular blocks that join a level to a differently sized neighbour.
+LDQBD, LDQBD_R and LDQBD_PI all accept that heterogeneity.</p>
+<p class="rubric">References</p>
+<p>S. Asmussen and J.R. Moller, “Calculation of the steady state waiting time
+distribution in GI/PH/c and MAP/PH/c queues”, Queueing Systems 37(1):9-29,
+2001.
+M. F. Neuts, “Matrix-geometric solutions in stochastic models”, Johns
+Hopkins University Press, 1981.</p>
+<p>See also <a class="reference internal" href="#ldqbd" title="ldqbd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd()</span></code></a>, <a class="reference internal" href="#ph_multisets" title="ph_multisets"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ph_multisets()</span></code></a>, <a class="reference internal" href="api.qsys.html#qsys_mapphc" title="qsys_mapphc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">qsys_mapphc()</span></code></a>, <a class="reference internal" href="solvers.MAM.html#solver_mam_ldqbd" title="solver_mam_ldqbd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">solver_mam_ldqbd()</span></code></a></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="map2_fit_idc">
+<span class="sig-name descname"><span class="pre">map2_fit_idc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">e1</span></em>, <em class="sig-param"><span class="pre">e2</span></em>, <em class="sig-param"><span class="pre">e3</span></em>, <em class="sig-param"><span class="pre">I</span></em><span class="sig-paren">)</span><a class="headerlink" href="#map2_fit_idc" title="Link to this definition"></a></dt>
+<dd><p>Fits a second-order MAP matching the first three moments and the asymptotic index of dispersion</p>
+<p>A MAP(2) has a geometrically decaying autocorrelation, so its index of dispersion obeys</p>
+<p>I = SCV + (SCV-1)*g2/(1-g2)</p>
+<p>as reported in Section 5.2.2 of Casale, Mi, Cherkasova and Smirni, IEEE Trans. Soft. Eng. 37(5), 2011. The relation is inverted in closed form as g2 = (I-SCV)/(I-1) and the resulting decay rate is passed to map2_fit, which is the explicit inverse characterization of Heindl, Horvath and Gross. A third moment outside the feasible region is replaced by its lower limit (3/2)*e2^2/e1, the largest heavy-tail decay a MAP(2) admits.</p>
+<p>The paper returns an exponential whenever SCV &lt;= 1 or I &lt; SCV, on the grounds that burstiness is then negligible. The rule does more than avoid an infeasible fit and must not be relaxed: a flow-equivalent server whose service is exponential and load dependent is exact for a product-form subnetwork by Norton’s theorem, whereas any MAP(2) fitted to the marginal inter-departure statistics is not, because the departure stream of the subnetwork is not independent of the rest of the model. Fitting the sub-exponential SCV of a non-bursty aggregate was measured to cost up to 2.2% of throughput on a three-station exponential network that the exponential fallback reproduces exactly.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>e1</strong> – Mean inter-arrival time</p></li>
+<li><p><strong>e2</strong> – Second moment of the inter-arrival times</p></li>
+<li><p><strong>e3</strong> – Third moment of the inter-arrival times</p></li>
+<li><p><strong>I</strong> – Asymptotic index of dispersion</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>MAP</em> – Fitted process in the form {D0,D1}
+status: 0 all four descriptors matched, 1 exponential as</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><code class="docutils literal notranslate"><span class="pre">map2_fit</span></code>, <code class="docutils literal notranslate"><span class="pre">map_idc</span></code>, <a class="reference internal" href="api.fes.html#fes_map_moments" title="fes_map_moments"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">fes_map_moments()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">MAP</span><span class="p">,</span><span class="n">status</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">map2_fit_idc</span><span class="p">(</span><span class="n">e1</span><span class="p">,</span><span class="n">e2</span><span class="p">,</span><span class="n">e3</span><span class="p">,</span><span class="n">I</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ldqbd">
+<span class="sig-name descname"><span class="pre">ldqbd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q0</span></em>, <em class="sig-param"><span class="pre">Q1</span></em>, <em class="sig-param"><span class="pre">Q2</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ldqbd" title="Link to this definition"></a></dt>
+<dd><p>Solves level-dependent QBD processes using matrix continued fractions</p>
+<p>Implements Algorithm 1 from “A Simple Algorithm for the Rate Matrices of Level-Dependent QBD Processes” by Phung-Duc, Masuyama, Kasahara, and Takahashi (2010), QTNA Conference.</p>
+<p>It computes the rate matrices R^(n) for an ergodic level-dependent QBD process with a finite number of levels, and optionally the stationary distribution.</p>
+<p>For a level-dependent QBD with levels 0, 1, …, N, the infinitesimal generator has block-tridiagonal structure:</p>
+<p>Q^(0)_1  Q^(0)_0   O        O      …   O Q^(1)_2  Q^(1)_1  Q^(1)_0   O      …   O O       Q^(2)_2  Q^(2)_1  Q^(2)_0 …   O …      …      …      …    …  … O        O        O       …   Q^(N)_2  Q^(N)_1</p>
+<p>where Q_0^(n) are upward transitions (level n to n+1), Q_1^(n) are local transitions (within level n), and Q_2^(n) are downward transitions (level n to n-1).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q0</strong> – Cell array {Q0^(0), Q0^(1), …, Q0^(N-1)} - upward transitions</p></li>
+<li><p><strong>Q1</strong> – Cell array {Q1^(0), Q1^(1), …, Q1^(N)} - local transitions</p></li>
+<li><p><strong>Q2</strong> – Cell array {Q2^(1), Q2^(2), …, Q2^(N)} - downward transitions</p></li>
+<li><p><strong>options</strong> – Optional struct with fields: epsilon (default 1e-10),</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>R</em> – Cell array {R^(1), R^(2), …, R^(N)} - rate matrices
+pi: Row vector [pi_0, pi_1, …, pi_N] - stationary distribution
+pi_cell: Cell array {pi^(0), …, pi^(N)}: the stationary row vector</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="#ldqbd_R" title="ldqbd_R"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd_R()</span></code></a>, <a class="reference internal" href="#ldqbd_pi" title="ldqbd_pi"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ldqbd_pi()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="nb">pi</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd</span><span class="p">(</span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">)</span>
+<span class="p">[</span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="nb">pi</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd</span><span class="p">(</span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>T. Phung-Duc, H. Masuyama, S. Kasahara, Y. Takahashi, “A Simple Algorithm
+for the Rate Matrices of Level-Dependent QBD Processes”, QTNA 2010.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ldqbd_R">
+<span class="sig-name descname"><span class="pre">ldqbd_R</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q0</span></em>, <em class="sig-param"><span class="pre">Q1</span></em>, <em class="sig-param"><span class="pre">Q2</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ldqbd_R" title="Link to this definition"></a></dt>
+<dd><p>Computes all rate matrices R^(n) for a level-dependent QBD</p>
+<p>Implements the backward recursion algorithm for computing rate matrices of level-dependent QBD processes with heterogeneous dimensions.</p>
+<p>For a level-dependent QBD with levels 0, 1, …, N: R^(N) = Q0^(N-1) * (-Q1^(N))^{-1} R^(n) = Q0^(n-1) * (-Q1^(n) - R^(n+1) * Q2^(n+1))^{-1}  for n = N-1,…,1</p>
+<p>Dimensions: R^(n) is (states at level n-1) x (states at level n) Q0^(n-1) is (states at level n-1) x (states at level n) Q1^(n) is (states at level n) x (states at level n) Q2^(n) is (states at level n) x (states at level n-1)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Q0</strong> – Cell array {Q0^(0), Q0^(1), …, Q0^(N-1)} - upward transitions</p></li>
+<li><p><strong>Q1</strong> – Cell array {Q1^(0), Q1^(1), …, Q1^(N)} - local transitions</p></li>
+<li><p><strong>Q2</strong> – Cell array {Q2^(1), Q2^(2), …, Q2^(N)} - downward transitions</p></li>
+<li><p><strong>options</strong> – Optional struct with fields: verbose (default false)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>R</em> – Cell array {R^(1), R^(2), …, R^(N)} - rate matrices</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_R</span><span class="p">(</span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">)</span>
+<span class="n">R</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ldqbd_R</span><span class="p">(</span><span class="n">Q0</span><span class="p">,</span><span class="w"> </span><span class="n">Q1</span><span class="p">,</span><span class="w"> </span><span class="n">Q2</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>T. Phung-Duc, H. Masuyama, S. Kasahara, Y. Takahashi, “A Simple Algorithm
+for the Rate Matrices of Level-Dependent QBD Processes”, QTNA 2010.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dph_to_dmap">
+<span class="sig-name descname"><span class="pre">dph_to_dmap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">A</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dph_to_dmap" title="Link to this definition"></a></dt>
+<dd><p>Renewal DMAP of a discrete phase-type law</p>
+<p>Maps (alpha, A) to {D0, D1} with D0 = A and D1 = a*alpha, a = e - A*e. The resulting DMAP renews the phase at every event, so its interevent times are i.i.d. copies of the DPH and D0+D1 is stochastic by construction.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>alpha</strong> – 1xm initial phase probability row vector</p></li>
+<li><p><strong>A</strong> – mxm substochastic transient matrix</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>DMAP</em> – Cell {D0, D1}</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">DMAP</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dph_to_dmap</span><span class="p">(</span><span class="nb">alpha</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dph_from_dist">
+<span class="sig-name descname"><span class="pre">dph_from_dist</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">procType</span></em>, <em class="sig-param"><span class="pre">meanSlots</span></em>, <em class="sig-param"><span class="pre">scv</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dph_from_dist" title="Link to this definition"></a></dt>
+<dd><p>Exact discrete phase-type representation of a lattice-valued law</p>
+<p>Returns (alpha, A) with P[X=k] = alpha*A^(k-1)*a, a = e - A*e, k = 1,2,…, measuring X in slots. The three families below are represented EXACTLY, not moment-matched: Geometric by its single-phase chain, Det(k) by the k-step chain, DiscreteUniform by the hazard chain h_j = 1/(hi-j+1) on j &gt;= lo. A family outside this set is an error rather than a fit, because a fitted surrogate would silently leave the lattice the caller is relying on.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>procType</strong> – ProcessType id (GEOMETRIC, DET, DUNIFORM)</p></li>
+<li><p><strong>meanSlots</strong> – Mean of the law expressed in slots</p></li>
+<li><p><strong>scv</strong> – Squared coefficient of variation (used by DUNIFORM only)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>alpha</em> – 1xm initial phase probability row vector
+A: mxm substochastic transient matrix</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dph_from_dist</span><span class="p">(</span><span class="n">procType</span><span class="p">,</span><span class="w"> </span><span class="n">meanSlots</span><span class="p">,</span><span class="w"> </span><span class="n">scv</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_to_dph">
+<span class="sig-name descname"><span class="pre">dmap_to_dph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">DMAP</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_to_dph" title="Link to this definition"></a></dt>
+<dd><p>Discrete phase-type law underlying a renewal DMAP</p>
+<p>Inverts dph_to_dmap: with D1 = a*alpha of rank one, alpha is recovered by normalizing any nonzero row of D1 and A is D0. Errors on a DMAP that does not renew, since no discrete phase-type law then describes its interevent times.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>DMAP</strong> – Cell {D0, D1} of a renewal DMAP</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>alpha</em> – 1xm initial phase probability row vector
+A: mxm substochastic transient matrix</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="nb">alpha</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_to_dph</span><span class="p">(</span><span class="n">DMAP</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_thin">
+<span class="sig-name descname"><span class="pre">dmap_thin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">p</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_thin" title="Link to this definition"></a></dt>
+<dd><p>Bernoulli thinning of a discrete-time batch arrival stream</p>
+<p>Routes each event of a discrete batch MAP to the branch with probability p, independently across events. Since a slot may carry a batch of n events, the number routed is Binomial(n,p) and the thinned matrices are B_k = sum_{n&gt;=k} nchoosek(n,k) p^k (1-p)^(n-k) A_n. The phase process is untouched, so the result is exact for Bernoulli (PROB/RAND) routing.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>A</strong> – Cell {A_0, A_1, …} of batch matrices</p></li>
+<li><p><strong>p</strong> – Routing probability in [0,1]</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>B</em> – Cell {B_0, B_1, …} of thinned batch matrices</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">B</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_thin</span><span class="p">(</span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">p</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_super">
+<span class="sig-name descname"><span class="pre">dmap_super</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">B</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_super" title="Link to this definition"></a></dt>
+<dd><p>Superposition of two discrete-time arrival streams</p>
+<p>Superposing two DMAPs on a slotted time scale is NOT a DMAP: both streams can fire in the same slot, so the merged stream carries batches. With A = {A_0,…,A_p} and B = {B_0,…,B_q} the merged batch matrices are E_k = sum_{i+j=k} kron(A_i, B_j), which is a discrete batch MAP of order (p+q). Folding E_2 into E_1 would conserve neither the arrival rate nor the slot in which the work appears, so the batch dimension is kept and the downstream station is solved as an M/G/1-type chain instead of a QBD.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>A</strong> – Cell {A_0, A_1, …} of batch matrices (DMAP is {D0,D1})</p></li>
+<li><p><strong>B</strong> – Cell {B_0, B_1, …} of batch matrices</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Cell {E_0, E_1, …} of merged batch matrices</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_super</span><span class="p">(</span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_lambda">
+<span class="sig-name descname"><span class="pre">dmap_lambda</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_lambda" title="Link to this definition"></a></dt>
+<dd><p>Event rate per slot of a discrete-time batch arrival stream</p>
+<p>Returns pi * sum_k k*A_k * e with pi the stationary vector of the phase chain sum_k A_k. This counts EVENTS per slot, not slots with at least one event, so it is the quantity that Little’s law consumes downstream. For a plain DMAP {D0,D1} it reduces to pi*D1*e.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>A</strong> – Cell {A_0, A_1, …} of batch matrices</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>lambda</em> – Mean number of events per slot</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">lambda</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_lambda</span><span class="p">(</span><span class="n">A</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_is_renewal">
+<span class="sig-name descname"><span class="pre">dmap_is_renewal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">DMAP</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_is_renewal" title="Link to this definition"></a></dt>
+<dd><p>Tests whether a DMAP is a renewal process</p>
+<p>A DMAP renews at every event exactly when D1 has rank one, i.e. D1 = a*alpha with a the absorption vector of D0. Interevent times are then i.i.d. and the process is the DMAP form of a discrete phase-type law, which is what lets the caller use the cheaper Q_DT_PH_PH_1 entry point.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>DMAP</strong> – Cell {D0, D1}</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>bool</em> – True when D1 has rank one</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">bool</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_is_renewal</span><span class="p">(</span><span class="n">DMAP</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="hyperexp_fit_longtail">
+<span class="sig-name descname"><span class="pre">hyperexp_fit_longtail</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">ccdf</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#hyperexp_fit_longtail" title="Link to this definition"></a></dt>
+<dd><p>HYPEREXP_FIT_LONGTAIL Fit a hyperexponential to a long-tail distribution.</p>
+<p>RESULT = HYPEREXP_FIT_LONGTAIL(CCDF) fits a mixture of exponentials to the
+distribution whose complementary cdf is the function handle CCDF, recursively
+over time scales.</p>
+<p>WHY MOMENTS ARE THE WRONG HANDLE. A Pareto law with tail index below 2 has
+infinite variance, so no two- or three-moment fit exists at all; and even when
+the moments are finite, matching them says nothing about the several ORDERS OF
+MAGNITUDE of time scale over which a long-tail distribution actually acts.
+This procedure matches the CCDF ITSELF at points spread across those decades.</p>
+<p>THE RECURSION. Order the components so that lambda_1 &lt; … &lt; lambda_k. In the
+far tail only the slowest component survives, so (p_1,lambda_1) can be fitted
+there alone, from the ccdf at c_1 and b*c_1:</p>
+<blockquote>
+<div><p>lambda_1 = ln(F^c(c_1)/F^c(b c_1))/((b-1)c_1),  p_1 = F^c(c_1)exp(lambda_1 c_1).</p>
+</div></blockquote>
+<p>Subtract that component from the ccdf and repeat one decade lower, and so on
+(eqs. 4.6-4.11). The last component takes whatever probability is left,
+p_k = 1 - sum_{j&lt;k} p_j, and its rate follows from the ccdf at c_k
+(eqs. 4.12-4.14). This is Prony’s method applied to a ccdf.</p>
+<dl>
+<dt>Options:</dt><dd><dl class="simple">
+<dt>‘k’, K        - number of components; [] takes one per decade between the</dt><dd><p>0.9 quantile and the 1e-6 quantile, retrying with fewer if
+the recursion runs out of probability</p>
+</dd>
+</dl>
+<p>‘c1’, C       - the largest fitting argument, default the 1e-6 quantile
+‘b’, B        - the within-scale spacing, 1 &lt; B &lt; c_i/c_{i+1}
+‘decade’, D   - the ratio between successive fitting arguments
+‘points’, VEC - explicit decreasing fitting arguments, overriding c1/decade</p>
+</dd>
+</dl>
+<p>The default pair (b,decade) = (1.5,4) is not the paper’s illustrative (2,10):
+the algorithm is exact AT the fitting arguments and free between them, and
+measured on a Weibull(0.3) the tighter grid cuts the worst between-point error
+from about 54% to 12%, at the cost of more components.</p>
+<p>Returns a struct with fields p, lambda, points, mean, targetMean (the original
+mean over the covered range), coverage, maxRelError (at the fitting arguments)
+and maxRelErrorGrid (on a log grid across the coverage). The last component
+matches only at c_k, its weight being fixed by the total probability, so the
+error at b*c_k is not zero by construction.</p>
+<p class="rubric">Example</p>
+<p>res = hyperexp_fit_longtail(&#64;(t) (1+t).^-1.5);   % Pareto, infinite variance
+he = HyperExp(res.p, res.lambda);</p>
+<p>Reference: A. Feldmann, W. Whitt (1998). Fitting mixtures of exponentials to
+long-tail distributions to analyze network performance models. Performance
+Evaluation 31, 245-279, Section 4.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">HYPEREXP</span></code>, <code class="docutils literal notranslate"><span class="pre">MAP_FIT</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_compress">
+<span class="sig-name descname"><span class="pre">dmap_compress</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">DMAP</span></em>, <em class="sig-param"><span class="pre">maxOrder</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_compress" title="Link to this definition"></a></dt>
+<dd><p>Reduces the order of a DMAP by matching interevent moments</p>
+<p>Leaves the process untouched while its order stays within maxOrder, and otherwise replaces it by the two-phase discrete phase-type law with the same first three interevent moments (BuTools DPH2From3Moments), read back as a renewal DMAP. Correlation is NOT preserved, which mirrors what the continuous-time ‘mixture.order1’ compression does, and it is the reason the multi-station discrete-time path is an approximation. When the moment triple is outside the DPH(2) region the fallback keeps the exact mean with a Geometric, so the arrival rate of the decomposition is conserved in every branch.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>DMAP</strong> – Cell {D0, D1}</p></li>
+<li><p><strong>maxOrder</strong> – Largest order left uncompressed</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>DMAPc</em> – Cell {D0, D1} of order at most max(maxOrder,2)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">DMAPc</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_compress</span><span class="p">(</span><span class="n">DMAP</span><span class="p">,</span><span class="w"> </span><span class="n">maxOrder</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="dmap_compress_batch">
+<span class="sig-name descname"><span class="pre">dmap_compress_batch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">B</span></em>, <em class="sig-param"><span class="pre">maxOrder</span></em><span class="sig-paren">)</span><a class="headerlink" href="#dmap_compress_batch" title="Link to this definition"></a></dt>
+<dd><p>Reduces the order of a discrete batch arrival stream</p>
+<p>Superposing slotted streams multiplies phase dimensions, so a decomposition over several stations has to bound them. The reduction keeps the two features that the downstream M/G/1-type solve consumes: the law of the time between NONEMPTY slots, matched to three moments by dmap_compress, and the stationary batch-size distribution conditional on a nonempty slot, kept exactly. The reduced stream is B_k = q_k * D1, B_0 = D0, whose event rate equals the original one by construction.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>B</strong> – Cell {B_0, B_1, …} of batch matrices</p></li>
+<li><p><strong>maxOrder</strong> – Largest phase order left uncompressed</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>Bc</em> – Cell {B_0, B_1, …} of bounded phase order</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">Bc</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">dmap_compress_batch</span><span class="p">(</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">maxOrder</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.lti.html" class="btn btn-neutral float-left" title="api.lti" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.mapqn.html" class="btn btn-neutral float-right" title="api.mapqn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

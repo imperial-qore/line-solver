@@ -1,0 +1,7 @@
+<map id="line::wfn::WorkflowNet::Compiled::Task" name="line::wfn::WorkflowNet::Compiled::Task">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,231,175,271"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="47,95,133,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="93,134,93,231,87,231,87,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="21,5,159,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="93,59,93,94,87,94,87,59"/>
+</map>

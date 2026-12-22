@@ -1,0 +1,16 @@
+<map id="line::lal::Certificate" name="line::lal::Certificate">
+<area shape="rect" id="Node000001" title="A successful RCAT certificate." alt="" coords="219,323,364,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,219,180,245"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="128,248,270,320,268,325,126,253"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="104,109,233,134"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="134,143,110,167,99,194,95,219,90,219,94,192,105,164,131,139"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="204,212,379,252"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="194,141,272,210,268,214,190,145"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="149,5,188,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="171,45,171,109,166,109,166,45"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="294,266,294,323,289,323,289,266"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="403,219,489,245"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="426,257,371,301,323,325,321,320,369,296,423,253"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="377,101,515,141"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="449,155,449,219,443,219,443,155"/>
+</map>

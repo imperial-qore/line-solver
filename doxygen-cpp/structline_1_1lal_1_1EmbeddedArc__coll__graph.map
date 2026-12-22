@@ -1,0 +1,13 @@
+<map id="line::lal::EmbeddedArc" name="line::lal::EmbeddedArc">
+<area shape="rect" id="Node000001" title="One arc of an embedded model: (target, keys, rate, immediate) (an immediate arc carries a weight)." alt="" coords="77,328,245,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="92,217,231,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="164,271,164,328,159,328,159,271"/>
+<area shape="rect" id="Node000003" href="$structline_1_1lal_1_1NodeEvent.html" title="Key of an embedded node action: (node, EventType, class | mode)." alt="" coords="5,121,155,147"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="100,156,148,215,144,219,96,159"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="37,5,123,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="83,45,83,121,77,121,77,45"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="179,121,309,147"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="229,159,201,195,180,219,176,215,197,192,225,156"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="225,5,263,31"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="247,45,247,121,241,121,241,45"/>
+</map>

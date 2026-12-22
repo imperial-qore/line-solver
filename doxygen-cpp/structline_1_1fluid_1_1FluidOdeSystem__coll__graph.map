@@ -1,0 +1,39 @@
+<map id="line::fluid::FluidOdeSystem" name="line::fluid::FluidOdeSystem">
+<area shape="rect" id="Node000001" title="The assembled drift: the layout, the events, and the per&#45;station schedule." alt="" coords="1077,303,1275,329"/>
+<area shape="rect" id="Node000002" href="$structline_1_1fluid_1_1FluidLayout.html" title="Where each (station, class) block sits in the state vector." alt="" coords="790,102,957,127"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="971,122,1014,134,1055,154,1096,189,1130,231,1155,271,1171,302,1166,304,1151,274,1126,234,1092,193,1052,158,1012,139,969,127"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="414,43,589,83"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="603,73,759,95,790,99,789,105,758,100,603,78"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="26,274,155,299"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="119,263,148,236,174,203,182,174,181,148,182,123,188,110,198,98,221,81,247,67,303,51,360,45,414,46,414,52,361,50,304,56,249,72,224,85,202,102,192,113,187,124,186,148,187,175,178,205,152,240,123,267"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="414,107,589,147"/>
+<area shape="poly" id="edge5_Node000006_Node000004" title=" " alt="" coords="116,263,146,235,174,203,180,189,183,177,188,165,199,154,236,139,291,130,414,123,414,129,291,135,238,144,201,158,192,168,188,179,185,191,178,205,149,239,120,267"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="430,171,573,211"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="159,268,429,205,430,210,160,273"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="616,239,759,279"/>
+<area shape="poly" id="edge10_Node000009_Node000004" title=" " alt="" coords="169,286,200,287,293,289,387,287,508,277,616,265,616,271,508,283,387,292,293,294,200,292,169,291"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="419,395,584,421"/>
+<area shape="poly" id="edge12_Node000010_Node000004" title=" " alt="" coords="111,309,149,350,174,370,201,386,255,403,312,412,368,416,418,414,418,420,367,421,311,418,254,408,199,390,171,374,145,354,107,312"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="786,364,961,404"/>
+<area shape="poly" id="edge15_Node000011_Node000004" title=" " alt="" coords="169,292,431,321,759,363,786,367,785,372,758,368,430,326,169,297"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="425,476,578,516"/>
+<area shape="poly" id="edge20_Node000013_Node000004" title=" " alt="" coords="104,311,119,343,140,380,167,415,201,444,240,460,298,472,425,488,424,493,297,477,239,465,199,449,163,419,135,383,114,345,99,314"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="603,122,759,117,790,116,790,121,759,123,603,127"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="587,191,762,205,864,218,965,237,1066,268,1147,301,1145,306,1065,274,963,243,863,223,761,210,586,196"/>
+<area shape="rect" id="Node000008" href="$structline_1_1fluid_1_1FluidEvent.html" title="One event of the drift." alt="" coords="11,167,170,193"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="184,180,430,186,430,191,184,185"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="772,264,1054,295,1096,301,1095,306,1053,300,772,269"/>
+<area shape="poly" id="edge11_Node000001_Node000010" title=" " alt="" coords="553,388,591,374,615,361,738,335,863,319,980,312,1077,311,1077,316,980,318,863,325,739,340,617,367,593,378,555,393"/>
+<area shape="poly" id="edge14_Node000011_Node000010" title=" " alt="" coords="598,399,785,387,786,392,598,404"/>
+<area shape="rect" id="Node000012" href="$structline_1_1fluid_1_1FluidClosure.html" title="The second moment the drift closes its non&#45;linear terms with, i.e." alt="" coords="788,430,959,455"/>
+<area shape="poly" id="edge17_Node000012_Node000010" title=" " alt="" coords="576,420,616,427,705,435,788,438,787,444,704,440,616,432,575,426"/>
+<area shape="rect" id="Node000016" href="$structline_1_1fluid_1_1FluidRateMult.html" title="Port of solver_fluid_ratemult.m&#39;s output: a per&#45;event MULTIPLIER on a time grid, evaluated by fluid_i..." alt="" coords="783,537,964,562"/>
+<area shape="poly" id="edge22_Node000016_Node000010" title=" " alt="" coords="545,425,571,441,594,462,602,477,605,490,608,502,618,513,656,534,698,547,741,553,783,555,782,560,740,558,696,552,654,538,614,517,604,504,600,491,597,479,590,466,567,446,542,429"/>
+<area shape="poly" id="edge13_Node000001_Node000011" title=" " alt="" coords="974,385,1014,382,1053,375,1109,352,1155,326,1157,331,1112,357,1054,380,1014,387,974,390"/>
+<area shape="poly" id="edge16_Node000001_Node000012" title=" " alt="" coords="972,435,1013,427,1052,414,1086,394,1117,371,1162,327,1165,331,1120,375,1089,399,1054,418,1014,432,973,440"/>
+<area shape="poly" id="edge18_Node000012_Node000013" title=" " alt="" coords="591,486,758,465,820,453,821,458,759,471,592,491"/>
+<area shape="rect" id="Node000014" href="$classline_1_1Matrix.html" title=" " alt="" coords="5,574,176,599"/>
+<area shape="poly" id="edge19_Node000013_Node000014" title=" " alt="" coords="162,568,424,510,425,515,163,574"/>
+<area shape="poly" id="edge23_Node000016_Node000014" title=" " alt="" coords="190,582,447,575,758,559,782,557,783,562,759,564,447,580,190,588"/>
+<area shape="poly" id="edge21_Node000001_Node000016" title=" " alt="" coords="924,529,987,501,1052,461,1088,427,1121,389,1165,327,1169,330,1125,393,1092,430,1055,465,990,505,926,534"/>
+</map>

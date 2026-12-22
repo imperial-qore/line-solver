@@ -1,0 +1,13 @@
+<map id="line::lal::MinSync" name="line::lal::MinSync">
+<area shape="rect" id="Node000001" title="A minimum&#45;rate synchronisation: at least two active endpoints and optional passive ones." alt="" coords="101,348,234,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="78,232,257,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="170,271,170,348,165,348,165,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,121,164,161"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="110,171,139,206,159,230,155,233,135,210,106,174"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="12,5,157,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="87,45,87,121,82,121,82,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="188,129,317,154"/>
+<area shape="poly" id="edge4_Node000002_Node000007" title=" " alt="" coords="240,167,208,210,183,234,179,230,204,206,236,164"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="233,5,272,31"/>
+<area shape="poly" id="edge5_Node000007_Node000008" title=" " alt="" coords="255,44,255,129,250,129,250,44"/>
+</map>

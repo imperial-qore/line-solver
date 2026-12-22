@@ -1,0 +1,7 @@
+solvers.UQ
+==========
+
+.. mat:automodule:: solvers.UQ
+   :members:
+   :undoc-members:
+   :show-inheritance:

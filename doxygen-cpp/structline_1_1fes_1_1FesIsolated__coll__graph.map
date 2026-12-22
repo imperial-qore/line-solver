@@ -1,0 +1,10 @@
+<map id="line::fes::FesIsolated&lt; T &gt;" name="line::fes::FesIsolated&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Demands and visit ratios of the isolated subnetwork." alt="" coords="5,308,200,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="33,197,172,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,251,105,308,100,308,100,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="83,5,122,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="102,45,97,101,98,153,103,197,97,197,93,153,92,101,97,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="175,101,305,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="132,36,225,99,222,103,129,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="215,137,130,199,127,195,212,133"/>
+</map>

@@ -1,0 +1,14 @@
+<map id="line::qn::RoutingMatrix&lt; T &gt;" name="line::qn::RoutingMatrix&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The routing matrix a model script fills in, MATLAB&#39;s P cell array." alt="" coords="120,343,328,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="131,232,317,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="227,286,227,343,221,343,221,286"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,176,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="116,150,168,206,198,230,195,234,165,210,112,154"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="227,5,266,31"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="246,45,239,102,228,232,223,232,233,101,240,44"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="318,109,453,134"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="269,38,312,75,364,106,361,111,309,79,266,42"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="362,145,249,234,246,230,359,140"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="366,5,405,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="388,45,388,109,383,109,383,45"/>
+</map>

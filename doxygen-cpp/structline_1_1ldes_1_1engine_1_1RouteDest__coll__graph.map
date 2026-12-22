@@ -1,0 +1,13 @@
+<map id="line::ldes::engine::RouteDest" name="line::ldes::engine::RouteDest">
+<area shape="rect" id="Node000001" title="One destination NODE of a (node, class) pair, with the class it switches to." alt="" coords="105,343,238,383"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="79,232,264,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="174,286,174,342,169,342,169,286"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="19,101,163,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="111,152,144,207,160,230,156,233,140,209,107,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,151,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="84,44,91,101,86,101,79,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="195,109,324,134"/>
+<area shape="poly" id="edge4_Node000002_Node000007" title=" " alt="" coords="250,148,213,210,193,234,189,230,209,206,246,145"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="247,5,285,31"/>
+<area shape="poly" id="edge5_Node000007_Node000008" title=" " alt="" coords="267,44,263,109,257,108,262,44"/>
+</map>

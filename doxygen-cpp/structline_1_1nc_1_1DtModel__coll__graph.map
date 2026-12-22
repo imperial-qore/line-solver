@@ -1,0 +1,18 @@
+<map id="line::nc::DtModel&lt; T &gt;" name="line::nc::DtModel&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Classification of a model against the discrete&#45;time product form." alt="" coords="139,343,309,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="45,219,131,245"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="91,258,96,289,102,304,111,317,129,331,149,340,147,345,126,335,107,321,97,306,91,290,85,259"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="81,155,89,218,84,219,76,156"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="354,5,393,31"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="343,39,311,61,275,90,240,126,213,167,204,190,200,215,202,265,211,310,222,342,217,343,206,311,197,266,195,214,199,188,208,164,236,122,271,86,308,57,340,35"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="309,109,438,134"/>
+<area shape="poly" id="edge6_Node000006_Node000004" title=" " alt="" coords="376,45,376,109,371,109,371,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="430,212,605,252"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="407,27,452,46,504,74,553,113,574,137,590,164,594,177,590,189,579,203,566,214,562,210,576,199,586,187,589,177,586,166,570,140,550,117,501,79,450,50,405,32"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="219,219,405,245"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="298,257,234,344,230,341,293,254"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="333,143,319,153,309,167,305,179,304,193,310,219,305,220,299,194,300,179,304,164,316,150,330,139"/>
+<area shape="poly" id="edge9_Node000007_Node000006" title=" " alt="" coords="395,142,444,186,482,210,479,214,441,190,392,146"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="467,260,328,321,261,345,259,340,326,316,465,255"/>
+</map>

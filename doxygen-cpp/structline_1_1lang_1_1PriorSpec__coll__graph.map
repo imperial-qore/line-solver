@@ -1,0 +1,10 @@
+<map id="line::lang::PriorSpec&lt; T &gt;" name="line::lang::PriorSpec&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A LINE Distribution, as the model layer and sn carry it." alt="" coords="5,328,195,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="23,217,177,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,271,103,328,97,328,97,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="81,5,119,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="100,45,95,101,96,165,100,217,95,218,90,165,89,101,94,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="173,101,302,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="130,36,222,99,219,103,127,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="216,138,123,219,120,215,212,134"/>
+</map>

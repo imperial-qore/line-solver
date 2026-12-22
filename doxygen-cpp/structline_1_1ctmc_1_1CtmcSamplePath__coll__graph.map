@@ -1,0 +1,9 @@
+<map id="line::ctmc::CtmcSamplePath&lt; T &gt;" name="line::ctmc::CtmcSamplePath&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One sampled trajectory of the chain." alt="" coords="5,313,248,339"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="33,197,220,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="129,237,129,313,124,313,124,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="62,101,191,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="129,141,129,197,124,197,124,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="107,5,146,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="129,45,129,101,124,101,124,45"/>
+</map>

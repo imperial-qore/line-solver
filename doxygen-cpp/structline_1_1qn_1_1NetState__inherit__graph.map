@@ -1,0 +1,5 @@
+<map id="line::qn::NetState&lt; T &gt;" name="line::qn::NetState&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One network state: the per&#45;stateful&#45;node local rows it is composed of." alt="" coords="5,5,179,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1qn_1_1NetState.html" title=" " alt="" coords="25,101,159,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="95,45,95,101,89,101,89,45"/>
+</map>

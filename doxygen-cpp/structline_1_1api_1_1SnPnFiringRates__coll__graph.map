@@ -1,0 +1,16 @@
+<map id="line::api::SnPnFiringRates" name="line::api::SnPnFiringRates">
+<area shape="rect" id="Node000001" title="What sn_pn_firing_rates returns; x empty means &quot;no answer&quot;, as in the reference." alt="" coords="1159,85,1345,110"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="452,42,617,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="630,39,735,30,862,24,999,29,1068,36,1135,47,1186,63,1229,82,1226,87,1184,68,1134,52,1067,41,999,34,862,30,735,35,631,44"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="860,77,1035,117"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="631,65,650,67,860,87,859,93,649,72,631,70"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,102,291,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="299,97,314,93,463,65,464,70,315,99,300,102"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="304,110,860,97,860,102,305,115"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="649,161,836,186"/>
+<area shape="poly" id="edge8_Node000006_Node000003" title=" " alt="" coords="261,131,287,144,315,153,403,169,492,177,576,179,649,177,649,183,576,185,491,183,402,175,314,159,285,149,259,136"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,102,44,127"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,112,161,112,161,117,58,117"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="1048,95,1159,95,1159,100,1048,100"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="849,167,940,161,1034,149,1128,130,1209,108,1210,113,1130,135,1035,155,940,166,850,173"/>
+</map>

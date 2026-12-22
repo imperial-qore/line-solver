@@ -1,0 +1,16 @@
+<map id="include/line/api/fes/ljd_linearize.h" name="include/line/api/fes/ljd_linearize.h">
+<area shape="rect" id="Node000001" title="Linearized index of a per&#45;class population vector, for Limited Joint Dependence (LJD) tables." alt="" coords="37,5,183,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,167,76,192"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="98,47,68,94,49,154,43,152,64,92,93,44"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="79,93,141,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="113,46,113,79,107,79,107,46"/>
+<area shape="rect" id="Node000004" href="$error_8h.html" title="The exception types the port throws." alt="" coords="166,93,283,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="139,43,198,83,195,88,136,48"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="196,121,85,164,83,159,194,116"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="100,167,187,192"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="213,121,169,160,165,156,210,117"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="211,167,270,192"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="230,118,238,153,233,154,225,120"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="295,167,355,192"/>
+<area shape="poly" id="edge7_Node000004_Node000007" title=" " alt="" coords="242,117,299,156,296,161,239,121"/>
+</map>

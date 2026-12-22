@@ -1,0 +1,20 @@
+<map id="line::fluid::petri::PetriReport::Fluid" name="line::fluid::petri::PetriReport::Fluid">
+<area shape="rect" id="Node000001" title="MATLAB moments.petri.fluid: per fluid place its name, reported level and level variance,..." alt="" coords="225,368,367,408"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="132,212,319,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="238,249,290,366,285,369,233,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge10_Node000001_Node000003" title=" " alt="" coords="63,154,48,194,47,216,53,236,69,260,89,282,135,318,186,346,234,365,232,370,184,351,133,323,85,286,65,263,48,238,42,217,43,193,58,152"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="105,147,167,186,207,209,204,214,164,190,102,151"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="361,116,490,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="369,148,317,168,276,191,242,214,239,210,273,186,315,163,367,143"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="343,212,508,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="428,155,428,212,423,212,423,155"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="532,212,671,237"/>
+<area shape="poly" id="edge9_Node000008_Node000005" title=" " alt="" coords="472,144,515,163,587,209,584,214,512,168,470,149"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="406,13,445,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="428,52,428,116,423,116,423,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="411,250,338,346,316,370,312,366,334,342,407,247"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="586,250,539,299,508,325,475,346,422,368,368,381,367,375,420,363,472,342,505,320,535,295,582,246"/>
+</map>

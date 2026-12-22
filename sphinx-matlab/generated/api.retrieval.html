@@ -1,0 +1,566 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.retrieval &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.sim" href="api.sim.html" />
+    <link rel="prev" title="api.qsys" href="api.qsys.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.retrieval</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.retrieval.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.qsys.html" class="btn btn-neutral float-left" title="api.qsys" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sim.html" class="btn btn-neutral float-right" title="api.sim" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-retrieval">
+<h1>api.retrieval<a class="headerlink" href="#api-retrieval" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.retrieval">
+<dt class="sig sig-object mat" id="retrieval_rayint">
+<span class="sig-name descname"><span class="pre">retrieval_rayint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">nquad</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_rayint" title="Link to this definition"></a></dt>
+<dd><p>Approximates the cache normalizing constant E(m) by the ray/eikonal expansion</p>
+<p>Evaluates the geometrical-optics (WKB) asymptotic expansion of the normalizing constant computed exactly by cache_erec, and returns it in the SAME normalization, so that the two are interchangeable:</p>
+<p>E(m,n) = E(m,n-1) + sum_j gamma_{n,j} m_j E(m-1_j,n-1),   E(0,0)=1</p>
+<p>Writing E = prod_j m_j! * Et, the relaxation Et ~ H exp(phi/eps) with n = y/eps and m_j = x_j/eps turns the recursion into the eikonal equation e^{phi_y} = 1 + sum_j gamma_j(y) e^{-phi_j}, whose rays carry constants xi_j = e^{-phi_j}. With S(v) = 1 + sum_j gamma_j(v) xi_j the solution is</p>
+<p>x_j    = int_0^y gamma_j(v) xi_j / S(v) dv          (the saddle conditions) phi    = int_0^y log S(v) dv - sum_j x_j log xi_j H      = (2 pi)^{-h/2} sqrt(S(y)/S(0)) / sqrt(prod_j xi_j * det A) A_{ik} = d x_i / d xi_k</p>
+<p>and E ~ prod_j m_j! * eps^{h/2} H exp(phi/eps). Two evaluations are offered, selected by the type of the first argument.</p>
+<p>DISCRETE (gamma given as an n x h matrix). The ray integrals are the sums they discretize and the expansion collapses to the Laplace form</p>
+<p>Et ~ (2 pi)^{-h/2} exp(sum_k log D_k - sum_j m_j log xi_j) / sqrt(det Sigma)</p>
+<p>with D_k = 1 + sum_j gamma_{k,j} xi_j, sum_k gamma_{k,j} xi_j / D_k = m_j and Sigma = A * diag(xi) the Hessian in log xi. This is the default and is the more accurate of the two; the sqrt(S(y)/S(0)) factor above is exactly the Euler-Maclaurin term relating sum_k to int dv and is already accounted for.</p>
+<p>CONTINUUM (gamma given as a function handle v -&gt; [numel(v) x h] on v in [0,1]). The ray integrals are evaluated by composite Simpson quadrature on the profile itself, which is the form written in the note; it is as accurate as the discrete form at low occupancy and 1.3 to 1.5 times less accurate at moderate and high occupancy, but does not need the n rows.</p>
+<p>ACCURACY. The relative error is O(1/n) at fixed occupancy but is governed by the smallest occupancy rather than by n, tracking 0.14 * ( 1/min_j m_j + 1/(n - sum_j m_j) ), so a per cent needs every m_j and n - sum_j m_j above about 30 and a part in a thousand needs them above about 300. The estimate is returned in OUT.relerrEst. Lists with m_j = 0 contribute nothing and are dropped before the saddle is solved, so they neither degrade the expansion nor make it singular.</p>
+<p>This covers the no-fetch (q=0) case, i.e. the same quantity as cache_erec. The delayed-hit extension carrying the fetch coordinates is not implemented: its eikonal is known but its amplitude has not been derived, and a partial amplitude would be silently wrong rather than merely approximate.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>gamma</strong> – Access factors gamma(k,j), n x h; or a handle &#64;(v) returning numel(v) x h for v in [0,1]</p></li>
+<li><p><strong>m</strong> – Cache list capacities, 1 x h</p></li>
+<li><p><strong>n</strong> – Number of items (required, and used only, with a function handle)</p></li>
+<li><p><strong>nquad</strong> – (Optional) composite Simpson nodes for the continuum form (default 4097, forced odd)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Normalizing constant, same normalization as cache_erec (Inf on overflow; use logE)
+logE: Natural logarithm of E, safe for large n
+out: Struct with the ray quantities: xi, phi, logdetSigma, S0, Sy, method, relerrEst, iter</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="api.cache.html#cache_erec" title="cache_erec"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">cache_erec()</span></code></a>, <a class="reference internal" href="#retrieval_nc" title="retrieval_nc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">retrieval_nc()</span></code></a>, <a class="reference internal" href="#retrieval_mva" title="retrieval_mva"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">retrieval_mva()</span></code></a>, <a class="reference internal" href="#retrieval_fpi" title="retrieval_fpi"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">retrieval_fpi()</span></code></a></p>
+</div>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_rayint</span><span class="p">(</span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">)</span><span class="w">                 </span><span class="c">% gamma is n x h</span>
+<span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_rayint</span><span class="p">(</span><span class="n">gfun</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="w">               </span><span class="c">% gfun is @(v) -&gt; numel(v) x h</span>
+<span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">logE</span><span class="p">,</span><span class="w"> </span><span class="n">out</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_rayint</span><span class="p">(</span><span class="k">...</span><span class="c">)</span>
+<span class="p">[</span><span class="k">...</span><span class="c">] = retrieval_rayint(..., nquad)           % Simpson nodes, continuum form</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>G. Casale, “Accelerating Performance Inference over Closed Systems by
+Asymptotic Methods”, ACM SIGMETRICS, 2017 (asymptotic expansion of the
+normalizing constant integral); the ray/eikonal form used here follows the
+geometrical-optics construction for the RR cache.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="retrieval_nc">
+<span class="sig-name descname"><span class="pre">retrieval_nc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">eta</span></em>, <em class="sig-param"><span class="pre">gamma</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_nc" title="Link to this definition"></a></dt>
+<dd><p>Computes the delayed-hit cache normalizing constant E(v,m) by the exact recurrence</p>
+<p>Recursively computes the normalizing constant E(v,m) of a list-based cache with delayed hits, whose retrieval system has one IS station (index s=0) and r PS stations (s=1,…,r), using the exact recurrence relation</p>
+<p>E(v,m) = (1 + lambda_k*eta_{0,k}) E_k(v,m) + sum_{s=1}^{r} lambda_k*eta_{s,k}*(v_s+1) E_k(v+1_s, m) + sum_{j=1}^{h} m_j*gamma_{k,j} E_k(v, m-1_j)</p>
+<p>where E_k is the same constant for the system without item k. Boundary conditions are E = 1 if there are no items left and E = 0 if sum_j m_j exceeds the number of items or any m_j &lt; 0. The plain normalizing constant is recovered as E(m) = E(0,m).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>v</strong> – Moment-order vector for the PS stations (zeros(1,r) for the plain constant)</p></li>
+<li><p><strong>m</strong> – Cache list capacities</p></li>
+<li><p><strong>lambda</strong> – Per-item arrival rates</p></li>
+<li><p><strong>eta</strong> – Fetching demands eta(i,s+1)=eta_{s,i} (column 1 = IS station s=0, columns 2..r+1 = PS stations). A PS column models any symmetric/identical-rate single-server discipline (PS, SIRO, FCFS, LCFS-PR), insensitive to the per-list service order.</p></li>
+<li><p><strong>gamma</strong> – Access factors gamma(i,j)=gamma_{i,j}</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Normalizing constant E(v,m)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">E</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_nc</span><span class="p">(</span><span class="n">v</span><span class="p">,</span><span class="w"> </span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="retrieval_mva">
+<span class="sig-name descname"><span class="pre">retrieval_mva</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">eta</span></em>, <em class="sig-param"><span class="pre">gamma</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_mva" title="Link to this definition"></a></dt>
+<dd><p>Computes exact miss, hit and delayed-hit metrics via the MVA recursion</p>
+<p>Implements the exact recursive characterization of the paper (Theorems “thm:arvthm” and “thm:pi_xi”, and eq. motivation_to_pi0_FPI) that the FPI heuristic (retrieval_fpi) approximates. For a list-based cache with delayed hits whose retrieval system has one IS station (s=0) and r PS stations (s=1,…,r), with phi^{(k)}_{s,i} the delayed-hit probability of item i at station s in the system WITHOUT item k:</p>
+<p>theta_{ij}(m) = gamma_{ij} / (1 + lambda_i eta_{0,i} + sum_{s=1}^r lambda_i eta_{s,i}(1 + sum_{k!=i} phi^{(i)}_{s,k}(m-1_j))) xi_j(m)       = m_j / sum_i theta_{ij}(m)(1 - pihit_i(m-1_j)) pi_{ij}(m)    = theta_{ij}(m) xi_j(m) (1 - pihit_i(m-1_j)) pihit_i(m)    = sum_j pi_{ij}(m) pi_{i0}(m)    = (1 - pihit_i(m)) / (1 + lambda_i eta_{0,i} + sum_{s=1}^r lambda_i eta_{s,i}(1 + sum_{k!=i} phi^{(i)}_{s,k}(m))) phi_{sk}(m)   = lambda_k pi_{k0}(m) eta_{s,k}(1 + sum_{i!=k} phi^{(k)}_{s,i}(m))   (s=1..r) phi_{0k}(m)   = lambda_k eta_{0,k} pi_{k0}(m)</p>
+<p>The recursion terminates at the empty item set and at the empty cache (pihit_i = 0). This is exact and agrees with retrieval_nc / retrieval_metrics; it is memoized over (item-subset, capacity) with O(2^n n^2 h r prod_j(1+m_j)) time, so it is feasible only for small systems (use retrieval_fpi otherwise).</p>
+<p>When sum(m) == n every item is always cached and the hit ratios come from the gamma-only product form (see saturated_phit below), since the recursion never assigns pi_{ij} at its boundary. sum(m) &gt; n is refused: every list is full in such a model, which admits no placement (retrieval_nc returns 0).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>m</strong> – Cache list capacities (1 x h)</p></li>
+<li><p><strong>lambda</strong> – Per-item arrival rates (1 x n)</p></li>
+<li><p><strong>eta</strong> – Fetching demands eta(i,s+1)=eta_{s,i} (column 1 = IS station s=0, columns 2..r+1 = PS stations), (n x (r+1))</p></li>
+<li><p><strong>gamma</strong> – Access factors gamma(i,j)=gamma_{i,j}, (n x h)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pmiss</em> – Miss ratios pi_{i,0}, (1 x n)
+phit: Hit ratios pi_{i,j}, (h x n)
+pdh: Delayed-hit probabilities phi_{s,i} for s=0,…,r, ((r+1) x n)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">pmiss</span><span class="p">,</span><span class="w"> </span><span class="n">phit</span><span class="p">,</span><span class="w"> </span><span class="n">pdh</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_mva</span><span class="p">(</span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="retrieval_metrics">
+<span class="sig-name descname"><span class="pre">retrieval_metrics</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">eta</span></em>, <em class="sig-param"><span class="pre">gamma</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_metrics" title="Link to this definition"></a></dt>
+<dd><p>Computes miss, hit and delayed-hit metrics for a delayed-hit cache</p>
+<p>Evaluates the performance measures of Proposition “prop:performance_measures” for a list-based cache with delayed hits whose retrieval system has one IS station (s=0) and r PS stations (s=1,…,r). Letting E(m)=E(0,m) be the normalizing constant and E_i the constant of the system without item i (both computed with retrieval_nc), the metrics are</p>
+<p>miss ratio          pi_{i,0} = E_i(m)/E(m) hit ratio (list j)  pi_{i,j} = m_j*gamma_{i,j}*E_i(m-1_j)/E(m) delayed hit (IS)    phi_{0,i} = lambda_i*eta_{0,i}*E_i(m)/E(m) delayed hit (PS s)  phi_{s,i} = lambda_i*eta_{s,i}*E_i(1_s,m)/E(m)</p>
+<p>These satisfy the balance pi_{i,0} + sum_s phi_{s,i} + sum_j pi_{i,j} = 1 for every item i (eq. balance).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>m</strong> – Cache list capacities (1 x h)</p></li>
+<li><p><strong>lambda</strong> – Per-item arrival rates (1 x n)</p></li>
+<li><p><strong>eta</strong> – Fetching demands eta(i,s+1)=eta_{s,i} (column 1 = IS station s=0, columns 2..r+1 = PS stations), (n x (r+1)). A PS column models any symmetric/identical-rate single-server discipline (PS, SIRO, FCFS, LCFS-PR), insensitive to the per-list service order.</p></li>
+<li><p><strong>gamma</strong> – Access factors gamma(i,j)=gamma_{i,j}, (n x h)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pmiss</em> – Miss ratios pi_{i,0}, (1 x n)
+phit: Hit ratios pi_{i,j}, (h x n)
+pdh: Delayed-hit probabilities phi_{s,i} for s=0,…,r, ((r+1) x n)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">pmiss</span><span class="p">,</span><span class="w"> </span><span class="n">phit</span><span class="p">,</span><span class="w"> </span><span class="n">pdh</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_metrics</span><span class="p">(</span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="retrieval_fpi_latency">
+<span class="sig-name descname"><span class="pre">retrieval_fpi_latency</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">station_type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_fpi_latency" title="Link to this definition"></a></dt>
+<dd><p>Approximates the mean delayed-hit count d_i and expected latency Z</p>
+<p>Implements the latency-approximation algorithm of the paper (Appendix “sec:fpi-di”, Algorithm “Approximation procedure of the latency Z”), based on Theorem “thm:di”:</p>
+<p>d_i = phi_i * lambda_i * E0[F_i^2] / (2 E0[F_i])</p>
+<p>where F_i is the fetch-period duration of item i and E0[.] is the Palm expectation conditioned on a miss. The fetch moments are obtained from a reduced absorbing CTMC of item i’s visits to the retrieval stations:</p>
+<p>E0[F_i^k] = k! * pi_e^{(i)} (-D0^{(i)})^{-k} e        (eq. moments)</p>
+<p>Steps (per the algorithm): 1. FPI on the full system -&gt; phi_i, pi_{i,0}            (retrieval_fpi) 2. For each i: cavity occupancy phi~_s^{(i)} = sum_{k!=i} phi_{s,k}, read off the step-1 fixed point with item i’s own term removed. This is the same cavity retrieval_fpi applies internally in its sharing factor F(s,i) = 1 + sum_{k!=i} phi_{s,k} (eq. theta_FPI), so the fetch time the moments are built on is the one that produced phi_i. 3. Reduced CTMC for item i: one block of PH phases per station; shared stations (PS/SIRO/FCFS/LCFSPR) have their rates slowed by 1/(1+phi~_s^{(i)}) while IS stations stay independent; routing per R; absorption = return to cache. D0^{(i)} = transient subgenerator, pi_e^{(i)} = entry distribution (R(outside-&gt;s) * PH-initial). 4. Moments via eq. moments -&gt; d_i via Theorem thm:di. 5. Z = sum_i(phi_i + d_i) / sum_i lambda_i   (eq. latency tot), i.e. Little’s law over ALL read requests: hits contribute zero wait, so Z is the mean latency per request at the cache.</p>
+<p>Routing convention: R is (S+1) x (S+1) x n; index 1 = outside (entry on miss / return to cache on completion), indices 2..S+1 = retrieval stations 1..S; R(a,b,i) is the routing probability from a to b for item i (rows sum to 1).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>m</strong> – Cache list capacities (1 x h)</p></li>
+<li><p><strong>lambda</strong> – Per-item arrival rates (1 x n)</p></li>
+<li><p><strong>gamma</strong> – Access factors gamma(i,j)=gamma_{i,j}, (n x h)</p></li>
+<li><p><strong>alpha</strong> – Cell(1,S); alpha{s}(1,:,i) PH entry vector of item i at station s</p></li>
+<li><p><strong>T</strong> – Cell(1,S); T{s}(:,:,i) PH subgenerator of item i at station s</p></li>
+<li><p><strong>R</strong> – (S+1) x (S+1) x n routing matrices (index 1 = outside, 2..S+1 = stations)</p></li>
+<li><p><strong>station_type</strong> – (1 x S) string/cellstr per station, one of “IS”, “PS”, “SIRO”, “FCFS”, “LCFSPR”. PS and LCFSPR (symmetric/insensitive BCMP disciplines) admit general phase-type service and class-dependent rates. SIRO and FCFS require exponential (single-phase) service with identical per-class rates; otherwise an error is raised.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>Z</em> – Expected latency of the delayed-hit system, averaged over all read requests (hits wait 0)
+d: Mean number of delayed hits awaiting fetch, per item (1 x n)
+phi: Delayed-hit ratio phi_i per item (1 x n)
+pi0: Miss ratio pi_{i,0} per item (1 x n)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">Z</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">,</span><span class="w"> </span><span class="n">phi</span><span class="p">,</span><span class="w"> </span><span class="n">pi0</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_fpi_latency</span><span class="p">(</span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="nb">alpha</span><span class="p">,</span><span class="w"> </span><span class="n">T</span><span class="p">,</span><span class="w"> </span><span class="n">R</span><span class="p">,</span><span class="w"> </span><span class="n">station_type</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="retrieval_fpi">
+<span class="sig-name descname"><span class="pre">retrieval_fpi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">eta</span></em>, <em class="sig-param"><span class="pre">gamma</span></em>, <em class="sig-param"><span class="pre">max_iter</span></em>, <em class="sig-param"><span class="pre">tol</span></em><span class="sig-paren">)</span><a class="headerlink" href="#retrieval_fpi" title="Link to this definition"></a></dt>
+<dd><p>Approximates miss, hit and delayed-hit metrics of a delayed-hit cache via FPI</p>
+<p>Implements the fixed-point heuristic of the paper (Sec. “Fixed-Point Heuristic”, eqs. theta/xi/pi/pi_0/phi_FPI) for a list-based cache with delayed hits whose retrieval system has one IS station (s=0) and r PS stations (s=1,…,r). The heuristic truncates the regular perturbation expansion at 0th order (pi_{i,l}(m-1_j) ~ pi_{i,l}(m)) and solves the resulting nonlinear system by successive substitution. Iteration t -&gt; t+1:</p>
+<p>F(s,i)     = 1 + sum_{k!=i} phi_{s,k}                         (s=1..r) D_i        = 1 + lambda_i*eta_{0,i} + sum_{s=1}^r lambda_i*eta_{s,i}*F(s,i) theta_{ij} = gamma_{ij} / D_i xi         : solved JOINTLY from m_j = sum_i theta_{ij} xi_j / (1 + sum_l theta_{il} xi_l), i.e. the no-delay cache fixed point with gamma := theta (cache_xi_fp) A_i        = 1 / (1 + sum_l theta_{il} xi_l) pi_{ij}    = theta_{ij} xi_j A_i pi_{i0}    = A_i / D_i phi_{0i}   = A_i lambda_i*eta_{0,i} / D_i phi_{si}   = A_i lambda_i*eta_{s,i}*F(s,i) / D_i                (s=1..r)</p>
+<p>The iteration starts from phi^[0] = 0 and from the cache without delayed hits, pi^[0] = cache_xi_fp(gamma, m), so sum_i pi_{ij} = m_j holds at EVERY iterate, not only at the fixed point. With no PS station (r = 0) D does not depend on phi, so a single pass is the fixed point.</p>
+<p>where phi_{s,k} is the delayed-hit probability of item k at PS station s. (The paper writes phi_{r,k} in eqs. theta_FPI/phi_FPI, but the exact recursion it approximates, eq. theta RS, uses the per-station index s; the two coincide for a single PS station.) The solution satisfies the balance pi_{i0} + sum_s phi_{si} + sum_j pi_{ij} = 1. Output orientation matches retrieval_metrics for direct comparison.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>m</strong> – Cache list capacities (1 x h)</p></li>
+<li><p><strong>lambda</strong> – Per-item arrival rates (1 x n)</p></li>
+<li><p><strong>eta</strong> – Fetching demands eta(i,s+1)=eta_{s,i} (column 1 = IS station s=0, columns 2..r+1 = PS stations), (n x (r+1)). A PS column models any symmetric/identical-rate single-server discipline (PS, SIRO, FCFS, LCFS-PR), all treated alike via the mean-field sharing slowdown.</p></li>
+<li><p><strong>gamma</strong> – Access factors gamma(i,j)=gamma_{i,j}, (n x h)</p></li>
+<li><p><strong>max_iter</strong> – Maximum number of iterations (default 1000)</p></li>
+<li><p><strong>tol</strong> – Convergence tolerance on relative change (default 1e-6)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>pmiss</em> – Miss ratios pi_{i,0}, (1 x n)
+phit: Hit ratios pi_{i,j}, (h x n)
+pdh: Delayed-hit probabilities phi_{s,i} for s=0,…,r, ((r+1) x n)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">pmiss</span><span class="p">,</span><span class="w"> </span><span class="n">phit</span><span class="p">,</span><span class="w"> </span><span class="n">pdh</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_fpi</span><span class="p">(</span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">)</span>
+<span class="p">[</span><span class="n">pmiss</span><span class="p">,</span><span class="w"> </span><span class="n">phit</span><span class="p">,</span><span class="w"> </span><span class="n">pdh</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">retrieval_fpi</span><span class="p">(</span><span class="n">m</span><span class="p">,</span><span class="w"> </span><span class="n">lambda</span><span class="p">,</span><span class="w"> </span><span class="n">eta</span><span class="p">,</span><span class="w"> </span><span class="nb">gamma</span><span class="p">,</span><span class="w"> </span><span class="n">max_iter</span><span class="p">,</span><span class="w"> </span><span class="n">tol</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_retrieval_inputs">
+<span class="sig-name descname"><span class="pre">cache_retrieval_inputs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">lambdaOverride</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_retrieval_inputs" title="Link to this definition"></a></dt>
+<dd><p>Builds the inputs of the retrieval (delayed-hit) analytic algorithms from a model</p>
+<p>Given the NetworkStruct of a cache equipped with a retrieval system (Cache.setRetrievalSystem), reconstructs the inputs required by the retrieval_* algorithms (retrieval_nc, retrieval_metrics, retrieval_fpi, retrieval_fpi_latency):</p>
+<p>m            cache list capacities (1 x h) lambda       per-item arrival rates (1 x n)         = sourceRate * pread gamma        access factors gamma_{i,j} (n x h)     via cache_gamma_lp eta          fetching demands eta_{s,i} (n x (r+1)) col 1 = IS, cols 2.. = PS alpha        cell(1,S); alpha{s}(1,:,i) PH entry vector of item i at station s T            cell(1,S); T{s}(:,:,i) PH subgenerator of item i at station s R            (S+1) x (S+1) x n routing matrices (index 1 = cache/outside, 2..S+1 = retrieval stations), R(a,b,i) probability a-&gt;b for item i station_type (1 x S) string per retrieval station, one of “IS”, “PS”, “SIRO”, “FCFS”, “LCFSPR” (mapped from sn.sched)</p>
+<p>The retrieval system is single-class (IRM): exactly one read class may route into the retrieval system. Supported retrieval scheduling policies are IS, PS, SIRO, FCFS and LCFSPR. IS is independent; PS, SIRO, FCFS and LCFSPR use the mean-field sharing slowdown. PS and LCFSPR (symmetric/insensitive BCMP disciplines) admit general phase-type service and class-dependent rates; SIRO and FCFS require exponential service with identical per-class rates. Any other scheduling policy raises an error, matching retrieval_fpi_latency.</p>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">m</span><span class="p">,</span><span class="n">lambda</span><span class="p">,</span><span class="nb">gamma</span><span class="p">,</span><span class="n">eta</span><span class="p">,</span><span class="nb">alpha</span><span class="p">,</span><span class="n">T</span><span class="p">,</span><span class="n">R</span><span class="p">,</span><span class="n">station_type</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cache_retrieval_inputs</span><span class="p">(</span><span class="n">sn</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[…] = CACHE_RETRIEVAL_INPUTS(SN) builds the retrieval-algorithm inputs from
+an OPEN cache model (per-item rate lambda = sourceRate * pread).</p>
+<p>[…] = CACHE_RETRIEVAL_INPUTS(SN, LAMBDAOVERRIDE) uses the supplied read-class
+arrival rate LAMBDAOVERRIDE (a scalar rate for the single read class) instead of
+the Source throughput, so the same inputs can be built for a CLOSED integrated
+cache-queueing sublayer where the read rate comes from the network solution
+(da_cacheqn_retrieval). All other inputs (gamma, eta, alpha, T, R) are unchanged.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.qsys.html" class="btn btn-neutral float-left" title="api.qsys" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sim.html" class="btn btn-neutral float-right" title="api.sim" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

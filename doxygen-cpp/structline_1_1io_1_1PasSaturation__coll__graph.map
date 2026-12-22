@@ -1,0 +1,9 @@
+<map id="line::io::PasSaturation" name="line::io::PasSaturation">
+<area shape="rect" id="Node000001" title="The per&#45;class saturation cutoffs of a count&#45;indexed rate table." alt="" coords="5,293,168,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="17,197,156,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,237,89,293,84,293,84,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="22,101,151,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="89,141,89,197,84,197,84,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="67,5,106,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="89,45,89,101,84,101,84,45"/>
+</map>

@@ -1,0 +1,1271 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>io.+linemodel.+dist &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="io.+linemodel.+node" href="io.%2Blinemodel.%2Bnode.html" />
+    <link rel="prev" title="io.+linemodel" href="io.%2Blinemodel.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">io.+linemodel.+dist</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/io.+linemodel.+dist.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="io.%2Blinemodel.html" class="btn btn-neutral float-left" title="io.+linemodel" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.%2Bnode.html" class="btn btn-neutral float-right" title="io.+linemodel.+node" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="io-linemodel-dist">
+<h1>io.+linemodel.+dist<a class="headerlink" href="#io-linemodel-dist" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-io.+linemodel.+dist">
+<dt class="sig sig-object mat" id="linemodel.dist.NNPPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">NNPPCodec</span></span><a class="headerlink" href="#linemodel.dist.NNPPCodec" title="Link to this definition"></a></dt>
+<dd><p>NNPPCODEC  Codec of the nonstationary non-Poisson process (thinning / SCIATA).</p>
+<dl>
+<dt>Wire form, with every field inside “params” as in NHPPCodec:</dt><dd><dl>
+<dt>{“type”:”NNPP”,”params”:{</dt><dd><dl>
+<dt>“rate”:{“kind”:”eptmp”,”alpha”:[..],”gamma”:[..],”omega”:[..],”phi”:[..]}</dt><dd><div class="line-block">
+<div class="line">{“kind”:”pwlinear”,”times”:[..],”rates”:[..]},</div>
+</div>
+</dd>
+</dl>
+<p>“horizon”:S, “dispersion”:C, “cyclic”:bool, “Q”:int}}</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>The horizon is redundant for pwlinear (it is the last knot) and is
+written anyway; on read it is checked against the knots. The majorizer is
+not written: it is a deterministic function of the fields above.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NNPPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NNPPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NNPPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NNPPCodec.decode" title="Link to this definition"></a></dt>
+<dd><p>Reads the fields from “params”; when “params” is absent the
+same fields are taken from the top level (tolerance only).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NNPPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NNPPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NNPPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NNPPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.TimedCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">TimedCodec</span></span><a class="headerlink" href="#linemodel.dist.TimedCodec" title="Link to this definition"></a></dt>
+<dd><p>TIMEDCODEC  Codec of the time-inhomogeneous MAPt and PHt. Segment matrices go
+out as a cell of matrices, one per segment, so a single-segment schedule
+keeps its nesting instead of collapsing.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.TimedCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.TimedCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.TimedCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.TimedCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.TimedCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">cn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.TimedCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.TimedCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.TimedCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">ScalarCodec</span></span><a class="headerlink" href="#linemodel.dist.ScalarCodec" title="Link to this definition"></a></dt>
+<dd><p>SCALARCODEC  Codec of every distribution whose wire form is a flat list of
+scalar parameters, {“type”: T, “params”: {name: value, …}}.</p>
+<p>One row of TABLE per family: MATLAB class (also the wire type), the JSON
+parameter names, the getParam index each is read from, and the
+constructor that rebuilds the distribution from the decoded params. A new
+family of this shape is one new row, nothing else.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ScalarCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ScalarCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">cn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ScalarCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec.table">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">table</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ScalarCodec.table" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ScalarCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ScalarCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.ReplayerCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">ReplayerCodec</span></span><a class="headerlink" href="#linemodel.dist.ReplayerCodec" title="Link to this definition"></a></dt>
+<dd><p>REPLAYERCODEC  Codec of the trace-driven Replayer: the trace file name and
+mean, plus an APH fit as a fallback for a reader without the file.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ReplayerCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ReplayerCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ReplayerCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ReplayerCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ReplayerCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ReplayerCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ReplayerCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ReplayerCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.RAPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">RAPCodec</span></span><a class="headerlink" href="#linemodel.dist.RAPCodec" title="Link to this definition"></a></dt>
+<dd><p>RAPCODEC  Codec of the rational arrival process (H0, H1).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.RAPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.RAPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.RAPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.RAPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.RAPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.RAPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.RAPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.RAPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">PriorCodec</span></span><a class="headerlink" href="#linemodel.dist.PriorCodec" title="Link to this definition"></a></dt>
+<dd><p>PRIORCODEC  Codec of Prior: a discrete mixture of alternatives with prior
+probabilities, or a continuous parameter law plus the factory it feeds,
+the factory carried as the distribution it builds with the parameter
+left in the slots it fills (FACTORY, SLOTSUBST).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.factory">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">factory</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">prior</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.factory" title="Link to this definition"></a></dt>
+<dd><p>Encode a continuous Prior’s factory as the distribution it BUILDS.</p>
+<p>The handle theta -&gt; Distribution cannot cross JSON, but the distribution it
+returns can, with the parameter left in the slot the handle fills: probing at
+two distinct quantiles of the parameter law identifies that slot, and a reader
+that substitutes theta there rebuilds the same alternative at ANY node count,
+so options.samples still means what it means in MATLAB. A factory that
+transforms the parameter instead of placing it (&#64;(m) Exp(1/m)) has no such
+slot and is refused by name – see _kb/09-ldes-and-cache.md.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.slotSubst">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">slotSubst</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tmpl</span></em>, <em class="sig-param"><span class="pre">slots</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.slotSubst" title="Link to this definition"></a></dt>
+<dd><p>Place the Prior parameter into the slots of a factory template distribution.</p>
+<p>The twin of PriorCodec.factory: the template carries the
+constant parameters as probed and each named slot is overwritten with theta,
+so json2dist rebuilds the alternative the MATLAB factory handle would return.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PriorCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PriorCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">PHCodec</span></span><a class="headerlink" href="#linemodel.dist.PHCodec" title="Link to this definition"></a></dt>
+<dd><p>PHCODEC  Codec of PH and APH, carried in the “ph” object (alpha, T). It is also
+the representation read from ANY document carrying “ph” (see
+DistCodec.REPRESENTATIONS), which is how a Replayer’s APH fit comes back.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PHCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PHCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">cn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PHCodec.encode" title="Link to this definition"></a></dt>
+<dd><p>Keep the concrete class: an APH written back as a generic PH is a
+lossy downgrade, since solver feature sets admit APH but not PH.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec.phObject">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">phObject</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PHCodec.phObject" title="Link to this definition"></a></dt>
+<dd><p>PH = PHOBJECT(ALPHA, T) the “ph” object of the wire format.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.PHCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.PHCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.NHPPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">NHPPCodec</span></span><a class="headerlink" href="#linemodel.dist.NHPPCodec" title="Link to this definition"></a></dt>
+<dd><p>NHPPCODEC  Codec of the piecewise-constant non-homogeneous Poisson process.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NHPPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NHPPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NHPPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NHPPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NHPPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NHPPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.NHPPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.NHPPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkerCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MarkerCodec</span></span><a class="headerlink" href="#linemodel.dist.MarkerCodec" title="Link to this definition"></a></dt>
+<dd><p>MARKERCODEC  Codec of the parameterless markers Disabled and Immediate.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkerCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkerCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkerCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkerCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkerCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">cn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkerCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkerCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkerCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedTimedCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MarkedTimedCodec</span></span><a class="headerlink" href="#linemodel.dist.MarkedTimedCodec" title="Link to this definition"></a></dt>
+<dd><p>MARKEDTIMEDCODEC  Codec of the marked time-inhomogeneous MMAPt and MPHt.
+Mark-major nesting: D1k{c}{j} (resp. exit{c}{j}) is mark c in segment j.
+The mark index is outermost so the key matches the stationary MMAP’s own
+‘D1k’, which is also mark-indexed, and each mark’s segments go through the
+same per-segment read the unmarked schedules use.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedTimedCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedTimedCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedTimedCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedTimedCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedTimedCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedTimedCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedTimedCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedTimedCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMMPPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MarkedMMPPCodec</span></span><a class="headerlink" href="#linemodel.dist.MarkedMMPPCodec" title="Link to this definition"></a></dt>
+<dd><p>MARKEDMMPPCODEC  Codec of MarkedMMPP, D = {D0, D11, …, D1K}. It extends
+MarkovModulated, not MarkedMAP, so it is not the MMAP codec – see
+_kb/09-ldes-and-cache.md</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMMPPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMMPPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMMPPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMMPPCodec.decode" title="Link to this definition"></a></dt>
+<dd><p>the ctor rebuilds the aggregate D1 from the K == length(D)-1 form</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMMPPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMMPPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMMPPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMMPPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMAPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MarkedMAPCodec</span></span><a class="headerlink" href="#linemodel.dist.MarkedMAPCodec" title="Link to this definition"></a></dt>
+<dd><p>MARKEDMAPCODEC  Codec of MarkedMAP, written as type MMAP with {D0, per-mark
+D1k}; the aggregate D1 is rebuilt on load by the constructor
+(K == length(D)-1 form).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMAPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMAPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMAPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMAPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMAPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMAPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MarkedMAPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MarkedMAPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MPHCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MPHCodec</span></span><a class="headerlink" href="#linemodel.dist.MPHCodec" title="Link to this definition"></a></dt>
+<dd><p>MPHCODEC  Codec of the marked PH, written as (alpha, S, exits) rather than as
+the M3A cell it lowers to: writing the lowered cell would come back as a
+plain MMAP and lose the process type. The lowering is the constructor’s
+job on read.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MPHCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MPHCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MPHCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MPHCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MPHCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MPHCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MPHCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MPHCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MECodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MECodec</span></span><a class="headerlink" href="#linemodel.dist.MECodec" title="Link to this definition"></a></dt>
+<dd><p>MECODEC  Codec of ME and CME. CME goes on the wire as its (alpha, A) ME
+representation; the subclass tag is not preserved.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MECodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MECodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MECodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MECodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MECodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MECodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MECodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MECodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MAPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MAPCodec</span></span><a class="headerlink" href="#linemodel.dist.MAPCodec" title="Link to this definition"></a></dt>
+<dd><p>MAPCODEC  Codec of MAP, carried in the “map” object (D0, D1).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MAPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MAPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MAPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MAPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MAPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MAPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MAPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MAPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.HyperExpCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">HyperExpCodec</span></span><a class="headerlink" href="#linemodel.dist.HyperExpCodec" title="Link to this definition"></a></dt>
+<dd><p>HYPEREXPCODEC  Codec of HyperExp, in two wire forms: 2-phase (scalar p) and
+n-phase (vector p, lambda). param2/param3 both store the FULL n-phase rate
+vector – see _kb/09-ldes-and-cache.md</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.HyperExpCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.HyperExpCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.HyperExpCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.HyperExpCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.HyperExpCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.HyperExpCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.HyperExpCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.HyperExpCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpolynomialCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">ExpolynomialCodec</span></span><a class="headerlink" href="#linemodel.dist.ExpolynomialCodec" title="Link to this definition"></a></dt>
+<dd><p>EXPOLYNOMIALCODEC  Codec of Expolynomial: a nested object, mirroring the Python
+writer (the density is an expolynomial expression string, not a numeric
+parameter). “Inf” carries an unbounded latest firing time.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpolynomialCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpolynomialCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpolynomialCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpolynomialCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpolynomialCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpolynomialCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpolynomialCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpolynomialCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">ExpCodec</span></span><a class="headerlink" href="#linemodel.dist.ExpCodec" title="Link to this definition"></a></dt>
+<dd><p>EXPCODEC  Codec of Exp. ‘lambda’ is canonical; ‘rate’ is accepted on read
+(the manual’s published LQN example uses it, and Python honours it).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.ExpCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.ExpCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.EmpiricalCDFCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">EmpiricalCDFCodec</span></span><a class="headerlink" href="#linemodel.dist.EmpiricalCDFCodec" title="Link to this definition"></a></dt>
+<dd><p>EMPIRICALCDFCODEC  Codec of EmpiricalCDF. Its data is [F, x] rows (cdf value,
+support point), as assembled by the two-argument ctor; the two columns go
+on the wire separately.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.EmpiricalCDFCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.EmpiricalCDFCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.EmpiricalCDFCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.EmpiricalCDFCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.EmpiricalCDFCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.EmpiricalCDFCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.EmpiricalCDFCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.EmpiricalCDFCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.MixtureAtomCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">MixtureAtomCodec</span></span><a class="headerlink" href="#linemodel.dist.MixtureAtomCodec" title="Link to this definition"></a></dt>
+<dd><p>MIXTUREATOMCODEC  Codec of the wrappers that add an atom to a continuous
+law: MassAtOrigin, {“type”: “MassAtOrigin”, “params”: {“p0”: p},
+“dist”: {…}}, and Defective, {“type”: “Defective”, “params”:
+{“pInf”: p}, “dist”: {…}}, the inner law encoded recursively.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MixtureAtomCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MixtureAtomCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MixtureAtomCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MixtureAtomCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MixtureAtomCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">cn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MixtureAtomCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.MixtureAtomCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.MixtureAtomCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.DMAPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">DMAPCodec</span></span><a class="headerlink" href="#linemodel.dist.DMAPCodec" title="Link to this definition"></a></dt>
+<dd><p>DMAPCODEC  Codec of the discrete-time MAP. Distinct from MAP on the wire:
+D0+D1 is stochastic, not an infinitesimal generator, so a reader must not
+rebuild it as MAP.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DMAPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DMAPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DMAPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DMAPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DMAPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DMAPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DMAPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DMAPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.CoxianCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">CoxianCodec</span></span><a class="headerlink" href="#linemodel.dist.CoxianCodec" title="Link to this definition"></a></dt>
+<dd><p>COXIANCODEC  Codec of Coxian and Cox2, both written as type Coxian (mu, phi).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.CoxianCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.CoxianCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.CoxianCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.CoxianCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.CoxianCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.CoxianCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.CoxianCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.CoxianCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.DiscreteSamplerCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">DiscreteSamplerCodec</span></span><a class="headerlink" href="#linemodel.dist.DiscreteSamplerCodec" title="Link to this definition"></a></dt>
+<dd><p>DISCRETESAMPLERCODEC  Codec of DiscreteSampler (pmf p over support x).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DiscreteSamplerCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DiscreteSamplerCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DiscreteSamplerCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DiscreteSamplerCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DiscreteSamplerCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DiscreteSamplerCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.DiscreteSamplerCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.DiscreteSamplerCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.BMAPCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">BMAPCodec</span></span><a class="headerlink" href="#linemodel.dist.BMAPCodec" title="Link to this definition"></a></dt>
+<dd><p>BMAPCODEC  Codec of the batch MAP, D = {D0, D1, …, Dk} with Dk driving
+batches of size k. Must never be emitted as an MMAP (its mark index is a
+batch size, not a class) – see _kb/09-ldes-and-cache.md</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMAPCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMAPCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMAPCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMAPCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMAPCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMAPCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMAPCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMAPCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.dist.BMMAPtCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.dist.</span></span><span class="sig-name descname"><span class="pre">BMMAPtCodec</span></span><a class="headerlink" href="#linemodel.dist.BMMAPtCodec" title="Link to this definition"></a></dt>
+<dd><p>BMMAPTCODEC  Codec of the batch marked time-inhomogeneous MAP. Mark-major then
+batch then segment: D1kb{c}{b}{j} releases b jobs of mark c in segment j.
+The mark index stays outermost so the key extends the MMAPt ‘D1k’ rather
+than reshaping it, and the batch axis is DENSE in b = 1..B exactly as
+BMAP’s own ‘D’ is. The derived per-mark and aggregate blocks are NOT
+written: the constructor rebuilds them, so the document cannot carry a sum
+that disagrees with its own parts.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMMAPtCodec.classes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">classes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMMAPtCodec.classes" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMMAPtCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMMAPtCodec.decode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMMAPtCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMMAPtCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.dist.BMMAPtCodec.types">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.dist.BMMAPtCodec.types" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="io.%2Blinemodel.html" class="btn btn-neutral float-left" title="io.+linemodel" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.%2Bnode.html" class="btn btn-neutral float-right" title="io.+linemodel.+node" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

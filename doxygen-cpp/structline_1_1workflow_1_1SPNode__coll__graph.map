@@ -1,0 +1,10 @@
+<map id="line::workflow::SPNode&lt; T &gt;" name="line::workflow::SPNode&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,293,213,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="104,197,291,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="179,235,122,295,118,291,175,231"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="118,101,247,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="189,140,198,197,193,198,184,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="69,5,107,31"/>
+<area shape="poly" id="edge4_Node000001_Node000004" title=" " alt="" coords="90,45,89,124,95,222,109,293,104,294,89,223,84,124,84,44"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="111,38,173,99,169,103,107,42"/>
+</map>

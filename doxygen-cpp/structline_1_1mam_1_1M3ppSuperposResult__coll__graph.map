@@ -1,0 +1,10 @@
+<map id="line::mam::M3ppSuperposResult&lt; T &gt;" name="line::mam::M3ppSuperposResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Result of the superposition fits." alt="" coords="5,328,276,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="61,217,220,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="143,271,143,328,138,328,138,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="121,5,160,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="140,45,135,101,136,165,141,217,136,218,131,165,130,101,135,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="213,101,343,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="170,36,263,99,260,103,167,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="257,138,164,219,160,215,253,134"/>
+</map>

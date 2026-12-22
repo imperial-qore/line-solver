@@ -1,0 +1,9 @@
+<map id="line::lal::ActionRef" name="line::lal::ActionRef">
+<area shape="rect" id="Node000001" title=" " alt="" coords="42,191,183,216"/>
+<area shape="rect" id="Node000002" href="$classline_1_1lal_1_1Agent.html" title="A finite&#45;state agent with active, weighted passive and immediate transitions (handle semantics)." alt="" coords="5,95,121,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="75,132,91,165,106,189,102,192,86,168,70,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="145,95,232,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="173,132,124,192,120,189,169,129"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="119,5,258,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="191,59,191,94,186,94,186,59"/>
+</map>

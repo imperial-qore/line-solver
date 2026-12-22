@@ -1,0 +1,11 @@
+<map id="line::mc::HittingDistSuccessors" name="line::mc::HittingDistSuccessors">
+<area shape="rect" id="Node000001" title="Successor states of a state and their rates (function form)." alt="" coords="157,308,381,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="113,197,288,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="224,248,263,306,259,309,219,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="254,101,419,127"/>
+<area shape="poly" id="edge5_Node000001_Node000003" title=" " alt="" coords="338,141,327,208,317,247,302,285,284,309,280,306,297,283,312,246,322,207,332,140"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="283,134,250,153,229,175,213,199,208,196,225,172,247,149,281,129"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,135,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="63,45,55,85,56,106,63,125,80,148,101,167,149,195,146,200,98,171,76,152,58,128,51,107,50,84,58,44"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="116,33,305,99,303,104,115,38"/>
+</map>

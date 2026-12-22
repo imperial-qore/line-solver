@@ -1,0 +1,23 @@
+<map id="line::env::EnvGenerator&lt; T &gt;" name="line::env::EnvGenerator&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The outputs of getGenerator, in the reference&#39;s order." alt="" coords="880,206,1092,231"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="612,164,751,204"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="764,191,880,204,879,209,764,196"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,89,44,114"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="57,90,68,88,163,81,321,74,478,74,536,79,569,88,581,103,584,120,585,135,594,150,613,164,610,168,590,154,580,137,579,120,577,105,567,93,535,84,478,79,322,79,163,86,68,93,58,95"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="188,175,317,201"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="58,111,219,173,217,178,56,116"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="592,100,771,140"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="39,76,51,62,67,51,92,42,113,40,161,41,276,32,367,23,411,23,457,26,509,35,569,51,617,72,656,98,653,102,614,77,567,56,508,40,456,31,411,28,368,29,277,37,161,47,113,45,93,47,69,56,55,66,43,79"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="601,293,762,347"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="31,127,41,188,63,266,80,306,102,344,129,378,163,406,216,435,265,452,311,457,357,454,403,443,452,426,567,386,607,368,643,345,646,350,610,372,569,390,454,431,404,448,357,459,311,463,264,457,214,440,160,410,126,382,98,347,75,309,58,268,36,189,26,128"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="331,185,568,184,612,183,612,189,568,189,331,191"/>
+<area shape="poly" id="edge7_Node000005_Node000004" title=" " alt="" coords="323,170,368,161,592,128,592,133,368,167,324,175"/>
+<area shape="poly" id="edge10_Node000006_Node000004" title=" " alt="" coords="274,210,315,251,341,271,369,287,427,306,488,317,547,322,600,323,600,328,547,328,487,323,426,311,367,292,338,275,311,255,271,213"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="598,228,765,268"/>
+<area shape="poly" id="edge13_Node000007_Node000004" title=" " alt="" coords="310,202,368,215,488,231,598,241,597,246,488,236,368,220,309,207"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="773,141,857,167,955,203,953,208,855,172,771,146"/>
+<area shape="poly" id="edge8_Node000001_Node000006" title=" " alt="" coords="775,294,855,269,955,229,957,234,857,275,776,299"/>
+<area shape="poly" id="edge11_Node000001_Node000007" title=" " alt="" coords="778,242,856,236,911,229,912,234,856,241,778,247"/>
+<area shape="rect" id="Node000008" href="$structline_1_1env_1_1EnvStageEvent.html" title="One environment transition event, the reference&#39;s Event(STAGE, node, NaN, NaN, [e,..." alt="" coords="161,347,344,373"/>
+<area shape="poly" id="edge12_Node000007_Node000008" title=" " alt="" coords="348,372,412,378,475,381,530,377,551,372,566,365,575,356,579,346,579,325,579,302,582,290,590,278,605,266,608,270,594,282,587,292,584,303,584,325,584,348,579,359,570,369,553,377,531,383,476,387,411,384,348,377"/>
+</map>

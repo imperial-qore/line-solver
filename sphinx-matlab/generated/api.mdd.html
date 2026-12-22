@@ -1,0 +1,956 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.mdd &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.me" href="api.me.html" />
+    <link rel="prev" title="api.mc" href="api.mc.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.mdd</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.mdd.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.mc.html" class="btn btn-neutral float-left" title="api.mc" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.me.html" class="btn btn-neutral float-right" title="api.me" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-mdd">
+<h1>api.mdd<a class="headerlink" href="#api-mdd" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.mdd">
+<dt class="sig sig-object mat" id="mdd_rec_masked">
+<span class="sig-name descname"><span class="pre">mdd_rec_masked</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">g</span></em>, <em class="sig-param"><span class="pre">mask</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_rec_masked" title="Link to this definition"></a></dt>
+<dd><p>G = MDD_REC_MASKED(MDDS, G_L)
+G = MDD_REC_MASKED(MDDS, G_L, MASK)
+Unnormalised mass of the masked subset of a reachable set held in a decision
+diagram, i.e. Algorithm 1 of the MDD-rec paper under a per-level restriction.</p>
+<p>A product-form model has P(s) = (1/G) prod_k g_k(s_k) over its levels, and</p>
+<blockquote>
+<div><p>G = sum_{s in S} prod_k g_k(s_k).</p>
+</div></blockquote>
+<p>Summing state by state is exponential and numerically unstable. MDD-rec
+instead walks the diagram that already encodes S, accumulating the
+unnormalised mass of each node ONCE (Def. 4.4, Algorithm 1):</p>
+<blockquote>
+<div><p>M(&lt;l.p&gt;) = sum_{v in S_l} g_l(v) * M(&lt;l.p&gt;[v]),  M(TRUE)=1, M(FALSE)=0</p>
+</div></blockquote>
+<p>so the cost is O(sum_l <a href="#id3"><span class="problematic" id="id4">|nodes_l|</span></a> * <a href="#id5"><span class="problematic" id="id6">|S_l|</span></a>) rather than O(<a href="#id7"><span class="problematic" id="id8">|S|</span></a>), and
+G = M(root).</p>
+<p>THE MASK is how Sec. 5.3 of the paper computes measures. Restricting the sum
+at level l to a subset of its local values gives the unnormalised mass of the
+corresponding subset of S, so P(m_l = k) and P(e_j &gt;= k) are the same
+recursion under a different mask rather than three separate algorithms.</p>
+<p>– Input
+MDDS : MDD.toStruct of the reachable set (level 1 is the root)
+G_L  : 1 x K cell, G_L{l}(v+1) is g_l(v), the per-level product-form factor
+MASK : 1 x K cell of logical row vectors; [] admits everything, which is the</p>
+<blockquote>
+<div><p>plain MDD-rec of Algorithm 1 and returns the normalising constant</p>
+</div></blockquote>
+<p>– Output
+G    : the unnormalised mass of the masked subset</p>
+<p>– Note
+The g_l themselves, and the test that the model has a product form at all,
+are the caller’s: the paper declares that out of scope (Sec. 3.2). Passing
+g_l that do not describe a product-form model returns a number that is not
+the normalising constant of anything, and nothing here can detect it.</p>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 4.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REC_MARGINAL</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_REC_ENABLED</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REACHSET</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_rec">
+<span class="sig-name descname"><span class="pre">mdd_rec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">g</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_rec" title="Link to this definition"></a></dt>
+<dd><p>G = MDD_REC(MDDS, G_L)
+Normalising constant of a product-form model whose reachable set is held in a
+decision diagram: G = sum_{s in S} prod_l g_l(s_l), by Algorithm 1 of the
+MDD-rec paper.</p>
+<p>FORMALISM-AGNOSTIC. Nothing here knows what a level is: on the lattice
+sum_k s_k = n of a closed queueing network this collapses to Buzen’s
+convolution (paper Appendix B), and on an S-invariant reachable Petri net to
+the Coleman-Henderson-Taylor convolution, SPN_CONV (Sec. 5). Unlike either, it
+needs only that the reachable set be finite and encoded – no lattice, no
+S-invariant reachability.</p>
+<p>– Input
+MDDS : MDD.toStruct of the reachable set
+G_L  : 1 x K cell, G_L{l}(v+1) is g_l(v)
+– Output
+G    : the normalising constant</p>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 4.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC_MASKED</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REC_MARGINAL</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_METRICS</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_CONV</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_reachset">
+<span class="sig-name descname"><span class="pre">mdd_reachset</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">domain</span></em>, <em class="sig-param"><span class="pre">init</span></em>, <em class="sig-param"><span class="pre">nextfun</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_reachset" title="Link to this definition"></a></dt>
+<dd><p>MDD = MDD_REACHSET(DOMAIN, INIT, NEXTFUN)
+Generate and store the reachability set into a quasi-reduced ordered MDD,
+using the decision diagram itself as the visited-state store, after
+A.S. Miner, G. Ciardo, “Efficient Reachability Set Generation and Storage
+Using Decision Diagrams”, ICATPN 1999, LNCS 1639, pp.6-25.</p>
+<p>– Input
+DOMAIN  : 1 x K vector of per-level local-state counts (values 0..domain(k)-1)
+INIT    : 1 x K initial global state (0-based local values)
+NEXTFUN : function handle s -&gt; T, returning an (m x K) matrix whose rows are</p>
+<blockquote>
+<div><p>the successor states of s under the next-state function</p>
+</div></blockquote>
+<p>– Output
+MDD     : an MDD object holding every state reachable from INIT</p>
+<p>– Remarks
+This is the basic (explicit-frontier) realisation: a breadth-first search
+enumerates successors while the MDD provides the O(K) membership test that
+replaces the usual explicit visited hash. The stored set lives entirely in
+the MDD (O(number of nodes) memory); only the transient BFS frontier is held
+explicitly. Symbolic image computation / saturation, which removes the
+explicit frontier too, is the natural next step but is out of scope here.</p>
+<p>See also: <a class="reference internal" href="#MDD" title="MDD"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">MDD</span></code></a>, <a class="reference internal" href="#mdd_closedqn" title="mdd_closedqn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_closedqn()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_ps">
+<span class="sig-name descname"><span class="pre">mdd_ps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_ps" title="Link to this definition"></a></dt>
+<dd><p>DESC = MDD_PS(MU, P, SERVERS, N, OPTIONS)
+Kronecker rate descriptor of a single-class closed queueing network whose
+stations are processor-sharing or infinite-server, with phase-type service.</p>
+<p>Under processor sharing every job at a station is in service at once, each
+holding its own phase, so naming a single in-service phase (what
+MDD_DESCRIPTOR does, which is non-preemptive semantics) cannot represent the
+state. The local state here is instead the PER-PHASE COUNT vector
+v = (v_1,…,v_h), v_a jobs in phase a, with n = sum(v) jobs present. That is
+still a per-station quantity, so every event stays a product of per-level
+terms and the Kronecker form of Eq. 1 survives.</p>
+<p>With one server shared by n jobs each job advances at rate 1/n, so from local
+state v with n = sum(v):</p>
+<blockquote>
+<div><p>internal   v -&gt; v - e_a + e_b   at v_a * D0(a,b) / n     (a ~= b)
+departure  v -&gt; v - e_a         at v_a * t(a) / n * P(i,j)
+arrival    v -&gt; v + e_b         at pie(b)</p>
+</div></blockquote>
+<p>An infinite-server (delay) station is the same without the 1/n scaling. For
+h = 1 the departure rate collapses to n*mu/n = mu at PS and to n*mu at IS,
+reproducing the usual single-server and delay rate laws.</p>
+<p>The local domain is the number of compositions of 0..N over h phases,
+C(N+h,h), against 1+N*h for the non-preemptive encoding: the price of
+tracking every job’s phase rather than one.</p>
+<p>– Input
+MU      : 1 x K station service rates (ignored where OPTIONS.proc gives a law)
+P       : K x K routing matrix (row-stochastic)
+SERVERS : 1 x K servers per station, 1 (PS) or Inf (IS); no other value has</p>
+<blockquote>
+<div><p>a per-phase-count encoding here</p>
+</div></blockquote>
+<p>N       : closed population
+OPTIONS : struct, fields proc and pie as in MDD_DESCRIPTOR
+– Output
+DESC    : descriptor for MDD_MCD, with K, N, domain, mu, servers, P,</p>
+<blockquote>
+<div><p>nphases, valuemap, init, nextfun, events, and the population
+invariant through valuemap</p>
+</div></blockquote>
+<p>See also: <a class="reference internal" href="#mdd_descriptor" title="mdd_descriptor"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_descriptor()</span></code></a>, <a class="reference internal" href="#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_profile">
+<span class="sig-name descname"><span class="pre">mdd_profile</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">N</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_profile" title="Link to this definition"></a></dt>
+<dd><p>MDD_PROFILE(M, N)
+Profile the MDD reachability-set build for a single-class closed cyclic
+network with M stations and N jobs, printing the top hotspots by total time.
+Temporary developer harness (not part of the public API).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_mcd">
+<span class="sig-name descname"><span class="pre">mdd_mcd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">desc</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_mcd" title="Link to this definition"></a></dt>
+<dd><p>OUT = MDD_MCD(MDDS, DESC)
+OUT = MDD_MCD(MDDS, DESC, OPTIONS)
+Miner-Ciardo-Donatelli approximate stationary analysis: solve a structured
+CTMC whose EXACT reachable state space is stored in a decision diagram, by
+building and iterating K level-CTMCs (a decision-diagram-guided aggregation),
+after A.S. Miner, G. Ciardo, S. Donatelli, “Using the exact state space of a
+Markov model to compute approximate stationary measures”, SIGMETRICS 2000.</p>
+<p>The method never forms the <a href="#id9"><span class="problematic" id="id10">|S|</span></a>-state generator or probability vector. It
+keeps one CTMC per decision-diagram level k, over states M_k = {(p,i_k)} with
+p a level-k node and i_k a local state on a non-null arc, and iterates the
+coupled system to a fixed point. The single approximation (Eq. 5) is
+Pr{i_k | alpha} = Pr{i_k | p}: the local-state law at level k depends only on
+the node p, not the full path above it – justified by the exact reachability
+the diagram encodes. For product-form models the method is EXACT (paper
+Sec. 5), so on a single-class closed QN it reproduces SolverCTMC.</p>
+<p>Orientation note: the paper indexes levels K (top/root) down to 1 (bottom/
+terminal); the MDD class uses level 1 as the root. This routine works in the
+paper’s orientation, mapping paper level k to MDD level (K+1-k), i.e. to
+station (K+1-k).</p>
+<p>– Input
+MDDS    : struct from MDD.toStruct (the reachable set, MDD orientation)
+DESC    : Kronecker rate descriptor from mdd_descriptor
+OPTIONS : struct, fields tol (1e-12), maxiter (500), verbose (false),</p>
+<blockquote>
+<div><p>initpik (optional 1 x K cell of level warm-start vectors)</p>
+</div></blockquote>
+<p>– Output
+OUT     : struct with fields</p>
+<blockquote>
+<div><p>QLen   - 1 x K mean jobs per station
+X      - 1 x K per-station throughput
+U      - 1 x K utilisation
+pik    - 1 x K cell, level-k stationary vectors over M_k
+Mrows  - 1 x K cell, Mrows{k}(r,:) = [node local] of M_k row r
+levelSizes - 1 x K, <a href="#id11"><span class="problematic" id="id12">|M_k|</span></a>
+iters  - fixed-point iterations performed</p>
+</div></blockquote>
+<p>See also: <a class="reference internal" href="#mdd_descriptor" title="mdd_descriptor"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_descriptor()</span></code></a>, <a class="reference internal" href="#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>, <a class="reference internal" href="#mdd_closedqn" title="mdd_closedqn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_closedqn()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_descriptor">
+<span class="sig-name descname"><span class="pre">mdd_descriptor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_descriptor" title="Link to this definition"></a></dt>
+<dd><p>DESC = MDD_DESCRIPTOR(MU, P, SERVERS, N)
+DESC = MDD_DESCRIPTOR(MU, P, SERVERS, N, OPTIONS)
+Kronecker rate descriptor of a single-class closed queueing network, for the
+Miner-Ciardo-Donatelli approximate-aggregation solver (mdd_mcd), after
+A.S. Miner, G. Ciardo, S. Donatelli, “Using the exact state space of a
+Markov model to compute approximate stationary measures”, SIGMETRICS 2000.</p>
+<dl class="simple">
+<dt>The transition rate matrix is expressed compositionally as</dt><dd><p>R = sum_e ( kron_{k} W_k^e )   restricted to the reachable set,</p>
+</dd>
+</dl>
+<p>with W_k^e[i_k,j_k] = lambda_k^e[i_k] * Prob_k^e(i_k,j_k) (Eq. 1). Each level
+k is a station and each event e is a completion at station a routed to b.</p>
+<p>– Exponential stations
+The local state is the population alone:</p>
+<blockquote>
+<div><p>W_a^e[i,i-1] = mu(a)*min(i,servers(a))*P(a,b)   (i &gt;= 1)   – departure
+W_b^e[i,i+1] = 1                                (i &lt;= N-1) – arrival
+W_l^e        = I                                (l ~= a,b)</p>
+</div></blockquote>
+<p>– Phase-type stations
+The local state is the PAIR (population, phase of the job in service),
+encoded in one level rather than two. Splitting them does not work: on a
+completion routed into station b the phase at b restarts only when b was
+empty, a joint condition on b’s two components, which is not a product of
+per-level terms. Merging them keeps every event local. The encoding is</p>
+<blockquote>
+<div><p>index 0                      : station empty
+index 1 + (n-1)*h + (a-1)    : n jobs present, job in service in phase a</p>
+</div></blockquote>
+<p>so the domain is 1 + N*h and h = 1 reproduces the exponential encoding
+index = n exactly. With exit vector t = -D0*1 and entry law pie,</p>
+<blockquote>
+<div><dl class="simple">
+<dt>departure  (n,a) -&gt; (n-1,b)  at t(a)*P(a,b)*pie(b)   for n &gt;= 2</dt><dd><p>(1,a) -&gt; 0        at t(a)*P(a,b)</p>
+</dd>
+<dt>arrival    0     -&gt; (1,b)    at pie(b)</dt><dd><p>(m,c) -&gt; (m+1,c)  at 1                    for m &gt;= 1</p>
+</dd>
+</dl>
+<p>internal   (n,a) -&gt; (n,b)    at D0(a,b)              for n &gt;= 1, a ~= b</p>
+</div></blockquote>
+<p>– Input
+MU      : 1 x K station service rates. Entry i is ignored when station i is</p>
+<blockquote>
+<div><p>given a phase-type law through OPTIONS.proc.</p>
+</div></blockquote>
+<p>P       : K x K routing matrix (row-stochastic)
+SERVERS : 1 x K servers per station (Inf for delay/IS)
+N       : closed population
+OPTIONS : struct, fields</p>
+<blockquote>
+<div><dl class="simple">
+<dt>proc - 1 x K cell; entry i empty for an exponential station, or</dt><dd><p>a Markovian distribution object, or {D0,D1}</p>
+</dd>
+<dt>pie  - 1 x K cell of entry laws; taken from the object, or the</dt><dd><p>stationary entry law of {D0,D1}, when omitted</p>
+</dd>
+<dt>sched- 1 x K cell of SchedStrategy values. Optional, and only</dt><dd><p>consulted to REJECT a phase-type law at a
+preemptive-resume station (see the restriction below).
+Supply it whenever the stations are not all
+non-preemptive, because the descriptor otherwise has no
+way to detect that case.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>– Output
+DESC    : struct with fields</p>
+<blockquote>
+<div><p>K, N, domain, mu, servers, P
+nphases  - 1 x K phases per station (1 when exponential)
+valuemap - 1 x K cell, valuemap{i}(idx+1) = jobs at station i
+init     - initial local index per station
+nextfun  - successor function over local indices, for mdd_reachset
+events   - struct array, one per routing pair, with fields</p>
+<blockquote>
+<div><p>a, b, lev (levels touched), W (matrices at lev)</p>
+</div></blockquote>
+</div></blockquote>
+<p>– Restrictions
+A phase-type station must be single-server. With c &gt; 1 or an infinite server
+the local state would have to count jobs per phase rather than name one
+phase, which is a different and much larger encoding.</p>
+<p>A phase-type station must also be NON-preemptive. The composite level names
+the phase of the one job in service and restarts it at pie when the next job
+starts; under preemptive resume an arrival suspends that job and its phase
+has to be remembered, so the local state would need a stack of phases. This
+matters for LCFSPR, which is BCMP type 2 and stays product-form under general
+service: that insensitivity is real but is NOT reachable through this
+encoding. Exponential service is unaffected, preemption being immaterial by
+memorylessness. Pass OPTIONS.sched to have the case rejected rather than
+silently modelled as non-preemptive.</p>
+<p>See also: <a class="reference internal" href="#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>, <a class="reference internal" href="#mdd_closedqn" title="mdd_closedqn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_closedqn()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_demo_mcd">
+<span class="sig-name descname"><span class="pre">mdd_demo_mcd</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#mdd_demo_mcd" title="Link to this definition"></a></dt>
+<dd><p>MDD_DEMO_MCD
+Demonstration and validation of the Miner-Ciardo-Donatelli approximate
+aggregation (mdd_mcd) on single-class closed exponential queueing networks.
+For product-form models the method is EXACT (SIGMETRICS 2000, Sec. 5), so it
+must reproduce the exact solution (mdd_closedqn / SolverCTMC) to machine
+precision while solving only K small level-CTMCs instead of the full chain.</p>
+<p>See also: <a class="reference internal" href="#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="#mdd_descriptor" title="mdd_descriptor"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_descriptor()</span></code></a>, <a class="reference internal" href="#mdd_closedqn" title="mdd_closedqn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_closedqn()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_closedqn">
+<span class="sig-name descname"><span class="pre">mdd_closedqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">P</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_closedqn" title="Link to this definition"></a></dt>
+<dd><p>OUT = MDD_CLOSEDQN(MU, P, SERVERS, N)
+OUT = MDD_CLOSEDQN(MU, P, SERVERS, N, OPTIONS)
+Solve a single-class closed exponential queueing network whose CTMC state
+space (reachable occupancy vectors) is stored in a Multi-valued Decision
+Diagram (MDD) instead of an explicit state list.</p>
+<p>The reachable set is generated with MDD_REACHSET and the generator matrix is
+assembled using the MDD’s O(K) state-indexing (MDD/index), so no explicit
+(<a href="#id13"><span class="problematic" id="id14">|S|</span></a> x width) state matrix is ever materialised – the diagram is the store.</p>
+<p>– Input
+MU      : 1 x M vector of per-station exponential service rates
+P       : M x M Markovian routing matrix (row-stochastic, irreducible)
+SERVERS : 1 x M number of servers per station (Inf for a delay/IS station)
+N       : closed population (number of jobs)
+OPTIONS : (optional) struct; OPTIONS.verbose prints a storage summary,</p>
+<blockquote>
+<div><p>OPTIONS.mdd reuses an already-built reachable set (as returned in
+OUT.mdd) instead of regenerating it</p>
+</div></blockquote>
+<p>– Output
+OUT     : struct with fields</p>
+<blockquote>
+<div><p>mdd    - the MDD holding the reachable occupancy set
+Q      - sparse CTMC generator, rows aligned to MDD/index order
+pi     - stationary distribution (1 x <a href="#id15"><span class="problematic" id="id16">|S|</span></a>)
+states - <a href="#id17"><span class="problematic" id="id18">|S|</span></a> x M occupancy matrix in MDD/index order
+QLen   - 1 x M mean number of jobs per station
+U      - 1 x M utilisation (busy servers / servers; mean busy for IS)
+X      - 1 x M per-station throughput
+stats  - MDD storage statistics (see MDD/stats)
+times  - phase timings in seconds: reach (reachable-set build, 0</p>
+<blockquote>
+<div><p>when OPTIONS.mdd is supplied), gen (generator assembly),
+solve (ctmc_solve), metrics (performance measures)</p>
+</div></blockquote>
+</div></blockquote>
+<p>– Remarks
+For single-class exponential stations the aggregated (occupancy) chain is
+exact: the rate from n to n-e_i+e_j is mu(i)*min(n_i,servers(i))*P(i,j) for
+n_i&gt;0. This matches LINE’s SolverCTMC on the same model.</p>
+<p>See also: <a class="reference internal" href="#MDD" title="MDD"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">MDD</span></code></a>, <a class="reference internal" href="#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>, <a class="reference internal" href="solvers.CTMC.html#solver_ctmc" title="solver_ctmc"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">solver_ctmc()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">ctmc_solve</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_rec_marginal">
+<span class="sig-name descname"><span class="pre">mdd_rec_marginal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mdds</span></em>, <em class="sig-param"><span class="pre">g</span></em>, <em class="sig-param"><span class="pre">l</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_rec_marginal" title="Link to this definition"></a></dt>
+<dd><p>MASS = MDD_REC_MARGINAL(MDDS, G_L, L)
+Unnormalised masses of {s in S : s_L = k}, one per local value k of level L.</p>
+<p>Divided by the normalising constant these are P(m_l = k) of Sec. 5.3 of the
+MDD-rec paper: the mean occupancy of a level is sum_k k * P(m_l = k), and its
+utilization 1 - P(m_l = 0).</p>
+<p>– Input
+MDDS : MDD.toStruct of the reachable set
+G_L  : 1 x K cell, G_L{l}(v+1) is g_l(v)
+L    : level index, 1..K
+– Output
+MASS : 1 x domain(L) unnormalised masses, MASS(k+1) for local value k</p>
+<p>– Reference
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490, Sec. 5.3.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REC_MASKED</span></code>, <code class="docutils literal notranslate"><span class="pre">SPN_METRICS</span></code>.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="MDD">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">MDD</span></span><a class="headerlink" href="#MDD" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>MDD - Quasi-reduced ordered Multi-valued Decision Diagram.</p>
+<dl class="simple">
+<dt>Compact symbolic store for a set of discrete states, after</dt><dd><p>A.S. Miner, G. Ciardo, “Efficient Reachability Set Generation and
+Storage Using Decision Diagrams”, ICATPN 1999, LNCS 1639, pp.6-25.</p>
+</dd>
+</dl>
+<p>A global state is a K-tuple of <em>local</em> state values (one per level/
+submodel), state(k) in {0,…,domain(k)-1}. The set is stored as a
+directed acyclic graph with K variable levels plus a terminal level:
+level 1 is the top (root), a node at level k has domain(k) outgoing
+arcs to level k+1 nodes, and a state belongs to the set iff its path
+of arcs reaches the TRUE terminal. Canonicity is enforced by a
+per-level unique table (no duplicate nodes) and by collapsing the
+all-FALSE node to the FALSE terminal. Storage is O(#nodes), typically
+O(K * #local-states), instead of O(<a href="#id19"><span class="problematic" id="id20">|S|</span></a>) as in an explicit state list.</p>
+<dl class="simple">
+<dt>Two constant terminals encode the boolean value of a completed path:</dt><dd><p>TERM_FALSE = 0  (empty subgraph / state not in set)
+TERM_TRUE  = -1 (state in set)</p>
+</dd>
+</dl>
+<p>Arcs of a level-k node hold ids of level-(k+1) nodes when k&lt;K, or a
+terminal (TERM_TRUE/TERM_FALSE) when k==K.</p>
+<p class="rubric">Example</p>
+<p>m = MDD([3 3 3]);        % 3 levels, local values 0..2
+m.insert([0 1 2]);
+m.insert([2 0 0]);
+m.member([0 1 2])        % -&gt; true
+m.cardinality()          % -&gt; 2
+m.index([2 0 0])         % -&gt; 0-based rank in the set
+S = m.enumerate();       % all states, one per row, in index order</p>
+<p>See also: <a class="reference internal" href="#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>, <a class="reference internal" href="api.mc.html#ctmc_ssg" title="ctmc_ssg"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">ctmc_ssg()</span></code></a>.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.MDD">
+<span class="sig-name descname"><span class="pre">MDD</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">domain</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MDD.MDD" title="Link to this definition"></a></dt>
+<dd><p>MDD(domain) creates an empty set over the given per-level domains.
+domain is a 1 x K vector; state values at level k are 0..domain(k)-1.</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.K">
+<span class="sig-name descname"><span class="pre">K</span></span><a class="headerlink" href="#MDD.K" title="Link to this definition"></a></dt>
+<dd><p>number of variable levels</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.TERM_FALSE">
+<span class="sig-name descname"><span class="pre">TERM_FALSE</span></span><a class="headerlink" href="#MDD.TERM_FALSE" title="Link to this definition"></a></dt>
+<dd><p>empty subgraph</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>terminal node “0”</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.TERM_TRUE">
+<span class="sig-name descname"><span class="pre">TERM_TRUE</span></span><a class="headerlink" href="#MDD.TERM_TRUE" title="Link to this definition"></a></dt>
+<dd><p>completed path is accepted</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>terminal node “1”</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.domain">
+<span class="sig-name descname"><span class="pre">domain</span></span><a class="headerlink" href="#MDD.domain" title="Link to this definition"></a></dt>
+<dd><p>1 x K, domain(k) = number of local states at level k</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.node">
+<span class="sig-name descname"><span class="pre">node</span></span><a class="headerlink" href="#MDD.node" title="Link to this definition"></a></dt>
+<dd><p>1 x K cell, node{k} is (nnodes_k x domain(k)) of child ids</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.root">
+<span class="sig-name descname"><span class="pre">root</span></span><a class="headerlink" href="#MDD.root" title="Link to this definition"></a></dt>
+<dd><p>id of the top (level-1) node; TERM_FALSE for the empty set</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MDD.uniq">
+<span class="sig-name descname"><span class="pre">uniq</span></span><a class="headerlink" href="#MDD.uniq" title="Link to this definition"></a></dt>
+<dd><p>1 x K cell of dictionary(string-&gt;double), unique table per level</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.cardinality">
+<span class="sig-name descname"><span class="pre">cardinality</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.cardinality" title="Link to this definition"></a></dt>
+<dd><p>CARDINALITY() returns <a href="#id21"><span class="problematic" id="id22">|S|</span></a>, the number of stored states.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.compact">
+<span class="sig-name descname"><span class="pre">compact</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.compact" title="Link to this definition"></a></dt>
+<dd><p>COMPACT() reclaims dead nodes left by the append-only build,
+rebuilding the level tables and unique tables so that only nodes
+reachable from the root remain. Membership/index/enumerate are
+unchanged. (A production MDD would reference-count instead and
+never accumulate dead nodes; this is the basic sweep.)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.disp">
+<span class="sig-name descname"><span class="pre">disp</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.disp" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.enumerate">
+<span class="sig-name descname"><span class="pre">enumerate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.enumerate" title="Link to this definition"></a></dt>
+<dd><p>ENUMERATE() returns all stored states as rows, in index() order.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="MDD.fromStates">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromStates</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">domain</span></em>, <em class="sig-param"><span class="pre">S</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MDD.fromStates" title="Link to this definition"></a></dt>
+<dd><p>MDD.fromStates(domain, S) builds an MDD from a matrix S whose
+rows are 0-based state tuples over the given per-level domains.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.index">
+<span class="sig-name descname"><span class="pre">index</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">state</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MDD.index" title="Link to this definition"></a></dt>
+<dd><p>INDEX(state) returns the 0-based lexicographic rank of state
+among the stored set (level 1 most significant), or -1 if state
+is not in the set. This is a bijection S &lt;-&gt; {0,…,|S|-1}, so a
+generator matrix can be assembled without an explicit state list.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.insert">
+<span class="sig-name descname"><span class="pre">insert</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">state</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MDD.insert" title="Link to this definition"></a></dt>
+<dd><p>INSERT(state) adds a K-tuple (row vector, 0-based values) to the set.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.member">
+<span class="sig-name descname"><span class="pre">member</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">state</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MDD.member" title="Link to this definition"></a></dt>
+<dd><p>MEMBER(state) returns true iff state is in the set (O(K)).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.stats">
+<span class="sig-name descname"><span class="pre">stats</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.stats" title="Link to this definition"></a></dt>
+<dd><p>STATS() returns a struct describing the storage of the current
+set. Only nodes reachable from the root are counted (the build is
+append-only, so superseded nodes may linger in the tables until
+COMPACT is called; see COMPACT):</p>
+<blockquote>
+<div><p>numStates    - <a href="#id23"><span class="problematic" id="id24">|S|</span></a>
+numNodes     - reachable non-terminal nodes
+nodesPerLevel- 1 x K reachable node counts
+liveNodes    - reachable nodes (= numNodes)
+tableNodes   - nodes physically held in the tables (incl. dead)
+mddInts      - integers in the reachable arc arrays (footprint)
+explicitInts - integers an explicit state list needs (<a href="#id1"><span class="problematic" id="id2">|</span></a>S|*K)
+compression  - explicitInts / mddInts</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="MDD.toStruct">
+<span class="sig-name descname"><span class="pre">toStruct</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#MDD.toStruct" title="Link to this definition"></a></dt>
+<dd><p>TOSTRUCT() exports the diagram as plain arrays for downstream
+algorithms (e.g. mdd_mcd), trimmed to live rows. Fields:</p>
+<blockquote>
+<div><p>K, domain, root  - as the properties
+nnodes           - 1 x K live node count per level
+node             - 1 x K cell, node{k} is nnodes(k) x domain(k)</p>
+<blockquote>
+<div><p>of child ids (level k+1 ids, or terminals at k=K)</p>
+</div></blockquote>
+</div></blockquote>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="mdd_bench_mcd">
+<span class="sig-name descname"><span class="pre">mdd_bench_mcd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Ks</span></em>, <em class="sig-param"><span class="pre">Ns</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#mdd_bench_mcd" title="Link to this definition"></a></dt>
+<dd><p>T = MDD_BENCH_MCD(KS, NS)
+T = MDD_BENCH_MCD(KS, NS, OPTIONS)
+Cost profile of the Miner-Ciardo-Donatelli aggregation (mdd_mcd) against the
+exact CTMC solution of the same model, over a grid of station counts KS and
+populations NS on single-class closed cyclic exponential networks.</p>
+<dl>
+<dt>Three costs are separated because they are not interchangeable:</dt><dd><dl class="simple">
+<dt>t_reach<span class="classifier">building the exact reachable set into the MDD. Both methods need</span></dt><dd><p>it – mdd_mcd reads the diagram, so it can never beat this term.</p>
+</dd>
+</dl>
+<p>t_exact : explicit generator assembly + ctmc_solve, given the diagram.
+t_mcd   : descriptor + the K coupled level-CTMC fixed point, given the</p>
+<blockquote>
+<div><p>diagram.</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>The crossover reported is therefore t_exact/t_mcd (the solve-phase speedup,
+the quantity the method is actually about) alongside the end-to-end ratio
+(t_reach+t_exact)/(t_reach+t_mcd), which is what a user observes.</p>
+<p>Storage is compared as <a href="#id25"><span class="problematic" id="id26">|S|</span></a> (exact stationary vector) against sum_k <a href="#id27"><span class="problematic" id="id28">|M_k|</span></a> (the
+K level vectors that mdd_mcd stores instead).</p>
+<p>– Input
+KS      : vector of station counts (default [3 4 5 6])
+NS      : vector of populations   (default [4 8 12 16 20])
+OPTIONS : struct, fields</p>
+<blockquote>
+<div><p>maxstates  - skip the exact solve above this <a href="#id29"><span class="problematic" id="id30">|S|</span></a> (default 3e4)
+ctmcstates - also time LINE’s SolverCTMC below this <a href="#id31"><span class="problematic" id="id32">|S|</span></a></p>
+<blockquote>
+<div><p>(default 0 = never; SolverCTMC re-derives the state
+space itself and is the end-user baseline)</p>
+</div></blockquote>
+<p>mcdopts    - options struct forwarded to mdd_mcd
+reps       - repetitions per phase, median reported (default 3)
+ctmcmethod - forced ctmc_solve method for the exact baseline;</p>
+<blockquote>
+<div><p>‘direct’ keeps the sparse factorization above
+GMRES_MIN_STATES (6000), where the default path
+switches to GMRES and its cost stops tracking <a href="#id33"><span class="problematic" id="id34">|S|</span></a></p>
+</div></blockquote>
+<p>verbose    - print the table as it is produced (default true)</p>
+</div></blockquote>
+<p>– Output
+T       : table with one row per (K,N) case</p>
+<p>Temporary developer harness (not part of the public API).</p>
+<p>See also: <a class="reference internal" href="#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="#mdd_closedqn" title="mdd_closedqn"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_closedqn()</span></code></a>, <a class="reference internal" href="#mdd_profile" title="mdd_profile"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_profile()</span></code></a>.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.mc.html" class="btn btn-neutral float-left" title="api.mc" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.me.html" class="btn btn-neutral float-right" title="api.me" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

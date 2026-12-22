@@ -1,0 +1,1892 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.moment &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.npfqn" href="api.npfqn.html" />
+    <link rel="prev" title="api.me" href="api.me.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.moment</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.moment.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.me.html" class="btn btn-neutral float-left" title="api.me" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.npfqn.html" class="btn btn-neutral float-right" title="api.npfqn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-moment">
+<h1>api.moment<a class="headerlink" href="#api-moment" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.moment">
+<dt class="sig sig-object mat" id="moment_upfactorial_from_raw">
+<span class="sig-name descname"><span class="pre">moment_upfactorial_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_upfactorial_from_raw" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_upfactorial_from_raw(m)</p>
+<p>Converts the power (raw) moments m_n = E[N^n] of a discrete random variable
+N into the upward-factorial moments f_n^+ = E[N(N+1)…(N+n-1)] by means of
+the Stirling cycle numbers,</p>
+<blockquote>
+<div><p>f_n^+ = sum_{k=0}^{n} sigma(n,k) * m_k</p>
+</div></blockquote>
+<p>Upward-factorial moments are of use in moment-matching techniques for
+matrix-geometric and discrete phase-type distributions.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, i.e. m(i) is the moment of</dt><dd><p>order i-1 and m(1) = m_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, with the same</dt><dd><p>orientation as m</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+fp = moment_upfactorial_from_raw([1,2,6,22])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_upfactorial_from_negbinomial">
+<span class="sig-name descname"><span class="pre">moment_upfactorial_from_negbinomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bm</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_upfactorial_from_negbinomial" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_upfactorial_from_negbinomial(bm)</p>
+<p>Converts the negative-binomial moments b_n^- = E[nchoosek(N+n-1,n)] of a
+discrete random variable N into the upward-factorial moments
+f_n^+ = E[N(N+1)…(N+n-1)] via the one-to-one correspondence</p>
+<blockquote>
+<div><p>f_n^+ = n! * b_n^-</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>bm: vector of length n+1 holding b_0^-,…,b_n^-, i.e. bm(i) is the moment</dt><dd><p>of order i-1 and bm(1) = b_0^- = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, with the same</dt><dd><p>orientation as bm</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (7).</p>
+<p>Example:
+fp = moment_upfactorial_from_negbinomial([1,2,4,22/3])</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_moment">
+<span class="sig-name descname"><span class="pre">mexify_moment</span></span><a class="headerlink" href="#mexify_moment" title="Link to this definition"></a></dt>
+<dd><p>Coder entry points for univariate moment conversions. Both row and column
+inputs use this signature; each function preserves the input orientation.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_tensortrans">
+<span class="sig-name descname"><span class="pre">moment_tensortrans</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">mode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_tensortrans" title="Link to this definition"></a></dt>
+<dd><p>B = moment_tensortrans(A, T, mode)</p>
+<p>Applies a conversion matrix along one dimension of a joint moment array.</p>
+<p>This is the mode product of the array with the matrix: every fibre of A along
+the given dimension is replaced by T times that fibre. Applying it once per
+dimension realises the Kronecker product of the univariate conversions, which
+is the structure of every separable edge of the house of moments.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>A: joint moment array of size (n_1+1)x…x(n_d+1)
+T: (n_mode+1)x(n_mode+1) conversion matrix
+mode: dimension to transform (1 &lt;= mode &lt;= d)</p>
+</dd>
+<dt>Output:</dt><dd><p>B: array of the same size as A</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>B = moment_tensortrans(A, moment_stirling1(size(A,1)-1), 1);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_tensorsize">
+<span class="sig-name descname"><span class="pre">moment_tensorsize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_tensorsize" title="Link to this definition"></a></dt>
+<dd><p>sz = moment_tensorsize(A)</p>
+<p>Size of a joint moment array with the trailing singleton dimensions removed.</p>
+<p>MATLAB cannot represent a trailing singleton dimension, so a column vector of
+n+1 elements and an (n+1)x1 joint moment array of a degenerate second class
+are the same object. The convention taken throughout the joint conversions is
+the first one: trailing singletons are dropped, so that a column vector is
+treated as the d = 1 case.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>A: joint moment array</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>sz: row vector of the extents, with the trailing singleton dimensions</dt><dd><p>removed</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_tail_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_tail_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_tail_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>t = moment_tail_from_binomial(b)</p>
+<p>Converts the binomial moments of a nonnegative integer random variable into
+its survival (tail) probabilities,</p>
+<blockquote>
+<div><p>t_m = sum_{j&gt;=m} (-1)^(j-m) * nchoosek(j-1,m-1) * b_j,  m &gt;= 1</p>
+</div></blockquote>
+<p>with t_0 = 1. Inverse of moment_binomial_from_tail. The inversion is exact on
+the finite box supplied, the matrix being unit upper triangular, but it
+reconstructs the true tail only if the binomial moments were themselves those
+of a law supported on 0,…,n.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>b: vector of length n+1 holding b_0,…,b_n</p>
+</dd>
+<dt>Output:</dt><dd><p>t: vector of length n+1 holding t_0,…,t_n, with the same orientation as b</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>t = moment_tail_from_binomial(moment_binomial_from_tail([1, 1, 1, 0]));</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_upfactorial_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_upfactorial_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_upfactorial_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_upfactorial_from_factorial(f)</p>
+<p>Converts the factorial moments f_n = E[N(N-1)…(N-n+1)] of a discrete
+random variable N into the upward-factorial moments
+f_n^+ = E[N(N+1)…(N+n-1)] by means of the Lah numbers,</p>
+<blockquote>
+<div><p>f_n^+ = sum_{k=1}^{n} L(n,k) * f_k   for n &gt;= 1
+f_0^+ = 1</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, i.e. f(i) is the moment of</dt><dd><p>order i-1 and f(1) = f_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, with the same</dt><dd><p>orientation as f</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+fp = moment_upfactorial_from_factorial([1,2,4,8])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_stirling2">
+<span class="sig-name descname"><span class="pre">moment_stirling2</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_stirling2" title="Link to this definition"></a></dt>
+<dd><p>S = moment_stirling2(n)</p>
+<p>Triangle of the Stirling numbers of the second kind S(i,j), implicitly
+defined by the expansion of a power into falling factorials</p>
+<blockquote>
+<div><p>x^i = sum_{j=0}^{i} S(i,j) x(x-1)(x-2)…(x-j+1)</p>
+</div></blockquote>
+<p>and computed from the recursion</p>
+<blockquote>
+<div><p>S(i,j) = j*S(i-1,j) + S(i-1,j-1)   for j &gt; 0
+S(0,0) = 1,   S(i,0) = 0 for i &gt; 0</p>
+</div></blockquote>
+<p>These numbers are the coefficients that convert factorial moments back into
+power moments.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>n: maximum order (n &gt;= 0)</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>S: (n+1)x(n+1) matrix with S(i+1,j+1) = S(i,j) in the 0-based notation of</dt><dd><p>the reference. Entries with j &gt; i are zero.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (11).</p>
+<p>Example:
+S = moment_stirling2(3)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_stirlingcycle">
+<span class="sig-name descname"><span class="pre">moment_stirlingcycle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_stirlingcycle" title="Link to this definition"></a></dt>
+<dd><p>sigma = moment_stirlingcycle(n)</p>
+<p>Triangle of the Stirling cycle numbers (unsigned Stirling numbers of the
+first kind), sigma(i,j) = (-1)^(i-j) * s(i,j), obtained from the recursion</p>
+<blockquote>
+<div><p>sigma(i,j) = (i-1)*sigma(i-1,j) + sigma(i-1,j-1)   for j &gt; 0
+sigma(0,0) = 1,   sigma(i,0) = 0 for i &gt; 0</p>
+</div></blockquote>
+<p>These numbers are the coefficients that convert power moments into
+upward-factorial moments.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>n: maximum order (n &gt;= 0)</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>sigma: (n+1)x(n+1) matrix with sigma(i+1,j+1) = sigma(i,j) in the 0-based</dt><dd><p>notation of the reference. Entries with j &gt; i are zero.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (12).</p>
+<p>Example:
+sigma = moment_stirlingcycle(3)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_raw_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_raw_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_raw_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>m = moment_raw_from_factorial(f)</p>
+<p>Converts the factorial moments f_n = E[N(N-1)…(N-n+1)] of a discrete
+random variable N into the power (raw) moments m_n = E[N^n] by means of the
+Stirling numbers of the second kind,</p>
+<blockquote>
+<div><p>m_n = sum_{k=0}^{n} S(n,k) * f_k</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, i.e. f(i) is the moment of</dt><dd><p>order i-1 and f(1) = f_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, with the same orientation</dt><dd><p>as f</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (13).</p>
+<p>Example:
+m = moment_raw_from_factorial(moment_factorial_from_raw([1,2,6,22]))</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_raw_from_cumulant">
+<span class="sig-name descname"><span class="pre">moment_raw_from_cumulant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">kappa</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_raw_from_cumulant" title="Link to this definition"></a></dt>
+<dd><p>m = moment_raw_from_cumulant(kappa)</p>
+<p>Converts the cumulants kappa_n of a random variable X into its power (raw)
+moments m_n = E[X^n], by running the exponential-formula recursion forward,</p>
+<blockquote>
+<div><p>m_n = sum_{k=1}^{n} nchoosek(n-1,k-1) * kappa_k * m_(n-k)</p>
+</div></blockquote>
+<p>with m_0 = 1. Equivalently m_n = sum_{pi in P(n)} prod_{B in pi} kappa_|B|
+over the set partitions of {1,…,n}. Inverse of moment_cumulant_from_raw.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>kappa: vector of length n+1 holding kappa_0,…,kappa_n, i.e. kappa(i) is</dt><dd><p>the cumulant of order i-1. Element 1 is ignored, since kappa_0 = 0
+carries no information</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, with the same orientation as</dt><dd><p>kappa and m(1) = 1</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>m = moment_raw_from_cumulant(moment_cumulant_from_raw([1, 2, 6, 22]));</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_raw_from_central">
+<span class="sig-name descname"><span class="pre">moment_raw_from_central</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mc</span></em>, <em class="sig-param"><span class="pre">m1</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_raw_from_central" title="Link to this definition"></a></dt>
+<dd><p>m = moment_raw_from_central(mc, m1)</p>
+<p>Converts the central moments m_n^c = E[(N-m_1)^n] of a random variable N
+into the power (raw) moments m_n = E[N^n] by means of the inverse binomial
+transform in the variation that involves the mean m_1,</p>
+<blockquote>
+<div><p>m_n = sum_{k=0}^{n} nchoosek(n,k) * m_k^c * m_1^(n-k)</p>
+</div></blockquote>
+<p>The mean must be supplied separately since m_1^c = 0 carries no information
+on it. The conversion also holds for continuous random variables.</p>
+<dl>
+<dt>Input:</dt><dd><dl class="simple">
+<dt>mc: vector of length n+1 holding m_0^c,…,m_n^c, i.e. mc(i) is the moment</dt><dd><p>of order i-1 and mc(1) = m_0^c = 1</p>
+</dd>
+</dl>
+<p>m1: mean of N</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, with the same orientation</dt><dd><p>as mc</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+m = moment_raw_from_central(moment_central_from_raw([1,2,6,22]), 2)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_raw_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_raw_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_raw_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>m = moment_raw_from_upfactorial(fp)</p>
+<p>Converts the upward-factorial moments f_n^+ = E[N(N+1)…(N+n-1)] of a
+discrete random variable N into the power (raw) moments m_n = E[N^n] by
+means of the signed Stirling numbers of the second kind,</p>
+<blockquote>
+<div><p>m_n = sum_{k=0}^{n} (-1)^(n-k) * S(n,k) * f_k^+</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, i.e. fp(i) is the moment</dt><dd><p>of order i-1 and fp(1) = f_0^+ = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, with the same orientation</dt><dd><p>as fp</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+m = moment_raw_from_upfactorial(moment_upfactorial_from_raw([1,2,6,22]))</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_negbinomial_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_negbinomial_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_negbinomial_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>bm = moment_negbinomial_from_binomial(b)</p>
+<p>Converts the binomial moments b_n = E[nchoosek(N,n)] of a discrete random
+variable N into the negative-binomial moments b_n^- = E[nchoosek(N+n-1,n)]
+by means of the shifted binomial transform</p>
+<blockquote>
+<div><p>b_n^- = sum_{k=1}^{n} nchoosek(n-1,k-1) * b_k   for n &gt;= 1
+b_0^- = 1</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>b: vector of length n+1 holding b_0,…,b_n, i.e. b(i) is the moment of</dt><dd><p>order i-1 and b(1) = b_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>bm: vector of length n+1 holding b_0^-,…,b_n^-, with the same</dt><dd><p>orientation as b</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (14).</p>
+<p>Example:
+bm = moment_negbinomial_from_binomial([1,2,2,4/3])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_negbinomial_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_negbinomial_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_negbinomial_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>bm = moment_negbinomial_from_upfactorial(fp)</p>
+<p>Converts the upward-factorial moments f_n^+ = E[N(N+1)…(N+n-1)] of a
+discrete random variable N into the negative-binomial moments
+b_n^- = E[nchoosek(N+n-1,n)] via the one-to-one correspondence</p>
+<blockquote>
+<div><p>b_n^- = f_n^+ / n!</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, i.e. fp(i) is the moment</dt><dd><p>of order i-1 and fp(1) = f_0^+ = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>bm: vector of length n+1 holding b_0^-,…,b_n^-, with the same</dt><dd><p>orientation as fp</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (7).</p>
+<p>Example:
+bm = moment_negbinomial_from_upfactorial([1,2,8,44])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_jointtrans">
+<span class="sig-name descname"><span class="pre">moment_jointtrans</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">edge</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_jointtrans" title="Link to this definition"></a></dt>
+<dd><p>B = moment_jointtrans(A, edge)</p>
+<p>Applies the conversion matrix of one edge of the house of moments along every
+dimension of a joint moment array. This is the separable (Kronecker product)
+form shared by all the joint conversions except the cumulant and the central
+ones.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>A: joint moment array of size (n_1+1)x…x(n_d+1)
+edge: edge label accepted by moment_housematrix</p>
+</dd>
+<dt>Output:</dt><dd><p>B: array of the same size as A holding the converted joint moments</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>f = moment_jointtrans(m, ‘factorial_from_raw’);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_upfactorial_from_raw">
+<span class="sig-name descname"><span class="pre">moment_joint_upfactorial_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_upfactorial_from_raw" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_joint_upfactorial_from_raw(m)</p>
+<p>Converts joint power (raw) moments into the joint upward-factorial moments
+f+_(i_1,…,i_d) = E[prod_j N_j(N_j+1)…(N_j+i_j-1)], by the Stirling
+cycle numbers along every dimension.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: array of size (n_1+1)x…x(n_d+1) holding the joint raw</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>fp: array of the same size holding the joint upward-factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_upfactorial_from_negbinomial">
+<span class="sig-name descname"><span class="pre">moment_joint_upfactorial_from_negbinomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bm</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_upfactorial_from_negbinomial" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_joint_upfactorial_from_negbinomial(bm)</p>
+<p>Converts joint negative-binomial moments into joint upward-factorial
+moments. Inverse of moment_joint_negbinomial_from_upfactorial.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>bm: array of size (n_1+1)x…x(n_d+1) holding the joint negative-binomial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>fp: array of the same size holding the joint upward-factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_lah">
+<span class="sig-name descname"><span class="pre">moment_lah</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_lah" title="Link to this definition"></a></dt>
+<dd><p>L = moment_lah(n)</p>
+<p>Triangle of the Lah numbers L(i,j) = (i!/j!)*nchoosek(i-1,j-1), which link
+the factorial moments to the upward-factorial moments. The triangle is built
+from the equivalent recursion</p>
+<blockquote>
+<div><p>L(i,j) = L(i-1,j-1) + (i+j-1)*L(i-1,j)   for j &gt; 0
+L(0,0) = 1,   L(i,0) = 0 for i &gt; 0</p>
+</div></blockquote>
+<p>which avoids the overflow of the explicit factorial form for large orders.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>n: maximum order (n &gt;= 0)</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>L: (n+1)x(n+1) matrix with L(i+1,j+1) = L(i,j) in the 0-based notation of</dt><dd><p>the reference. Entries with j &gt; i are zero.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.
+I. Lah. Eine neue Art von Zahlen, ihre Eigenschaften und Anwendung in der
+mathematischen Statistik. Mitteilungsbl. Math. Statist., 7:203-212, 1955.</p>
+<p>Example:
+L = moment_lah(3)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_stirling1">
+<span class="sig-name descname"><span class="pre">moment_stirling1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_stirling1" title="Link to this definition"></a></dt>
+<dd><p>s = moment_stirling1(n)</p>
+<p>Triangle of the signed Stirling numbers of the first kind s(i,j), defined as
+the coefficients of x^j in the falling factorial</p>
+<blockquote>
+<div><p>sum_{j=0}^{i} s(i,j) x^j = x(x-1)(x-2)…(x-i+1)</p>
+</div></blockquote>
+<p>These numbers are the coefficients that convert power moments into factorial
+moments. They relate to the Stirling cycle numbers via
+s(i,j) = (-1)^(i-j) * sigma(i,j).</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>n: maximum order (n &gt;= 0)</p>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>s: (n+1)x(n+1) matrix with s(i+1,j+1) = s(i,j) in the 0-based notation of</dt><dd><p>the reference. Entries with j &gt; i are zero.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (10) and eq. (12).</p>
+<p>Example:
+s = moment_stirling1(3)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_tail_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_joint_tail_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_tail_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>t = moment_joint_tail_from_binomial(b)</p>
+<p>Converts the joint binomial moments of a nonnegative integer random vector
+into its joint survival probabilities. Inverse of
+moment_joint_binomial_from_tail.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>b: array of size (n_1+1)x…x(n_d+1) holding the joint binomial moments</p>
+</dd>
+<dt>Output:</dt><dd><p>t: array of the same size holding the joint survival probabilities</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>t = moment_joint_tail_from_binomial(moment_joint_binomial_from_tail(t0));</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_raw_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_joint_raw_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_raw_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>m = moment_joint_raw_from_upfactorial(fp)</p>
+<p>Converts joint upward-factorial moments into joint power (raw) moments, by
+the signed Stirling numbers of the second kind along every dimension.
+Inverse of moment_joint_upfactorial_from_raw.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: array of size (n_1+1)x…x(n_d+1) holding the joint upward-factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>m: array of the same size holding the joint raw moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_upfactorial_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_joint_upfactorial_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_upfactorial_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>fp = moment_joint_upfactorial_from_factorial(f)</p>
+<p>Converts joint factorial moments into joint upward-factorial moments, by
+the Lah numbers along every dimension.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: array of size (n_1+1)x…x(n_d+1) holding the joint factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>fp: array of the same size holding the joint upward-factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_raw_from_cumulant">
+<span class="sig-name descname"><span class="pre">moment_joint_raw_from_cumulant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">kappa</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_raw_from_cumulant" title="Link to this definition"></a></dt>
+<dd><p>m = moment_joint_raw_from_cumulant(kappa)</p>
+<p>Converts the joint cumulants of a random vector into its joint power (raw)
+moments, by running the multivariate exponential-formula recursion forward,</p>
+<blockquote>
+<div><p>m_a = sum_(0&lt;b&lt;=a) prod_l nchoosek(a_l-[l=j], b_l-[l=j]) kappa_b m_(a-b)</p>
+</div></blockquote>
+<p>with m_0 = 1 and j the first dimension in which a is nonzero. Inverse of
+moment_joint_cumulant_from_raw.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>kappa: array of size (n_1+1)x…x(n_d+1) holding the joint cumulants;</dt><dd><p>element 1 is ignored</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>m: array of the same size holding the joint power moments, element 1 being</dt><dd><p>1</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>m = moment_joint_raw_from_cumulant(moment_joint_cumulant_from_raw(m0));</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_raw_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_joint_raw_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_raw_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>m = moment_joint_raw_from_factorial(f)</p>
+<p>Converts joint factorial moments into joint power (raw) moments, by the
+Stirling numbers of the second kind along every dimension. Inverse of
+moment_joint_factorial_from_raw.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: array of size (n_1+1)x…x(n_d+1) holding the joint factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>m: array of the same size holding the joint raw moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_negbinomial_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_joint_negbinomial_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_negbinomial_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>bm = moment_joint_negbinomial_from_binomial(b)</p>
+<p>Converts joint binomial moments into joint negative-binomial moments, by
+the shifted binomial transform nchoosek(i-1,k-1) along every dimension.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>b: array of size (n_1+1)x…x(n_d+1) holding the joint binomial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>bm: array of the same size holding the joint negative-binomial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_negbinomial_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_joint_negbinomial_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_negbinomial_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>bm = moment_joint_negbinomial_from_upfactorial(fp)</p>
+<p>Converts joint upward-factorial moments into the joint negative-binomial
+moments b-_(i_1,…,i_d) = E[prod_j nchoosek(N_j+i_j-1,i_j)] = f+_(i) /
+prod_j (i_j!).</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: array of size (n_1+1)x…x(n_d+1) holding the joint upward-factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>bm: array of the same size holding the joint negative-binomial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_marking">
+<span class="sig-name descname"><span class="pre">moment_joint_marking</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">dims</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_marking" title="Link to this definition"></a></dt>
+<dd><p>F = moment_joint_marking(f, p, dims)</p>
+<p>Joint factorial moments of the per-class counts under multinomial marking.</p>
+<p>If a count N is marked independently, every event receiving class j with
+probability p_j, then the per-class counts (N_1,…,N_d) have joint factorial
+moments</p>
+<blockquote>
+<div><p>E[prod_j (N_j)_(a_j)] = (prod_j p_j^(a_j)) * f_(<a href="#id3"><span class="problematic" id="id4">|a|</span></a>)</p>
+</div></blockquote>
+<p>where f is the factorial moment sequence of the aggregate count N and
+<a href="#id5"><span class="problematic" id="id6">|a|</span></a> = a_1+…+a_d. This is the counting-process counterpart of the marking
+(class-splitting) formulas of the M3A fitters, and it is exact for the
+per-class counts of a MAP marked in this i.i.d. way, in particular for an
+MMAP whose marking probabilities do not depend on the phase.</p>
+<dl>
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding the factorial moments f_0,…,f_n of the</dt><dd><p>aggregate count</p>
+</dd>
+</dl>
+<p>p: vector of length d holding the marking probabilities
+dims: vector of length d holding the maximum order per class. Their sum</p>
+<blockquote>
+<div><p>must not exceed n, since an entry of multi-order a consumes the
+aggregate moment of order <a href="#id7"><span class="problematic" id="id8">|a|</span></a></p>
+</div></blockquote>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>F: array of size (dims(1)+1)x…x(dims(d)+1) holding the joint factorial</dt><dd><p>moments of the per-class counts</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>F = moment_joint_marking([1, 2, 4, 8], [0.3, 0.7], [1, 1]);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_raw_from_central">
+<span class="sig-name descname"><span class="pre">moment_joint_raw_from_central</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mc</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_raw_from_central" title="Link to this definition"></a></dt>
+<dd><p>m = moment_joint_raw_from_central(mc, mu)</p>
+<p>Converts the joint central moments of a random vector into the joint power
+(raw) moments, by the multi-index binomial theorem,</p>
+<blockquote>
+<div><p>m_(i) = sum_(k&lt;=i) prod_j nchoosek(i_j,k_j) mu_j^(i_j-k_j) * mc_(k)</p>
+</div></blockquote>
+<p>The mean vector must be supplied separately, since the first-order central
+moments are zero and carry no information on it. Inverse of
+moment_joint_central_from_raw.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>mc: array of size (n_1+1)x…x(n_d+1) holding the joint central moments
+mu: vector of length d holding the means E[N_1],…,E[N_d]</p>
+</dd>
+<dt>Output:</dt><dd><p>m: array of the same size as mc holding the joint power moments</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>m = moment_joint_raw_from_central(moment_joint_central_from_raw(m0), mu);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_factorial_from_raw">
+<span class="sig-name descname"><span class="pre">moment_joint_factorial_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_factorial_from_raw" title="Link to this definition"></a></dt>
+<dd><p>f = moment_joint_factorial_from_raw(m)</p>
+<p>Converts the joint power (raw) moments m_(i_1,…,i_d) = E[prod_j N_j^(i_j)]
+of a random vector (N_1,…,N_d) into the joint factorial moments
+f_(i_1,…,i_d) = E[prod_j (N_j)_(i_j)], where (N)_i = N(N-1)…(N-i+1), by
+applying the signed Stirling numbers of the first kind separately along
+every dimension,</p>
+<blockquote>
+<div><p>f_(i) = sum_(k) prod_j s(i_j,k_j) * m_(k)</p>
+</div></blockquote>
+<p>The joint conversion is the Kronecker product of the univariate ones,
+which is what makes the mode-by-mode evaluation legitimate. Only the
+cumulant and the central conversions are not of this separable form.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: array of size (n_1+1)x…x(n_d+1) holding the joint raw</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>f: array of the same size holding the joint factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_factorial_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_joint_factorial_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_factorial_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>f = moment_joint_factorial_from_upfactorial(fp)</p>
+<p>Converts joint upward-factorial moments into joint factorial moments, by
+the signed Lah numbers along every dimension.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: array of size (n_1+1)x…x(n_d+1) holding the joint upward-factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>f: array of the same size holding the joint factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_factorial_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_joint_factorial_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_factorial_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>f = moment_joint_factorial_from_binomial(b)</p>
+<p>Converts joint binomial moments into joint factorial moments. Inverse of
+moment_joint_binomial_from_factorial.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>b: array of size (n_1+1)x…x(n_d+1) holding the joint binomial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>f: array of the same size holding the joint factorial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_factorial_from_factcumulant">
+<span class="sig-name descname"><span class="pre">moment_joint_factorial_from_factcumulant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">kappa</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_factorial_from_factcumulant" title="Link to this definition"></a></dt>
+<dd><p>f = moment_joint_factorial_from_factcumulant(kappa)</p>
+<p>Converts the joint factorial cumulants of a discrete random vector into its
+joint factorial moments. Inverse of
+moment_joint_factcumulant_from_factorial.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>kappa: array of size (n_1+1)x…x(n_d+1) holding the joint factorial</dt><dd><p>cumulants; element 1 is ignored</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: array of the same size holding the joint factorial moments, element 1</dt><dd><p>being 1</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>f = moment_joint_factorial_from_factcumulant(kappa);</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_cumulant_from_raw">
+<span class="sig-name descname"><span class="pre">moment_joint_cumulant_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_cumulant_from_raw" title="Link to this definition"></a></dt>
+<dd><p>kappa = moment_joint_cumulant_from_raw(m)</p>
+<p>Converts the joint power (raw) moments of a random vector (N_1,…,N_d) into
+its joint cumulants, the coefficients of the joint cumulant generating
+function</p>
+<blockquote>
+<div><p>log E[exp(s_1 N_1 + … + s_d N_d)] = sum_(a ~= 0) kappa_a prod_j
+s_j^(a_j) / a_j!</p>
+</div></blockquote>
+<p>They obey the multivariate exponential formula, equivalently the
+Leonov-Shiryaev partition formula. With j the first dimension in which the
+multi-index a is nonzero,</p>
+<blockquote>
+<div><p>m_a = sum_(0&lt;b&lt;=a) prod_l nchoosek(a_l-[l=j], b_l-[l=j]) kappa_b m_(a-b)</p>
+</div></blockquote>
+<p>which isolates kappa_a because the b = a term has unit coefficient and
+m_0 = 1. Unlike every other conversion in the house, this one does not factor
+into a product of univariate transforms: the cumulant of multi-order (1,1) is
+the covariance, which mixes the dimensions.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: array of size (n_1+1)x…x(n_d+1) holding the joint power moments, with</dt><dd><p>element 1 equal to 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>kappa: array of the same size holding the joint cumulants, element 1 being</dt><dd><p>kappa_0 = 0</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>kappa = moment_joint_cumulant_from_raw(m); % kappa(2,2) is the covariance</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_central_from_tail">
+<span class="sig-name descname"><span class="pre">moment_joint_central_from_tail</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_central_from_tail" title="Link to this definition"></a></dt>
+<dd><p>mc = moment_joint_central_from_tail(t)</p>
+<p>Joint central moments of a nonnegative integer random vector from its joint
+survival array, composing the four edges that separate the two vertices:
+tail -&gt; binomial -&gt; factorial -&gt; raw -&gt; central, with the means read off the
+raw array.</p>
+<p>This is the whole path from a solver that produces survival probabilities (a
+closed queueing network through its normalizing constants, a CTMC through its
+stationary distribution, a simulator through a histogram) to the covariances
+and the higher central moments.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>t: array of size (n_1+1)x…x(n_d+1) holding the joint survival</dt><dd><p>probabilities and covering the support, element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>mc: array of the same size holding the joint central moments. The entry of</dt><dd><p>multi-order e_j+e_l is the covariance of N_j and N_l</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>mc = moment_joint_central_from_tail(t);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_central_from_raw_mean">
+<span class="sig-name descname"><span class="pre">moment_joint_central_from_raw_mean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_central_from_raw_mean" title="Link to this definition"></a></dt>
+<dd><p>mc = moment_joint_central_from_raw_mean(m, mu)</p>
+<p>Converts the joint power (raw) moments of a random vector into the joint
+central moments about a given mean vector. Same conversion as
+moment_joint_central_from_raw, with the means supplied rather than read off
+the array, so that it also applies when the array does not carry the
+first-order entries.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><p>m: array of size (n_1+1)x…x(n_d+1) holding the joint power moments
+mu: vector of length d holding the means E[N_1],…,E[N_d]</p>
+</dd>
+<dt>Output:</dt><dd><p>mc: array of the same size as m holding the joint central moments</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>mc = moment_joint_central_from_raw_mean(m, [1.5, 2.5]);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_central_from_raw">
+<span class="sig-name descname"><span class="pre">moment_joint_central_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_central_from_raw" title="Link to this definition"></a></dt>
+<dd><p>mc = moment_joint_central_from_raw(m)</p>
+<p>Converts the joint power (raw) moments of a random vector (N_1,…,N_d) into
+the joint central moments mc_(i_1,…,i_d) = E[prod_j (N_j - E N_j)^(i_j)].</p>
+<p>The conversion is the multi-index binomial theorem, which is again separable
+but with a different shift per dimension,</p>
+<blockquote>
+<div><dl class="simple">
+<dt>mc_(i) = sum_(k&lt;=i) prod_j (-1)^(i_j-k_j) nchoosek(i_j,k_j) mu_j^(i_j-k_j)</dt><dd><ul class="simple">
+<li><p>m_(k)</p></li>
+</ul>
+</dd>
+</dl>
+</div></blockquote>
+<p>The means mu_j = m_(e_j) are read off the array itself, so every dimension
+must carry at least the first order. The entry of multi-order e_j+e_l is the
+covariance of N_j and N_l.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: array of size (n_1+1)x…x(n_d+1) holding the joint power moments, with</dt><dd><p>every n_j &gt;= 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>mc: array of the same size holding the joint central moments</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>mc = moment_joint_central_from_raw(m);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_binomial_from_tail">
+<span class="sig-name descname"><span class="pre">moment_joint_binomial_from_tail</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_binomial_from_tail" title="Link to this definition"></a></dt>
+<dd><p>b = moment_joint_binomial_from_tail(t)</p>
+<p>Converts the joint survival probabilities t_(m_1,…,m_d) = P(N_1 &gt;= m_1,
+…, N_d &gt;= m_d) of a nonnegative integer random vector into its joint
+binomial moments,</p>
+<blockquote>
+<div><dl class="simple">
+<dt>b_(k) = E[prod_j nchoosek(N_j,k_j)]</dt><dd><p>= sum_(m&gt;=k) prod_j nchoosek(m_j-1,k_j-1) * t_(m)</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>The transform is the tensor product of the univariate one, which is what
+makes the mode-by-mode evaluation legitimate: an entry with k_j = 0 selects
+m_j = 0, and t_(0,m_2,…) is by construction the marginal survival array of
+the remaining coordinates. As in the univariate case it is upper triangular,
+so the array must cover the joint support to be exact; truncating gives lower
+bounds.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>t: array of size (n_1+1)x…x(n_d+1) holding the joint survival</dt><dd><p>probabilities, element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>b: array of the same size holding the joint binomial moments</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>b = moment_joint_binomial_from_tail(t);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_binomial_from_negbinomial">
+<span class="sig-name descname"><span class="pre">moment_joint_binomial_from_negbinomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bm</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_binomial_from_negbinomial" title="Link to this definition"></a></dt>
+<dd><p>b = moment_joint_binomial_from_negbinomial(bm)</p>
+<p>Converts joint negative-binomial moments into joint binomial moments, by
+the signed shifted binomial transform along every dimension. Inverse of
+moment_joint_negbinomial_from_binomial.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>bm: array of size (n_1+1)x…x(n_d+1) holding the joint negative-binomial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>b: array of the same size holding the joint binomial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_binomial_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_joint_binomial_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_binomial_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>b = moment_joint_binomial_from_factorial(f)</p>
+<p>Converts joint factorial moments into the joint binomial moments
+b_(i_1,…,i_d) = E[prod_j nchoosek(N_j,i_j)] = f_(i) / prod_j (i_j!).</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: array of size (n_1+1)x…x(n_d+1) holding the joint factorial</dt><dd><p>moments, element (i_1+1,…,i_d+1) being the moment of
+multi-order (i_1,…,i_d) and element 1 being 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>b: array of the same size holding the joint binomial moments</p>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_factcumulant_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_joint_factcumulant_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_factcumulant_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>kappa = moment_joint_factcumulant_from_factorial(f)</p>
+<p>Converts the joint factorial moments of a discrete random vector into its
+joint factorial cumulants, the coefficients of the logarithm of the joint
+probability generating function expanded about z = (1,…,1),</p>
+<blockquote>
+<div><p>log E[prod_j z_j^(N_j)] = sum_(a ~= 0) kappa_a prod_j (z_j-1)^(a_j) / a_j!</p>
+</div></blockquote>
+<p>They stand to the joint factorial moments exactly as the joint cumulants
+stand to the joint power moments, so the same recursion applies. For a
+multivariate Poisson vector with independent components every joint factorial
+cumulant of order two or more vanishes; for the per-class counts of a marked
+MAP they measure the departure from independent Poisson marking.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: array of size (n_1+1)x…x(n_d+1) holding the joint factorial moments,</dt><dd><p>with element 1 equal to 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>kappa: array of the same size holding the joint factorial cumulants,</dt><dd><p>element 1 being 0</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>kappa = moment_joint_factcumulant_from_factorial(f);</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_housematrix">
+<span class="sig-name descname"><span class="pre">moment_housematrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">edge</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_housematrix" title="Link to this definition"></a></dt>
+<dd><p>T = moment_housematrix(edge, n)</p>
+<p>Conversion matrix of one edge of the house of moments.</p>
+<p>The edge is returned as a linear map on the moment subspace {m_0 = 1}. Four
+edges (the Lah pair and the shifted-binomial pair) pin their zeroth output to
+1 rather than propagating element 0, so as maps of the whole space they are
+affine. Here the offset is folded into column 0, which is empty for those
+edges, making every edge a genuine matrix. On a moment vector, whose element
+0 is 1 by definition, the two agree. This is also what makes those edges
+usable dimension by dimension in the joint conversions.</p>
+<dl>
+<dt>Input:</dt><dd><dl class="simple">
+<dt>edge: one of ‘factorial_from_raw’, ‘raw_from_factorial’,</dt><dd><p>‘upfactorial_from_raw’, ‘raw_from_upfactorial’,
+‘binomial_from_factorial’, ‘factorial_from_binomial’,
+‘negbinomial_from_upfactorial’, ‘upfactorial_from_negbinomial’,
+‘factorial_from_upfactorial’, ‘upfactorial_from_factorial’,
+‘negbinomial_from_binomial’, ‘binomial_from_negbinomial’,
+‘binomial_from_tail’, ‘tail_from_binomial’</p>
+</dd>
+</dl>
+<p>n: maximum order of the mode (n &gt;= 0)</p>
+</dd>
+<dt>Output:</dt><dd><p>T: (n+1)x(n+1) conversion matrix</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>T = moment_housematrix(‘factorial_from_raw’, 4);</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_joint_aggregate">
+<span class="sig-name descname"><span class="pre">moment_joint_aggregate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">F</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_joint_aggregate" title="Link to this definition"></a></dt>
+<dd><p>f = moment_joint_aggregate(F)</p>
+<p>Factorial moments of a total count from the joint factorial moments of its
+parts. For N = N_1+…+N_d the Vandermonde convolution of falling factorials
+gives</p>
+<blockquote>
+<div><p>f_n = sum_(<a href="#id1"><span class="problematic" id="id2">|</span></a>a|=n) (n! / prod_j a_j!) * F_a</p>
+</div></blockquote>
+<p>which holds for ANY joint law of the parts, marked or not, and is the inverse
+direction of moment_joint_marking whenever the marking is multinomial. The
+order reached is limited by the smallest per-class order in F, since the term
+a = n*e_j must be available for every j.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>F: array of size (n_1+1)x…x(n_d+1) holding the joint factorial moments of</dt><dd><p>the parts</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: column vector of length min_j(n_j)+1 holding f_0,…,f_min_j(n_j), the</dt><dd><p>factorial moments of the total</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>f = moment_joint_aggregate(moment_joint_marking([1, 2, 4], [0.3, 0.7], [1, 1]));</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_factorial_from_raw">
+<span class="sig-name descname"><span class="pre">moment_factorial_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_factorial_from_raw" title="Link to this definition"></a></dt>
+<dd><p>f = moment_factorial_from_raw(m)</p>
+<p>Converts the power (raw) moments m_n = E[N^n] of a discrete random variable
+N into the factorial moments f_n = E[N(N-1)…(N-n+1)] by means of the
+signed Stirling numbers of the first kind,</p>
+<blockquote>
+<div><p>f_n = sum_{k=0}^{n} s(n,k) * m_k</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, i.e. m(i) is the moment of</dt><dd><p>order i-1 and m(1) = m_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, with the same orientation</dt><dd><p>as m</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (13).</p>
+<p>Example:
+f = moment_factorial_from_raw([1,2,6,22])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_factorial_from_upfactorial">
+<span class="sig-name descname"><span class="pre">moment_factorial_from_upfactorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fp</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_factorial_from_upfactorial" title="Link to this definition"></a></dt>
+<dd><p>f = moment_factorial_from_upfactorial(fp)</p>
+<p>Converts the upward-factorial moments f_n^+ = E[N(N+1)…(N+n-1)] of a
+discrete random variable N into the factorial moments
+f_n = E[N(N-1)…(N-n+1)] by means of the Lah numbers,</p>
+<blockquote>
+<div><p>f_n = sum_{k=1}^{n} (-1)^(n-k) * L(n,k) * f_k^+   for n &gt;= 1
+f_0 = 1</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>fp: vector of length n+1 holding f_0^+,…,f_n^+, i.e. fp(i) is the moment</dt><dd><p>of order i-1 and fp(1) = f_0^+ = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, with the same orientation</dt><dd><p>as fp</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+f = moment_factorial_from_upfactorial([1,2,8,44])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_factorial_from_binomial">
+<span class="sig-name descname"><span class="pre">moment_factorial_from_binomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_factorial_from_binomial" title="Link to this definition"></a></dt>
+<dd><p>f = moment_factorial_from_binomial(b)</p>
+<p>Converts the binomial moments b_n = E[nchoosek(N,n)] of a discrete random
+variable N into the factorial moments f_n = E[N(N-1)…(N-n+1)] via the
+one-to-one correspondence</p>
+<blockquote>
+<div><p>f_n = n! * b_n</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>b: vector of length n+1 holding b_0,…,b_n, i.e. b(i) is the moment of</dt><dd><p>order i-1 and b(1) = b_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, with the same orientation</dt><dd><p>as b</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+f = moment_factorial_from_binomial([1,2,2,4/3])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_factorial_from_factcumulant">
+<span class="sig-name descname"><span class="pre">moment_factorial_from_factcumulant</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">kappa</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_factorial_from_factcumulant" title="Link to this definition"></a></dt>
+<dd><p>f = moment_factorial_from_factcumulant(kappa)</p>
+<p>Converts the factorial cumulants of a discrete random variable N into its
+factorial moments f_n = E[N(N-1)…(N-n+1)], by running the recursion</p>
+<blockquote>
+<div><p>f_n = sum_{k=1}^{n} nchoosek(n-1,k-1) * kappa_k * f_(n-k)</p>
+</div></blockquote>
+<p>forward with f_0 = 1. Inverse of moment_factcumulant_from_factorial.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>kappa: vector of length n+1 holding the factorial cumulants of order</dt><dd><p>0,…,n. Element 1 is ignored</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, with the same orientation as</dt><dd><p>kappa and f(1) = 1</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>f = moment_factorial_from_factcumulant([0, 2, 0, 0]);</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_cumulant_from_raw">
+<span class="sig-name descname"><span class="pre">moment_cumulant_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_cumulant_from_raw" title="Link to this definition"></a></dt>
+<dd><p>kappa = moment_cumulant_from_raw(m)</p>
+<p>Converts the power (raw) moments m_n = E[X^n] of a random variable X into its
+cumulants kappa_n, the coefficients of the cumulant generating function
+log E[exp(sX)] = sum_{n&gt;=1} kappa_n s^n / n!.</p>
+<p>The conversion inverts the exponential-formula recursion</p>
+<blockquote>
+<div><p>m_n = sum_{k=1}^{n} nchoosek(n-1,k-1) * kappa_k * m_(n-k)</p>
+</div></blockquote>
+<p>equivalently kappa_n = sum_{pi in P(n)} (<a href="#id9"><span class="problematic" id="id10">|pi|</span></a>-1)! (-1)^(<a href="#id11"><span class="problematic" id="id12">|pi|</span></a>-1) prod_{B in pi}
+m_|B| over the set partitions of {1,…,n}. The first cumulants are
+kappa_1 = m_1, kappa_2 = m_2 - m_1^2 (the variance) and kappa_3 = m_3 -
+3 m_1 m_2 + 2 m_1^3 (the third central moment). The conversion is not
+restricted to discrete random variables.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, i.e. m(i) is the moment of</dt><dd><p>order i-1 and m(1) = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>kappa: vector of length n+1 holding kappa_0,…,kappa_n, with the same</dt><dd><p>orientation as m. Element 1 is kappa_0 = 0, the value of the
+cumulant generating function at the origin, and not m_0 = 1</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>kappa = moment_cumulant_from_raw([1, 2, 6, 22]);</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_central_from_raw">
+<span class="sig-name descname"><span class="pre">moment_central_from_raw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">m</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_central_from_raw" title="Link to this definition"></a></dt>
+<dd><p>mc = moment_central_from_raw(m)</p>
+<p>Converts the power (raw) moments m_n = E[N^n] of a random variable N into
+the central moments m_n^c = E[(N-m_1)^n] by means of the binomial transform
+in the variation that involves the mean m_1,</p>
+<blockquote>
+<div><p>m_n^c = sum_{k=0}^{n} (-1)^(n-k) * nchoosek(n,k) * m_k * m_1^(n-k)</p>
+</div></blockquote>
+<p>The conversion also holds for continuous random variables.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>m: vector of length n+1 holding m_0,…,m_n, i.e. m(i) is the moment of</dt><dd><p>order i-1 and m(1) = m_0 = 1. At least the mean m_1 must be given,
+hence n &gt;= 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>mc: vector of length n+1 holding m_0^c,…,m_n^c, with the same</dt><dd><p>orientation as m. By construction m_0^c = 1 and m_1^c = 0</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+mc = moment_central_from_raw([1,2,6,22])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_binotransinv">
+<span class="sig-name descname"><span class="pre">moment_binotransinv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">y</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_binotransinv" title="Link to this definition"></a></dt>
+<dd><p>x = moment_binotransinv(y)</p>
+<p>Inverse binomial transform of the sequence y_0,y_1,…,y_n,</p>
+<blockquote>
+<div><p>x_n = sum_{k=0}^{n} nchoosek(n,k) * y_k</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>y: vector of length n+1 holding y_0,…,y_n, i.e. y(i) is the element of</dt><dd><p>order i-1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>x: vector of length n+1 holding x_0,…,x_n, with the same orientation</dt><dd><p>as y</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (9).</p>
+<p>Example:
+x = moment_binotransinv(moment_binotrans([1,2,5,15]))</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_binotrans">
+<span class="sig-name descname"><span class="pre">moment_binotrans</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_binotrans" title="Link to this definition"></a></dt>
+<dd><p>y = moment_binotrans(x)</p>
+<p>Binomial transform of the sequence x_0,x_1,…,x_n into y_0,y_1,…,y_n,</p>
+<blockquote>
+<div><p>y_n = sum_{k=0}^{n} (-1)^(n-k) * nchoosek(n,k) * x_k</p>
+</div></blockquote>
+<p>Applied to a moment sequence m_i = E[X^i] it returns the moments of the
+unit downshift, y_i = E[(X-1)^i]. It is not an involution: its inverse is
+moment_binotransinv, the unsigned transform.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>x: vector of length n+1 holding x_0,…,x_n, i.e. x(i) is the element of</dt><dd><p>order i-1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>y: vector of length n+1 holding y_0,…,y_n, with the same orientation</dt><dd><p>as x</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (8).</p>
+<p>Example:
+y = moment_binotrans([1,2,5,15])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_binomial_from_tail">
+<span class="sig-name descname"><span class="pre">moment_binomial_from_tail</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_binomial_from_tail" title="Link to this definition"></a></dt>
+<dd><p>b = moment_binomial_from_tail(t)</p>
+<p>Converts the survival (tail) probabilities t_m = P(N &gt;= m) of a nonnegative
+integer random variable into its binomial moments,</p>
+<blockquote>
+<div><p>b_j = E[nchoosek(N,j)] = sum_{m&gt;=j} nchoosek(m-1,j-1) * t_m,  j &gt;= 1</p>
+</div></blockquote>
+<p>with b_0 = t_0 = 1. Unlike every other edge of the house of moments this
+transform is UPPER triangular, so it consumes the whole tail: the result is
+exact only if the sequence covers the support, i.e. t_m = 0 beyond the last
+element supplied. This is the natural entry point for a closed queueing
+network, whose queue lengths are bounded by the population and whose joint
+survival probabilities are ratios of normalizing constants.</p>
+<p>Truncating the tail early yields a strict LOWER bound on every b_j, since all
+the coefficients and all the tail values are nonnegative. The bound is not
+inherited by the central moments downstream, whose conversion alternates in
+sign.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>t: vector of length n+1 holding t_0,…,t_n, i.e. t(i) is P(N &gt;= i-1) and</dt><dd><p>t(1) = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><p>b: vector of length n+1 holding b_0,…,b_n, with the same orientation as t</p>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>b = moment_binomial_from_tail([1, 1, 1, 1, 0]);  % N = 3 with probability 1</p>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_factcumulant_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_factcumulant_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_factcumulant_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>kappa = moment_factcumulant_from_factorial(f)</p>
+<p>Converts the factorial moments f_n = E[N(N-1)…(N-n+1)] of a discrete random
+variable N into its factorial cumulants, the coefficients of the logarithm of
+the probability generating function expanded about z = 1,</p>
+<blockquote>
+<div><p>log E[z^N] = sum_{n&gt;=1} kappa_n (z-1)^n / n!</p>
+</div></blockquote>
+<p>The factorial cumulants stand to the factorial moments exactly as the
+cumulants stand to the power moments, so the same recursion applies,</p>
+<blockquote>
+<div><p>f_n = sum_{k=1}^{n} nchoosek(n-1,k-1) * kappa_k * f_(n-k)</p>
+</div></blockquote>
+<p>For a Poisson variable of rate lambda all factorial cumulants beyond the
+first vanish, which makes them the natural measure of departure from Poisson
+behaviour in the counting process of a MAP.</p>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, i.e. f(i) is the moment of</dt><dd><p>order i-1 and f(1) = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>kappa: vector of length n+1 holding the factorial cumulants of order</dt><dd><p>0,…,n, with the same orientation as f and element 1 equal to 0</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p class="rubric">Example</p>
+<p>kappa = moment_factcumulant_from_factorial([1, 2, 4, 8]);</p>
+<p>Reference:
+V. P. Leonov and A. N. Shiryaev. On a method of calculation of
+semi-invariants. Theory of Probability and its Applications,
+4(3):319-329, 1959.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_binomial_from_factorial">
+<span class="sig-name descname"><span class="pre">moment_binomial_from_factorial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_binomial_from_factorial" title="Link to this definition"></a></dt>
+<dd><p>b = moment_binomial_from_factorial(f)</p>
+<p>Converts the factorial moments f_n = E[N(N-1)…(N-n+1)] of a discrete
+random variable N into the binomial moments b_n = E[nchoosek(N,n)] via the
+one-to-one correspondence</p>
+<blockquote>
+<div><p>b_n = f_n / n!</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>f: vector of length n+1 holding f_0,…,f_n, i.e. f(i) is the moment of</dt><dd><p>order i-1 and f(1) = f_0 = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>b: vector of length n+1 holding b_0,…,b_n, with the same orientation</dt><dd><p>as f</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, Section 4.</p>
+<p>Example:
+b = moment_binomial_from_factorial([1,2,4,8])</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="moment_binomial_from_negbinomial">
+<span class="sig-name descname"><span class="pre">moment_binomial_from_negbinomial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bm</span></em><span class="sig-paren">)</span><a class="headerlink" href="#moment_binomial_from_negbinomial" title="Link to this definition"></a></dt>
+<dd><p>b = moment_binomial_from_negbinomial(bm)</p>
+<p>Converts the negative-binomial moments b_n^- = E[nchoosek(N+n-1,n)] of a
+discrete random variable N into the binomial moments b_n = E[nchoosek(N,n)]
+by means of the shifted binomial transform</p>
+<blockquote>
+<div><p>b_n = sum_{k=1}^{n} (-1)^(n-k) * nchoosek(n-1,k-1) * b_k^-   for n &gt;= 1
+b_0 = 1</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Input:</dt><dd><dl class="simple">
+<dt>bm: vector of length n+1 holding b_0^-,…,b_n^-, i.e. bm(i) is the moment</dt><dd><p>of order i-1 and bm(1) = b_0^- = 1</p>
+</dd>
+</dl>
+</dd>
+<dt>Output:</dt><dd><dl class="simple">
+<dt>b: vector of length n+1 holding b_0,…,b_n, with the same orientation</dt><dd><p>as bm</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Reference:
+A. Heindl and A. van de Liefvoort. Moment conversions for discrete
+distributions. PMCCS, 2003, eq. (14).</p>
+<p>Example:
+b = moment_binomial_from_negbinomial([1,2,4,22/3])</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.me.html" class="btn btn-neutral float-left" title="api.me" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.npfqn.html" class="btn btn-neutral float-right" title="api.npfqn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

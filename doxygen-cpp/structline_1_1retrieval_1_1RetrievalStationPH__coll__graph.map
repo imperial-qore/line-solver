@@ -1,0 +1,10 @@
+<map id="line::retrieval::RetrievalStationPH&lt; T &gt;" name="line::retrieval::RetrievalStationPH&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Phase&#45;type service of every item at one retrieval station." alt="" coords="5,308,181,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="24,197,163,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="96,251,96,308,91,308,91,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="74,5,113,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="93,45,88,101,89,153,93,197,88,197,84,153,83,101,88,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="166,101,295,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="123,36,215,99,212,103,120,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="205,137,121,199,118,195,202,133"/>
+</map>

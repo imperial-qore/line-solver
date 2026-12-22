@@ -1,0 +1,1848 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lang.layered &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="lang.nodes" href="lang.nodes.html" />
+    <link rel="prev" title="lang.lal" href="lang.lal.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">lang.layered</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/lang.layered.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.lal.html" class="btn btn-neutral float-left" title="lang.lal" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.nodes.html" class="btn btn-neutral float-right" title="lang.nodes" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="lang-layered">
+<h1>lang.layered<a class="headerlink" href="#lang-layered" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-lang.layered">
+<dt class="sig sig-object mat" id="lqn_dep_layer_handle">
+<span class="sig-name descname"><span class="pre">lqn_dep_layer_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em>, <em class="sig-param"><span class="pre">cols</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lqn_dep_layer_handle" title="Link to this definition"></a></dt>
+<dd><p>H = LQN_DEP_LAYER_HANDLE(F, COLS, R, MODEL)</p>
+<p>Lift a service-rate dependence handle declared on a LayeredNetwork server to
+the layer station that represents it. F maps the per-operand population vector
+of that server (task j of a Host, entry j of a Task) to a scalar scaling shared
+by every operand or to a per-operand vector. COLS{j} lists the layer classes
+through which operand j occupies the station and R is the number of classes in
+the layer.</p>
+<p>Solvers evaluate the handle in two different index spaces: CTMC and the exact
+recursions pass a per-class vector, while the AMVA and NC chain recursions pass
+a per-chain vector (solver_amvald works on Nchain throughout). The returned
+handle therefore reads NUMEL(N) to pick the space, aggregates the operand
+populations in it, and answers a vector of the SAME length, since the caller
+indexes the answer with the same index it passed in. An index that belongs to
+no operand keeps the neutral scaling 1.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SetupTask">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SetupTask</span></span><a class="headerlink" href="#SetupTask" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#Task" title="Task"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Task</span></code></a></p>
+<p>SetupTask is a Task whose servers are switched off while idle.</p>
+<p>A server resuming from the off state pays a setup (activation) time
+before serving the request that woke it up, and stays available for a
+delay-off (idle) period after emptying its queue before switching off.
+These are the setup and close-down times of a server with vacations:
+on-demand virtual machines and containers, power-managed servers under a
+timeout policy, warm-up delays, serverless cold start / keep-alive.</p>
+<p>Both times are declared on the base Task class via setSetupTime() and
+setDelayOffTime(), so this subclass is a naming convenience.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="SetupTask.SetupTask">
+<span class="sig-name descname"><span class="pre">SetupTask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SetupTask.SetupTask" title="Link to this definition"></a></dt>
+<dd><p>self = SetupTask(model, name, multiplicity, scheduling)
+Create a Task that pays setup and delay-off times.</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.DelayOffTime">
+<span class="sig-name descname"><span class="pre">DelayOffTime</span></span><a class="headerlink" href="#SetupTask.DelayOffTime" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.DelayOffTimeMean">
+<span class="sig-name descname"><span class="pre">DelayOffTimeMean</span></span><a class="headerlink" href="#SetupTask.DelayOffTimeMean" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.DelayOffTimeSCV">
+<span class="sig-name descname"><span class="pre">DelayOffTimeSCV</span></span><a class="headerlink" href="#SetupTask.DelayOffTimeSCV" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.SetupTime">
+<span class="sig-name descname"><span class="pre">SetupTime</span></span><a class="headerlink" href="#SetupTask.SetupTime" title="Link to this definition"></a></dt>
+<dd><p>Backward-compatible property names (mapped to parent’s camelCase properties)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.SetupTimeMean">
+<span class="sig-name descname"><span class="pre">SetupTimeMean</span></span><a class="headerlink" href="#SetupTask.SetupTimeMean" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SetupTask.SetupTimeSCV">
+<span class="sig-name descname"><span class="pre">SetupTimeSCV</span></span><a class="headerlink" href="#SetupTask.SetupTimeSCV" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="LayeredNetworkStruct">
+<span class="sig-name descname"><span class="pre">LayeredNetworkStruct</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkStruct" title="Link to this definition"></a></dt>
+<dd><p>Data structure representation for a LayeredNetwork object</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="LayeredNetworkElement">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">LayeredNetworkElement</span></span><a class="headerlink" href="#LayeredNetworkElement" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#Element" title="Element"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Element</span></code></a></p>
+<p>A generic element of a LayeredNetwork model.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.LayeredNetworkElement">
+<span class="sig-name descname"><span class="pre">LayeredNetworkElement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.LayeredNetworkElement" title="Link to this definition"></a></dt>
+<dd><p>SELF = LAYEREDNETWORKELEMENT(NAME)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.lcdScaling">
+<span class="sig-name descname"><span class="pre">lcdScaling</span></span><a class="headerlink" href="#LayeredNetworkElement.lcdScaling" title="Link to this definition"></a></dt>
+<dd><p>product-form class-dependent scaling, n counted over this server’s operands</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>handle beta(n)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.lcdScalingPeak">
+<span class="sig-name descname"><span class="pre">lcdScalingPeak</span></span><a class="headerlink" href="#LayeredNetworkElement.lcdScalingPeak" title="Link to this definition"></a></dt>
+<dd><p>peak rate scaling per operand, normalizes Util = T*S/peak</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.linConA">
+<span class="sig-name descname"><span class="pre">linConA</span></span><a class="headerlink" href="#LayeredNetworkElement.linConA" title="Link to this definition"></a></dt>
+<dd><p>admission constraint matrix on this server’s layer station</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Matrix(C,K)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.linConB">
+<span class="sig-name descname"><span class="pre">linConB</span></span><a class="headerlink" href="#LayeredNetworkElement.linConB" title="Link to this definition"></a></dt>
+<dd><p>admission constraint capacities</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Matrix(C,1)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.linConRows">
+<span class="sig-name descname"><span class="pre">linConRows</span></span><a class="headerlink" href="#LayeredNetworkElement.linConRows" title="Link to this definition"></a></dt>
+<dd><p>rows declared by operand name</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>cell of struct(‘names’,cell,’coeffs’,vector,’cap’,scalar)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.ljdScaling">
+<span class="sig-name descname"><span class="pre">ljdScaling</span></span><a class="headerlink" href="#LayeredNetworkElement.ljdScaling" title="Link to this definition"></a></dt>
+<dd><p>non-product-form joint-dependent scaling, n counted over this server’s operands</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>handle eta(n)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.ljdScalingPeak">
+<span class="sig-name descname"><span class="pre">ljdScalingPeak</span></span><a class="headerlink" href="#LayeredNetworkElement.ljdScalingPeak" title="Link to this definition"></a></dt>
+<dd><p>peak rate scaling per operand, normalizes Util = T*S/peak</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.lldScaling">
+<span class="sig-name descname"><span class="pre">lldScaling</span></span><a class="headerlink" href="#LayeredNetworkElement.lldScaling" title="Link to this definition"></a></dt>
+<dd><p>rate scaling of this server’s layer station when it holds n jobs</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>vector alpha(n)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.model">
+<span class="sig-name descname"><span class="pre">model</span></span><a class="headerlink" href="#LayeredNetworkElement.model" title="Link to this definition"></a></dt>
+<dd><p>pointer to model</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.serverPools">
+<span class="sig-name descname"><span class="pre">serverPools</span></span><a class="headerlink" href="#LayeredNetworkElement.serverPools" title="Link to this definition"></a></dt>
+<dd><p>heterogeneous pools with a compatibility graph over this server’s operands</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>cell of struct(‘name’,’count’,’rate’,’compatible’)</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.addConstraint">
+<span class="sig-name descname"><span class="pre">addConstraint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">operands</span></em>, <em class="sig-param"><span class="pre">coeffs</span></em>, <em class="sig-param"><span class="pre">cap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.addConstraint" title="Link to this definition"></a></dt>
+<dd><p>self = ADDCONSTRAINT(self, OPERANDS, COEFFS, CAP)</p>
+<p>Appends one admission constraint row naming its operands, so the
+meaning does not depend on declaration order:</p>
+<blockquote>
+<div><p>T2.addConstraint([E2 E3], [1 1], 2);  % n(E2) + n(E3) &lt;= 2
+T2.addConstraint(E3, 1, 1);           % n(E3) &lt;= 1</p>
+</div></blockquote>
+<p>OPERANDS are the entries of a Task, or the tasks of a Host, given
+as handles, names, or a cell mixing the two. COEFFS is a matching
+vector, or a scalar applied to every operand, and defaults to all
+ones. Names are resolved against the model in
+LayeredNetwork.getStruct, where an operand that does not belong to
+this server is an error rather than a silent mis-mapping.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.addServerType">
+<span class="sig-name descname"><span class="pre">addServerType</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">serverType</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.addServerType" title="Link to this definition"></a></dt>
+<dd><p>self = ADDSERVERTYPE(self, SERVERTYPE)</p>
+<p>Declares one pool of SERVERTYPE.numOfServers identical servers,
+each running at SERVERTYPE.rate, eligible only for the operands
+listed in SERVERTYPE.compatibleClasses:</p>
+<blockquote>
+<div><p>P1.addServerType(ServerType(‘Fast’, 2, [T2]));
+P1.addServerType(ServerType(‘Shared’, 1, [T2 T3]));</p>
+</div></blockquote>
+<p>The operands are the tasks of a Host, or the entries of a Task,
+given as handles or names. They are resolved against the model in
+LayeredNetwork.getStruct, where an operand that does not belong to
+this server is an error rather than a silent mis-mapping, exactly
+as for ADDCONSTRAINT.</p>
+<p>SolverLN lowers the whole declaration to the activated-server rate
+of SN_COMPAT_RATE, carried onto the layer station as a joint
+dependence, so the pools are an APPROXIMATION in a layer for the
+same reason SETJOINTDEPENDENCE is.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.getLinearConstraints">
+<span class="sig-name descname"><span class="pre">getLinearConstraints</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.getLinearConstraints" title="Link to this definition"></a></dt>
+<dd><p>[A, B] = GETLINEARCONSTRAINTS(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.getRateDependence">
+<span class="sig-name descname"><span class="pre">getRateDependence</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.getRateDependence" title="Link to this definition"></a></dt>
+<dd><p>[ALPHA, BETA, BETAPEAK, ETA, ETAPEAK] = GETRATEDEPENDENCE(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.getServerTypes">
+<span class="sig-name descname"><span class="pre">getServerTypes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.getServerTypes" title="Link to this definition"></a></dt>
+<dd><p>POOLS = GETSERVERTYPES(self) Declared compatibility pools.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.hasLinearConstraints">
+<span class="sig-name descname"><span class="pre">hasLinearConstraints</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.hasLinearConstraints" title="Link to this definition"></a></dt>
+<dd><p>TF = HASLINEARCONSTRAINTS(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.hasRateDependence">
+<span class="sig-name descname"><span class="pre">hasRateDependence</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.hasRateDependence" title="Link to this definition"></a></dt>
+<dd><p>TF = HASRATEDEPENDENCE(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.hasServerPools">
+<span class="sig-name descname"><span class="pre">hasServerPools</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.hasServerPools" title="Link to this definition"></a></dt>
+<dd><p>TF = HASSERVERPOOLS(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.setClassDependence">
+<span class="sig-name descname"><span class="pre">setClassDependence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">beta</span></em>, <em class="sig-param"><span class="pre">peakRatePerOperand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.setClassDependence" title="Link to this definition"></a></dt>
+<dd><p>self = SETCLASSDEPENDENCE(self, BETA, PEAKRATEPEROPERAND)</p>
+<p>BETA(n) is a function handle taking the per-operand population
+vector of this server: n(j) counts the jobs held on behalf of
+operand j, which is task j of a Host or entry j of a Task, in the
+same tasksof/entriesof order as the columns of SETCONSTRAINT. It
+returns a scalar shared by every operand, or a per-operand vector.
+PEAKRATEPEROPERAND is REQUIRED (scalar or per-operand vector) and
+normalizes Util = T*S/peak. Product form holds only where an
+operand occupies the layer station through a single job class;
+otherwise SolverLN emits the equivalent joint dependence, which is
+numerically identical but carries no exactness guarantee.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.setConstraint">
+<span class="sig-name descname"><span class="pre">setConstraint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">b</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.setConstraint" title="Link to this definition"></a></dt>
+<dd><p>self = SETCONSTRAINT(self, A, B)</p>
+<p>Raw form of ADDCONSTRAINT, for programmatic construction. Declares
+A*n &lt;= B on the station that represents this server in its layer,
+where n counts the jobs in service or queueing at that station.
+Columns of A are indexed positionally by the entries of a Task, or
+by the tasks of a Host, in declaration order, so the mapping shifts
+if an entry is added later; prefer ADDCONSTRAINT, which names its
+operands. Only the column count is checked, in
+LayeredNetwork.getStruct, since entries may be added after this
+call. Rows from both forms are concatenated.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.setJointDependence">
+<span class="sig-name descname"><span class="pre">setJointDependence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">eta</span></em>, <em class="sig-param"><span class="pre">peakRatePerOperand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.setJointDependence" title="Link to this definition"></a></dt>
+<dd><p>self = SETJOINTDEPENDENCE(self, ETA, PEAKRATEPEROPERAND)</p>
+<p>ETA(n) reads the per-operand population vector of this server
+arbitrarily (e.g. min(n(1),c)) and is therefore non-product-form:
+solvers treat it as an approximation. Operand order and the
+required PEAKRATEPEROPERAND are as in SETCLASSDEPENDENCE.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.setLoadDependence">
+<span class="sig-name descname"><span class="pre">setLoadDependence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.setLoadDependence" title="Link to this definition"></a></dt>
+<dd><p>self = SETLOADDEPENDENCE(self, ALPHA)</p>
+<p>ALPHA(n) is the service-rate scaling of the station that
+represents this server in its layer when that station holds n
+jobs in total, as in Queue.setLoadDependence. The scaling
+multiplies the station rate on top of its multiplicity, so a
+multi-server host applies min(n,m)*ALPHA(n).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="LayeredNetworkElement.subsindex">
+<span class="sig-name descname"><span class="pre">subsindex</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#LayeredNetworkElement.subsindex" title="Link to this definition"></a></dt>
+<dd><p>IND = SUBSINDEX()</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Task">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Task</span></span><a class="headerlink" href="#Task" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#LayeredNetworkElement" title="LayeredNetworkElement"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></a></p>
+<p>A software server in a LayeredNetwork.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Task.Task">
+<span class="sig-name descname"><span class="pre">Task</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em>, <em class="sig-param"><span class="pre">thinkTime</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.Task" title="Link to this definition"></a></dt>
+<dd><p>self = TASK(MODEL, NAME, MULTIPLICITY, SCHEDULING, THINKTIME)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.activities">
+<span class="sig-name descname"><span class="pre">activities</span></span><a class="headerlink" href="#Task.activities" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.delayOffTime">
+<span class="sig-name descname"><span class="pre">delayOffTime</span></span><a class="headerlink" href="#Task.delayOffTime" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.delayOffTimeMean">
+<span class="sig-name descname"><span class="pre">delayOffTimeMean</span></span><a class="headerlink" href="#Task.delayOffTimeMean" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.delayOffTimeSCV">
+<span class="sig-name descname"><span class="pre">delayOffTimeSCV</span></span><a class="headerlink" href="#Task.delayOffTimeSCV" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.entries">
+<span class="sig-name descname"><span class="pre">entries</span></span><a class="headerlink" href="#Task.entries" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.fanInSource">
+<span class="sig-name descname"><span class="pre">fanInSource</span></span><a class="headerlink" href="#Task.fanInSource" title="Link to this definition"></a></dt>
+<dd><p>string, source task for fan-in</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.fanInValue">
+<span class="sig-name descname"><span class="pre">fanInValue</span></span><a class="headerlink" href="#Task.fanInValue" title="Link to this definition"></a></dt>
+<dd><p>int, fan-in value (load distribution count)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.fanOutDest">
+<span class="sig-name descname"><span class="pre">fanOutDest</span></span><a class="headerlink" href="#Task.fanOutDest" title="Link to this definition"></a></dt>
+<dd><p>cell of strings, destination tasks for fan-out</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.fanOutValue">
+<span class="sig-name descname"><span class="pre">fanOutValue</span></span><a class="headerlink" href="#Task.fanOutValue" title="Link to this definition"></a></dt>
+<dd><p>vector of ints, fan-out values</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.multiplicity">
+<span class="sig-name descname"><span class="pre">multiplicity</span></span><a class="headerlink" href="#Task.multiplicity" title="Link to this definition"></a></dt>
+<dd><p>int</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.parent">
+<span class="sig-name descname"><span class="pre">parent</span></span><a class="headerlink" href="#Task.parent" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.precedences">
+<span class="sig-name descname"><span class="pre">precedences</span></span><a class="headerlink" href="#Task.precedences" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.priority">
+<span class="sig-name descname"><span class="pre">priority</span></span><a class="headerlink" href="#Task.priority" title="Link to this definition"></a></dt>
+<dd><p>int, priority level (0 = default/no priority)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.replication">
+<span class="sig-name descname"><span class="pre">replication</span></span><a class="headerlink" href="#Task.replication" title="Link to this definition"></a></dt>
+<dd><p>int</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.replyEntry">
+<span class="sig-name descname"><span class="pre">replyEntry</span></span><a class="headerlink" href="#Task.replyEntry" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.scheduling">
+<span class="sig-name descname"><span class="pre">scheduling</span></span><a class="headerlink" href="#Task.scheduling" title="Link to this definition"></a></dt>
+<dd><p>string</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.setupTime">
+<span class="sig-name descname"><span class="pre">setupTime</span></span><a class="headerlink" href="#Task.setupTime" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.setupTimeMean">
+<span class="sig-name descname"><span class="pre">setupTimeMean</span></span><a class="headerlink" href="#Task.setupTimeMean" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.setupTimeSCV">
+<span class="sig-name descname"><span class="pre">setupTimeSCV</span></span><a class="headerlink" href="#Task.setupTimeSCV" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.thinkTime">
+<span class="sig-name descname"><span class="pre">thinkTime</span></span><a class="headerlink" href="#Task.thinkTime" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.thinkTimeMean">
+<span class="sig-name descname"><span class="pre">thinkTimeMean</span></span><a class="headerlink" href="#Task.thinkTimeMean" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Task.thinkTimeSCV">
+<span class="sig-name descname"><span class="pre">thinkTimeSCV</span></span><a class="headerlink" href="#Task.thinkTimeSCV" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Task.addActivity">
+<span class="sig-name descname"><span class="pre">addActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newAct</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.addActivity" title="Link to this definition"></a></dt>
+<dd><p>self = ADDACTIVITY(self, NEWACT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.addEntry">
+<span class="sig-name descname"><span class="pre">addEntry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newEntry</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.addEntry" title="Link to this definition"></a></dt>
+<dd><p>self = ADDENTRY(self, NEWENTRY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.addPrecedence">
+<span class="sig-name descname"><span class="pre">addPrecedence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newPrec</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.addPrecedence" title="Link to this definition"></a></dt>
+<dd><p>self = ADDPRECEDENCE(self, NEWPREC)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getDelayOffTimeMean">
+<span class="sig-name descname"><span class="pre">getDelayOffTimeMean</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getDelayOffTimeMean" title="Link to this definition"></a></dt>
+<dd><p>GETDELAYOFFTIMEMEAN Get the mean delay-off time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getMeanHostDemand">
+<span class="sig-name descname"><span class="pre">getMeanHostDemand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">entryName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.getMeanHostDemand" title="Link to this definition"></a></dt>
+<dd><p>MEANHOSTDEMAND = GETMEANHOSTDEMAND(self, ENTRYNAME)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getMultiplicity">
+<span class="sig-name descname"><span class="pre">getMultiplicity</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getMultiplicity" title="Link to this definition"></a></dt>
+<dd><p>GETMULTIPLICITY Get the multiplicity (number of task instances)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getParent">
+<span class="sig-name descname"><span class="pre">getParent</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getParent" title="Link to this definition"></a></dt>
+<dd><p>GETPARENT Get the parent host/processor</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getPrecedences">
+<span class="sig-name descname"><span class="pre">getPrecedences</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getPrecedences" title="Link to this definition"></a></dt>
+<dd><p>GETPRECEDENCES Get the list of activity precedences</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getReplication">
+<span class="sig-name descname"><span class="pre">getReplication</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getReplication" title="Link to this definition"></a></dt>
+<dd><p>GETREPLICATION Get the replication factor</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getScheduling">
+<span class="sig-name descname"><span class="pre">getScheduling</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getScheduling" title="Link to this definition"></a></dt>
+<dd><p>GETSCHEDULING Get the scheduling strategy</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getSetupTimeMean">
+<span class="sig-name descname"><span class="pre">getSetupTimeMean</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getSetupTimeMean" title="Link to this definition"></a></dt>
+<dd><p>GETSETUPTIMEMEAN Get the mean setup time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getThinkTimeMean">
+<span class="sig-name descname"><span class="pre">getThinkTimeMean</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getThinkTimeMean" title="Link to this definition"></a></dt>
+<dd><p>GETTHINKTIMEMEAN Get the mean think time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.getThinkTimeSCV">
+<span class="sig-name descname"><span class="pre">getThinkTimeSCV</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.getThinkTimeSCV" title="Link to this definition"></a></dt>
+<dd><p>GETTHINKTIMESCV Get the SCV of think time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.hasSetupDelayoff">
+<span class="sig-name descname"><span class="pre">hasSetupDelayoff</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.hasSetupDelayoff" title="Link to this definition"></a></dt>
+<dd><p>result = HASSETUPDELAYOFF(self)
+Check if this task has setup/delayoff configured (i.e., non-trivial values).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.on">
+<span class="sig-name descname"><span class="pre">on</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">parent</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.on" title="Link to this definition"></a></dt>
+<dd><p>self = ON(self, PARENT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.removeActivity">
+<span class="sig-name descname"><span class="pre">removeActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">index</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.removeActivity" title="Link to this definition"></a></dt>
+<dd><p>self = REMOVEACTIVITY(self, INDEX)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setActivity">
+<span class="sig-name descname"><span class="pre">setActivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newAct</span></em>, <em class="sig-param"><span class="pre">index</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setActivity" title="Link to this definition"></a></dt>
+<dd><p>self = SETACTIVITY(self, NEWACT, INDEX)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setAsReferenceTask">
+<span class="sig-name descname"><span class="pre">setAsReferenceTask</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Task.setAsReferenceTask" title="Link to this definition"></a></dt>
+<dd><p>self = SETASREFERENCETASK(self)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setDelayOffTime">
+<span class="sig-name descname"><span class="pre">setDelayOffTime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">delayOffTime</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setDelayOffTime" title="Link to this definition"></a></dt>
+<dd><p>self = SETDELAYOFFTIME(self, DELAYOFFTIME)
+Set the delay-off time (teardown time) for the task.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setFanIn">
+<span class="sig-name descname"><span class="pre">setFanIn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">value</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setFanIn" title="Link to this definition"></a></dt>
+<dd><p>self = SETFANIN(self, SOURCE, VALUE)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setFanOut">
+<span class="sig-name descname"><span class="pre">setFanOut</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dest</span></em>, <em class="sig-param"><span class="pre">value</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setFanOut" title="Link to this definition"></a></dt>
+<dd><p>self = SETFANOUT(self, DEST, VALUE)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setPriority">
+<span class="sig-name descname"><span class="pre">setPriority</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">priority</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setPriority" title="Link to this definition"></a></dt>
+<dd><p>self = SETPRIORITY(self, PRIORITY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setReplication">
+<span class="sig-name descname"><span class="pre">setReplication</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">replication</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setReplication" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setReplyEntry">
+<span class="sig-name descname"><span class="pre">setReplyEntry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newReplyEntry</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setReplyEntry" title="Link to this definition"></a></dt>
+<dd><p>self = SETREPLYENTRY(self, NEWREPLYENTRY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setSetupTime">
+<span class="sig-name descname"><span class="pre">setSetupTime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">setupTime</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setSetupTime" title="Link to this definition"></a></dt>
+<dd><p>self = SETSETUPTIME(self, SETUPTIME)
+Set the setup time (cold start time) for the task.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Task.setThinkTime">
+<span class="sig-name descname"><span class="pre">setThinkTime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">thinkTime</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Task.setThinkTime" title="Link to this definition"></a></dt>
+<dd><p>self = SETTHINKTIME(self, THINKTIME)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Host">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Host</span></span><a class="headerlink" href="#Host" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#LayeredNetworkElement" title="LayeredNetworkElement"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></a></p>
+<p>A hardware server in a LayeredNetwork.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Host.Host">
+<span class="sig-name descname"><span class="pre">Host</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em>, <em class="sig-param"><span class="pre">quantum</span></em>, <em class="sig-param"><span class="pre">speedFactor</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Host.Host" title="Link to this definition"></a></dt>
+<dd><p>self = HOST(MODEL, NAME, MULTIPLICITY, SCHEDULING, QUANTUM, SPEEDFACTOR)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.ID">
+<span class="sig-name descname"><span class="pre">ID</span></span><a class="headerlink" href="#Host.ID" title="Link to this definition"></a></dt>
+<dd><p>int</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.multiplicity">
+<span class="sig-name descname"><span class="pre">multiplicity</span></span><a class="headerlink" href="#Host.multiplicity" title="Link to this definition"></a></dt>
+<dd><p>int</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.quantum">
+<span class="sig-name descname"><span class="pre">quantum</span></span><a class="headerlink" href="#Host.quantum" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.replication">
+<span class="sig-name descname"><span class="pre">replication</span></span><a class="headerlink" href="#Host.replication" title="Link to this definition"></a></dt>
+<dd><p>int</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.scheduling">
+<span class="sig-name descname"><span class="pre">scheduling</span></span><a class="headerlink" href="#Host.scheduling" title="Link to this definition"></a></dt>
+<dd><p>ps, fcfs, inf, ref</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>char</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.speedFactor">
+<span class="sig-name descname"><span class="pre">speedFactor</span></span><a class="headerlink" href="#Host.speedFactor" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Host.tasks">
+<span class="sig-name descname"><span class="pre">tasks</span></span><a class="headerlink" href="#Host.tasks" title="Link to this definition"></a></dt>
+<dd><p>cell of tasks (a cell, since Task subclasses such as SetupTask cannot share an array)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Host.addTask">
+<span class="sig-name descname"><span class="pre">addTask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">newTask</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Host.addTask" title="Link to this definition"></a></dt>
+<dd><p>self = ADDTASK(self, NEWTASK)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.getMultiplicity">
+<span class="sig-name descname"><span class="pre">getMultiplicity</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Host.getMultiplicity" title="Link to this definition"></a></dt>
+<dd><p>GETMULTIPLICITY Get the multiplicity (number of processor instances)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.getQuantum">
+<span class="sig-name descname"><span class="pre">getQuantum</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Host.getQuantum" title="Link to this definition"></a></dt>
+<dd><p>GETQUANTUM Get the time quantum for scheduling</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.getReplication">
+<span class="sig-name descname"><span class="pre">getReplication</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Host.getReplication" title="Link to this definition"></a></dt>
+<dd><p>GETREPLICATION Get the replication factor</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.getScheduling">
+<span class="sig-name descname"><span class="pre">getScheduling</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Host.getScheduling" title="Link to this definition"></a></dt>
+<dd><p>GETSCHEDULING Get the scheduling strategy</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.getSpeedFactor">
+<span class="sig-name descname"><span class="pre">getSpeedFactor</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Host.getSpeedFactor" title="Link to this definition"></a></dt>
+<dd><p>GETSPEEDFACTOR Get the speed factor</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.setReplication">
+<span class="sig-name descname"><span class="pre">setReplication</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">replication</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Host.setReplication" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Host.setSpeedFactor">
+<span class="sig-name descname"><span class="pre">setSpeedFactor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">speedFactor</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Host.setSpeedFactor" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETSPEEDFACTOR(SELF, SPEEDFACTOR) Set the speed factor: the
+host serves its activities’ demands SPEEDFACTOR times faster</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Processor">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Processor</span></span><a class="headerlink" href="#Processor" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#Host" title="Host"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Host</span></code></a></p>
+<p>A hardware server in a LayeredNetwork.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Processor.Processor">
+<span class="sig-name descname"><span class="pre">Processor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em>, <em class="sig-param"><span class="pre">quantum</span></em>, <em class="sig-param"><span class="pre">speedFactor</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Processor.Processor" title="Link to this definition"></a></dt>
+<dd><p>OBJ = PROCESSOR(MODEL, NAME, MULTIPLICITY, SCHEDULING, QUANTUM, SPEEDFACTOR)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Entry">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Entry</span></span><a class="headerlink" href="#Entry" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#LayeredNetworkElement" title="LayeredNetworkElement"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></a></p>
+<p>An entry point of service for a Task.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.Entry">
+<span class="sig-name descname"><span class="pre">Entry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Entry.Entry" title="Link to this definition"></a></dt>
+<dd><p>SELF = ENTRY(MODEL, NAME)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.arrival">
+<span class="sig-name descname"><span class="pre">arrival</span></span><a class="headerlink" href="#Entry.arrival" title="Link to this definition"></a></dt>
+<dd><p>Open arrival distribution</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.forwardingDests">
+<span class="sig-name descname"><span class="pre">forwardingDests</span></span><a class="headerlink" href="#Entry.forwardingDests" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.forwardingProbs">
+<span class="sig-name descname"><span class="pre">forwardingProbs</span></span><a class="headerlink" href="#Entry.forwardingProbs" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.parent">
+<span class="sig-name descname"><span class="pre">parent</span></span><a class="headerlink" href="#Entry.parent" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.replyActivity">
+<span class="sig-name descname"><span class="pre">replyActivity</span></span><a class="headerlink" href="#Entry.replyActivity" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.scheduling">
+<span class="sig-name descname"><span class="pre">scheduling</span></span><a class="headerlink" href="#Entry.scheduling" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Entry.type">
+<span class="sig-name descname"><span class="pre">type</span></span><a class="headerlink" href="#Entry.type" title="Link to this definition"></a></dt>
+<dd><p>PH1PH2, can be NONE, etc.)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>string, entry type (default</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.forward">
+<span class="sig-name descname"><span class="pre">forward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dest</span></em>, <em class="sig-param"><span class="pre">prob</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Entry.forward" title="Link to this definition"></a></dt>
+<dd><p>SELF = FORWARD(SELF, DEST, PROB)</p>
+<p>Add a forwarding call to another entry with a specified probability.
+Forwarding allows this entry to redirect the reply to another entry
+instead of replying directly to the original caller.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dest - Destination entry object or entry name</strong> (<em>string</em>)</p></li>
+<li><p><strong>prob - Probability of forwarding</strong> (<em>0.0 to 1.0</em>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>self - This entry for method chaining</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.getArrival">
+<span class="sig-name descname"><span class="pre">getArrival</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Entry.getArrival" title="Link to this definition"></a></dt>
+<dd><p>GETARRIVAL Get the arrival distribution</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.getForwardingDests">
+<span class="sig-name descname"><span class="pre">getForwardingDests</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Entry.getForwardingDests" title="Link to this definition"></a></dt>
+<dd><p>GETFORWARDINGDESTS Get the forwarding destinations</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.getForwardingProbs">
+<span class="sig-name descname"><span class="pre">getForwardingProbs</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Entry.getForwardingProbs" title="Link to this definition"></a></dt>
+<dd><p>GETFORWARDINGPROBS Get the forwarding probabilities</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.getParent">
+<span class="sig-name descname"><span class="pre">getParent</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Entry.getParent" title="Link to this definition"></a></dt>
+<dd><p>GETPARENT Get the parent task</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.getReplyActivity">
+<span class="sig-name descname"><span class="pre">getReplyActivity</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Entry.getReplyActivity" title="Link to this definition"></a></dt>
+<dd><p>GETREPLYACTIVITY Get the reply activities for this entry</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.on">
+<span class="sig-name descname"><span class="pre">on</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">parent</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Entry.on" title="Link to this definition"></a></dt>
+<dd><p>SELF = ON(SELF, PARENT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.setArrival">
+<span class="sig-name descname"><span class="pre">setArrival</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arvDist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Entry.setArrival" title="Link to this definition"></a></dt>
+<dd><p>SETARRIVAL Sets the open arrival distribution for this entry</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>arvDist - Arrival distribution</strong> (<em>e.g., Exp, Erlang, HyperExp</em>)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<p>entry.setArrival(Exp(2.5));  % Exponential with rate 2.5
+entry.setArrival(Erlang(2, 0.4));  % Erlang-2 with rate 0.4</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Entry.setType">
+<span class="sig-name descname"><span class="pre">setType</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Entry.setType" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETTYPE(self, TYPE)
+Set the entry type attribute (e.g., PH1PH2, NONE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="CacheTask">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">CacheTask</span></span><a class="headerlink" href="#CacheTask" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#Task" title="Task"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Task</span></code></a></p>
+<p>A software server in a LayeredNetwork.</p>
+<p>Supports multi-level cache hierarchies with configurable capacities
+per level (e.g., L1, L2, L3 caches).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.CacheTask">
+<span class="sig-name descname"><span class="pre">CacheTask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">nitems</span></em>, <em class="sig-param"><span class="pre">itemLevelCap</span></em>, <em class="sig-param"><span class="pre">replStrat</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.CacheTask" title="Link to this definition"></a></dt>
+<dd><p>self = CacheTask(model, name, nitems, itemLevelCap, replStrat, multiplicity, scheduling)</p>
+<dl class="simple">
+<dt>itemLevelCap can be:</dt><dd><ul class="simple">
+<li><p>Scalar: Single-level cache with given capacity</p></li>
+<li><p>Vector: Multi-level cache with capacity per level</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="CacheTask.itemLevelCap">
+<span class="sig-name descname"><span class="pre">itemLevelCap</span></span><a class="headerlink" href="#CacheTask.itemLevelCap" title="Link to this definition"></a></dt>
+<dd><p>Scalar or array for multi-level cache capacities</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="CacheTask.items">
+<span class="sig-name descname"><span class="pre">items</span></span><a class="headerlink" href="#CacheTask.items" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="CacheTask.replacestrategy">
+<span class="sig-name descname"><span class="pre">replacestrategy</span></span><a class="headerlink" href="#CacheTask.replacestrategy" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="CacheTask.retrieval">
+<span class="sig-name descname"><span class="pre">retrieval</span></span><a class="headerlink" href="#CacheTask.retrieval" title="Link to this definition"></a></dt>
+<dd><p>delayed-hit retrieval on the miss path</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.getItemLevelCap">
+<span class="sig-name descname"><span class="pre">getItemLevelCap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">level</span></em><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.getItemLevelCap" title="Link to this definition"></a></dt>
+<dd><p>CAP = GETITEMLEVELCAP(SELF, LEVEL)</p>
+<p>Get capacity for a specific cache level or all levels.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>level</strong> – (optional) Cache level index (1-based)</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>cap</em> – Capacity value(s) - scalar if level specified, array otherwise</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.getNumberOfLevels">
+<span class="sig-name descname"><span class="pre">getNumberOfLevels</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.getNumberOfLevels" title="Link to this definition"></a></dt>
+<dd><p>N = GETNUMBEROFLEVELS(SELF)</p>
+<p>Get the number of cache levels.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>n</em> – Number of levels (1 for single-level, &gt;1 for multi-level)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.getTotalCapacity">
+<span class="sig-name descname"><span class="pre">getTotalCapacity</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.getTotalCapacity" title="Link to this definition"></a></dt>
+<dd><p>TOTAL = GETTOTALCAPACITY(SELF)</p>
+<p>Get the sum of capacities across all cache levels.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>total</em> – Sum of all level capacities</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.hasRetrieval">
+<span class="sig-name descname"><span class="pre">hasRetrieval</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.hasRetrieval" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.setItemLevelCap">
+<span class="sig-name descname"><span class="pre">setItemLevelCap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">caps</span></em><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.setItemLevelCap" title="Link to this definition"></a></dt>
+<dd><p>SETITEMLEVELCAP(SELF, CAPS)</p>
+<p>Set cache level capacities.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>caps</strong> – Scalar for single-level or vector for multi-level</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="CacheTask.setRetrieval">
+<span class="sig-name descname"><span class="pre">setRetrieval</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">retrieval</span></em><span class="sig-paren">)</span><a class="headerlink" href="#CacheTask.setRetrieval" title="Link to this definition"></a></dt>
+<dd><p>SETRETRIEVAL(SELF, RETRIEVAL)</p>
+<p>Enable a retrieval system with delayed-hit coalescing on the cache
+miss path. When set, concurrent misses for the same item arriving
+while a fetch (the miss-branch activity and its backend calls) is in
+flight are parked and released together as delayed hits when the
+fetch completes, instead of each triggering an independent fetch.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="FunctionTask">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">FunctionTask</span></span><a class="headerlink" href="#FunctionTask" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#SetupTask" title="SetupTask"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">SetupTask</span></code></a></p>
+<p>FunctionTask is the former name of SetupTask, kept for backward compatibility.</p>
+<p>Setup and delay-off times are not specific to serverless
+(function-as-a-service) platforms, so the class carrying them is now
+named after the modelling primitive rather than after that application
+domain. Use SetupTask, or a plain Task with setSetupTime() and
+setDelayOffTime().</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="FunctionTask.FunctionTask">
+<span class="sig-name descname"><span class="pre">FunctionTask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">multiplicity</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#FunctionTask.FunctionTask" title="Link to this definition"></a></dt>
+<dd><p>self = FunctionTask(model, name, multiplicity, scheduling)
+Deprecated alias of SetupTask.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="Activity">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">Activity</span></span><a class="headerlink" href="#Activity" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#LayeredNetworkElement" title="LayeredNetworkElement"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></a></p>
+<p>A stage of service in a Task of a LayeredNetwork.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.Activity">
+<span class="sig-name descname"><span class="pre">Activity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">hostDemand</span></em>, <em class="sig-param"><span class="pre">boundToEntry</span></em>, <em class="sig-param"><span class="pre">callOrder</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.Activity" title="Link to this definition"></a></dt>
+<dd><p>OBJ = ACTIVITY(MODEL, NAME, HOSTDEMAND, BOUNDTOENTRY, CALLORDER)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.asyncCallDests">
+<span class="sig-name descname"><span class="pre">asyncCallDests</span></span><a class="headerlink" href="#Activity.asyncCallDests" title="Link to this definition"></a></dt>
+<dd><p>string array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.asyncCallMeans">
+<span class="sig-name descname"><span class="pre">asyncCallMeans</span></span><a class="headerlink" href="#Activity.asyncCallMeans" title="Link to this definition"></a></dt>
+<dd><p>integer array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.boundToEntry">
+<span class="sig-name descname"><span class="pre">boundToEntry</span></span><a class="headerlink" href="#Activity.boundToEntry" title="Link to this definition"></a></dt>
+<dd><p>string</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.callOrder">
+<span class="sig-name descname"><span class="pre">callOrder</span></span><a class="headerlink" href="#Activity.callOrder" title="Link to this definition"></a></dt>
+<dd><p>string, one of ‘STOCHASTIC’ or ‘DETERMINISTIC’</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.hostDemand">
+<span class="sig-name descname"><span class="pre">hostDemand</span></span><a class="headerlink" href="#Activity.hostDemand" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.hostDemandMean">
+<span class="sig-name descname"><span class="pre">hostDemandMean</span></span><a class="headerlink" href="#Activity.hostDemandMean" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.hostDemandSCV">
+<span class="sig-name descname"><span class="pre">hostDemandSCV</span></span><a class="headerlink" href="#Activity.hostDemandSCV" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.parent">
+<span class="sig-name descname"><span class="pre">parent</span></span><a class="headerlink" href="#Activity.parent" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.parentName">
+<span class="sig-name descname"><span class="pre">parentName</span></span><a class="headerlink" href="#Activity.parentName" title="Link to this definition"></a></dt>
+<dd><p>string</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.phase">
+<span class="sig-name descname"><span class="pre">phase</span></span><a class="headerlink" href="#Activity.phase" title="Link to this definition"></a></dt>
+<dd><p>phase number (1 or 2)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>integer</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.scheduling">
+<span class="sig-name descname"><span class="pre">scheduling</span></span><a class="headerlink" href="#Activity.scheduling" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.syncCallDests">
+<span class="sig-name descname"><span class="pre">syncCallDests</span></span><a class="headerlink" href="#Activity.syncCallDests" title="Link to this definition"></a></dt>
+<dd><p>string array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.syncCallGroups">
+<span class="sig-name descname"><span class="pre">syncCallGroups</span></span><a class="headerlink" href="#Activity.syncCallGroups" title="Link to this definition"></a></dt>
+<dd><p>cell of struct(‘strategy’,RoutingStrategy,’dests’,{names})</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.syncCallMeans">
+<span class="sig-name descname"><span class="pre">syncCallMeans</span></span><a class="headerlink" href="#Activity.syncCallMeans" title="Link to this definition"></a></dt>
+<dd><p>integer array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.thinkTime">
+<span class="sig-name descname"><span class="pre">thinkTime</span></span><a class="headerlink" href="#Activity.thinkTime" title="Link to this definition"></a></dt>
+<dd><p>Distribution object</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.thinkTimeMean">
+<span class="sig-name descname"><span class="pre">thinkTimeMean</span></span><a class="headerlink" href="#Activity.thinkTimeMean" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="Activity.thinkTimeSCV">
+<span class="sig-name descname"><span class="pre">thinkTimeSCV</span></span><a class="headerlink" href="#Activity.thinkTimeSCV" title="Link to this definition"></a></dt>
+<dd><p>double</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.addCallGroup">
+<span class="sig-name descname"><span class="pre">addCallGroup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">strategy</span></em>, <em class="sig-param"><span class="pre">synchCallDests</span></em>, <em class="sig-param"><span class="pre">synchCallMean</span></em>, <em class="sig-param"><span class="pre">caller</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.addCallGroup" title="Link to this definition"></a></dt>
+<dd><p>OBJ = ADDCALLGROUP(OBJ, STRATEGY, SYNCHCALLDESTS, SYNCHCALLMEAN, CALLER)</p>
+<p>Records a routed call group and its per-target call means.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.asynchCall">
+<span class="sig-name descname"><span class="pre">asynchCall</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">asynchCallDest</span></em>, <em class="sig-param"><span class="pre">asynchCallMean</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.asynchCall" title="Link to this definition"></a></dt>
+<dd><p>OBJ = ASYNCHCALL(OBJ, ASYNCHCALLDEST, ASYNCHCALLMEAN)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.boundTo">
+<span class="sig-name descname"><span class="pre">boundTo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">entry</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.boundTo" title="Link to this definition"></a></dt>
+<dd><p>OBJ = BOUNDTO(OBJ, ENTRY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getAsyncCallDests">
+<span class="sig-name descname"><span class="pre">getAsyncCallDests</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getAsyncCallDests" title="Link to this definition"></a></dt>
+<dd><p>GETASYNCCALLDESTS Get the asynchronous call destinations</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getAsyncCallMeans">
+<span class="sig-name descname"><span class="pre">getAsyncCallMeans</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getAsyncCallMeans" title="Link to this definition"></a></dt>
+<dd><p>GETASYNCCALLMEANS Get the asynchronous call means</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getBoundToEntry">
+<span class="sig-name descname"><span class="pre">getBoundToEntry</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getBoundToEntry" title="Link to this definition"></a></dt>
+<dd><p>GETBOUNDTOENTRY Get the entry this activity is bound to</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getCallOrder">
+<span class="sig-name descname"><span class="pre">getCallOrder</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getCallOrder" title="Link to this definition"></a></dt>
+<dd><p>GETCALLORDER Get the call order (STOCHASTIC or DETERMINISTIC)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getHostDemand">
+<span class="sig-name descname"><span class="pre">getHostDemand</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getHostDemand" title="Link to this definition"></a></dt>
+<dd><p>GETHOSTDEMAND Get the host demand distribution</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getHostDemandMean">
+<span class="sig-name descname"><span class="pre">getHostDemandMean</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getHostDemandMean" title="Link to this definition"></a></dt>
+<dd><p>GETHOSTDEMANDMEAN Get the mean host demand</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getHostDemandSCV">
+<span class="sig-name descname"><span class="pre">getHostDemandSCV</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getHostDemandSCV" title="Link to this definition"></a></dt>
+<dd><p>GETHOSTDEMANDSCV Get the SCV of host demand</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getParent">
+<span class="sig-name descname"><span class="pre">getParent</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getParent" title="Link to this definition"></a></dt>
+<dd><p>GETPARENT Get the parent task</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getPhase">
+<span class="sig-name descname"><span class="pre">getPhase</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getPhase" title="Link to this definition"></a></dt>
+<dd><p>GETPHASE Get the phase number (1 or 2)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getSyncCallDests">
+<span class="sig-name descname"><span class="pre">getSyncCallDests</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getSyncCallDests" title="Link to this definition"></a></dt>
+<dd><p>GETSYNCCALLDESTS Get the synchronous call destinations</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getSyncCallMeans">
+<span class="sig-name descname"><span class="pre">getSyncCallMeans</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getSyncCallMeans" title="Link to this definition"></a></dt>
+<dd><p>GETSYNCCALLMEANS Get the synchronous call means</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.getThinkTimeMean">
+<span class="sig-name descname"><span class="pre">getThinkTimeMean</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#Activity.getThinkTimeMean" title="Link to this definition"></a></dt>
+<dd><p>GETTHINKTIMEMEAN Get the mean think time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.on">
+<span class="sig-name descname"><span class="pre">on</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">parent</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.on" title="Link to this definition"></a></dt>
+<dd><p>OBJ = ON(OBJ, PARENT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.recordCallGroup">
+<span class="sig-name descname"><span class="pre">recordCallGroup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">strategy</span></em>, <em class="sig-param"><span class="pre">destNames</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.recordCallGroup" title="Link to this definition"></a></dt>
+<dd><p>OBJ = RECORDCALLGROUP(OBJ, STRATEGY, DESTNAMES)</p>
+<p>Records the grouping of synchronous calls this activity ALREADY
+declares. ADDCALLGROUP issues the member calls and then records
+them; the .lqnx reader has read them back as ordinary synch-call
+elements, so it records the grouping alone and must not issue
+them a second time.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.repliesTo">
+<span class="sig-name descname"><span class="pre">repliesTo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">entry</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.repliesTo" title="Link to this definition"></a></dt>
+<dd><p>OBJ = REPLIESTO(OBJ, ENTRY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.setCallOrder">
+<span class="sig-name descname"><span class="pre">setCallOrder</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">callOrder</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.setCallOrder" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SETCALLORDER(OBJ, CALLORDER)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.setHostDemand">
+<span class="sig-name descname"><span class="pre">setHostDemand</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">hostDemand</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.setHostDemand" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SETHOSTDEMAND(OBJ, HOSTDEMAND)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.setParent">
+<span class="sig-name descname"><span class="pre">setParent</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">parent</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.setParent" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SETPARENT(OBJ, PARENT)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.setPhase">
+<span class="sig-name descname"><span class="pre">setPhase</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">phaseNum</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.setPhase" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SETPHASE(OBJ, PHASENUM)
+Set the phase number for this activity.
+Phase 1: activities before the reply is sent
+Phase 2, 3: activities after the reply is sent (post-reply
+processing). The range is 1..3 because lqn-core.xsd bounds the
+phase attribute there; every consumer of lsn.actphase tests
+phase &gt; 1, so 3 is served exactly as 2 is.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.setThinkTime">
+<span class="sig-name descname"><span class="pre">setThinkTime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">thinkTime</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.setThinkTime" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SETTHINKTIME(OBJ, THINKTIME)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.synchCall">
+<span class="sig-name descname"><span class="pre">synchCall</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">synchCallDest</span></em>, <em class="sig-param"><span class="pre">synchCallMean</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.synchCall" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SYNCHCALL(OBJ, SYNCHCALLDEST, SYNCHCALLMEAN)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.synchCallJSQ">
+<span class="sig-name descname"><span class="pre">synchCallJSQ</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">synchCallDests</span></em>, <em class="sig-param"><span class="pre">synchCallMean</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.synchCallJSQ" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SYNCHCALLJSQ(OBJ, SYNCHCALLDESTS, SYNCHCALLMEAN)</p>
+<p>Dispatch synchronous calls to the least loaded of a set of target
+entries. Same contract as SYNCHCALLROUNDROBIN, with the cyclic
+pointer replaced by join-the-shortest-queue: each call goes to the
+target task whose station holds the fewest jobs at dispatch time,
+ties split uniformly.</p>
+<p>Only the squashed (‘flat’) layering can represent this, and only a
+layer solver with state-dependent routing honours it; see
+SolverLN.assertCallGroups.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="Activity.synchCallRoundRobin">
+<span class="sig-name descname"><span class="pre">synchCallRoundRobin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">synchCallDests</span></em>, <em class="sig-param"><span class="pre">synchCallMean</span></em><span class="sig-paren">)</span><a class="headerlink" href="#Activity.synchCallRoundRobin" title="Link to this definition"></a></dt>
+<dd><p>OBJ = SYNCHCALLROUNDROBIN(OBJ, SYNCHCALLDESTS, SYNCHCALLMEAN)</p>
+<p>Dispatch synchronous calls round-robin over a set of target
+entries. SYNCHCALLMEAN is the total mean number of calls per
+invocation; successive calls go to the targets in cyclic order, so
+each target receives SYNCHCALLMEAN/numel(SYNCHCALLDESTS) of them.
+The probabilistic model with the same per-target means is the
+ungrouped equivalent: the group adds the deterministic
+interleaving, not a different call rate.</p>
+<p>Only the squashed (‘flat’) layering can represent this, because
+under ‘srvn’ the targets never share a submodel.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ActivityPrecedence">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ActivityPrecedence</span></span><a class="headerlink" href="#ActivityPrecedence" title="Link to this definition"></a></dt>
+<dd><p>An auxiliary class to specify precedence among Activity elements.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="ActivityPrecedence.ActivityPrecedence">
+<span class="sig-name descname"><span class="pre">ActivityPrecedence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preActs</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">preType</span></em>, <em class="sig-param"><span class="pre">postType</span></em>, <em class="sig-param"><span class="pre">preParams</span></em>, <em class="sig-param"><span class="pre">postParams</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.ActivityPrecedence" title="Link to this definition"></a></dt>
+<dd><p>OBJ = ACTIVITYPRECEDENCE(PREACTS, POSTACTS, PRETYPE, POSTTYPE, PREPARAMS, POSTPARAMS)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.postActs">
+<span class="sig-name descname"><span class="pre">postActs</span></span><a class="headerlink" href="#ActivityPrecedence.postActs" title="Link to this definition"></a></dt>
+<dd><p>string array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.postParams">
+<span class="sig-name descname"><span class="pre">postParams</span></span><a class="headerlink" href="#ActivityPrecedence.postParams" title="Link to this definition"></a></dt>
+<dd><p>double array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.postType">
+<span class="sig-name descname"><span class="pre">postType</span></span><a class="headerlink" href="#ActivityPrecedence.postType" title="Link to this definition"></a></dt>
+<dd><p>string</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.preActs">
+<span class="sig-name descname"><span class="pre">preActs</span></span><a class="headerlink" href="#ActivityPrecedence.preActs" title="Link to this definition"></a></dt>
+<dd><p>string array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.preParams">
+<span class="sig-name descname"><span class="pre">preParams</span></span><a class="headerlink" href="#ActivityPrecedence.preParams" title="Link to this definition"></a></dt>
+<dd><p>double array</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedence.preType">
+<span class="sig-name descname"><span class="pre">preType</span></span><a class="headerlink" href="#ActivityPrecedence.preType" title="Link to this definition"></a></dt>
+<dd><p>string</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.AndFork">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">AndFork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.AndFork" title="Link to this definition"></a></dt>
+<dd><p>AP = ANDFORK(PREACT, POSTACTS)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.AndJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">AndJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preActs</span></em>, <em class="sig-param"><span class="pre">postAct</span></em>, <em class="sig-param"><span class="pre">quorum</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.AndJoin" title="Link to this definition"></a></dt>
+<dd><p>AP = ANDJOIN(PREACTS, POSTACT, QUORUM)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.CacheAccess">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">CacheAccess</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.CacheAccess" title="Link to this definition"></a></dt>
+<dd><p>AP = ORFORK(PREACT, POSTACTS, PROBS)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.Loop">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Loop</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.Loop" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.Loop3para">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Loop3para</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">counts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.Loop3para" title="Link to this definition"></a></dt>
+<dd><p>AP = LOOP(PREACT, POSTACTS, COUNTS)
+Example:
+ActivityPrecedence.Loop(A20, {A21, A22}, 3)
+runs A20 once, then 3 times A21, then ends running A22 once.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.Loop4para">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Loop4para</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">loopAct</span></em>, <em class="sig-param"><span class="pre">endAct</span></em>, <em class="sig-param"><span class="pre">loopCounts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.Loop4para" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.OrFork">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">OrFork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.OrFork" title="Link to this definition"></a></dt>
+<dd><p>AP = ORFORK(PREACT, POSTACTS, PROBS)</p>
+<p>OrFork is the terminology used in LQNs for a probabilistic
+or, where a call chooses a branch with given probability</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.OrJoin">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">OrJoin</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preActs</span></em>, <em class="sig-param"><span class="pre">postAct</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.OrJoin" title="Link to this definition"></a></dt>
+<dd><p>AP = ORJOIN(PREACTS, POSTACT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.Serial">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Serial</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.Serial" title="Link to this definition"></a></dt>
+<dd><p>AP = SERIAL(VARARGIN)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedence.Xor">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Xor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">preAct</span></em>, <em class="sig-param"><span class="pre">postActs</span></em>, <em class="sig-param"><span class="pre">probs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedence.Xor" title="Link to this definition"></a></dt>
+<dd><p>AP = XOR(PREACT, POSTACTS, PROBS)</p>
+<p>This is a pseudonym for OrFork</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.lal.html" class="btn btn-neutral float-left" title="lang.lal" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.nodes.html" class="btn btn-neutral float-right" title="lang.nodes" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

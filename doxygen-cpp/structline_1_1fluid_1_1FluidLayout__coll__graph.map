@@ -1,0 +1,12 @@
+<map id="line::fluid::FluidLayout" name="line::fluid::FluidLayout">
+<area shape="rect" id="Node000001" title="Where each (station, class) block sits in the state vector." alt="" coords="108,348,275,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,180,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="119,266,184,346,180,350,115,270"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="127,101,256,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="147,135,125,152,107,185,98,218,93,216,102,183,121,149,144,131"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="204,217,379,257"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="232,132,253,149,275,183,289,216,284,218,271,185,249,152,229,136"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="172,5,211,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="194,45,194,101,189,101,189,45"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="269,270,203,350,199,346,265,266"/>
+</map>

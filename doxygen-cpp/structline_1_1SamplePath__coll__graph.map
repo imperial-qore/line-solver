@@ -1,0 +1,23 @@
+<map id="line::SamplePath" name="line::SamplePath">
+<area shape="rect" id="Node000001" title="sampleSysAggr / sampleAggr: ONE simulated trajectory, not a mean." alt="" coords="1233,117,1364,142"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="555,111,720,137"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="734,114,755,113,982,105,1082,106,1210,113,1233,116,1233,121,1209,119,1082,111,982,110,755,119,734,120"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="965,145,1140,185"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="734,134,755,136,965,156,965,161,754,141,734,139"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="261,150,391,175"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="404,150,554,132,555,137,405,156"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="405,164,544,169,772,170,965,166,965,171,772,175,544,175,404,169"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="544,15,731,41"/>
+<area shape="poly" id="edge10_Node000006_Node000003" title=" " alt="" coords="358,140,414,110,511,68,596,38,598,43,513,73,416,114,360,145"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="755,229,941,254"/>
+<area shape="poly" id="edge12_Node000009_Node000003" title=" " alt="" coords="352,183,381,205,416,223,503,244,593,254,679,255,754,250,755,256,680,260,593,259,502,250,414,228,378,210,349,187"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="55,150,94,175"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="108,160,261,160,261,165,108,165"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="1153,163,1209,156,1265,140,1267,145,1210,161,1154,168"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="745,33,930,49,1140,77,1210,93,1268,114,1266,119,1209,99,1140,83,929,55,744,38"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="283,15,369,41"/>
+<area shape="poly" id="edge8_Node000006_Node000007" title=" " alt="" coords="383,25,544,25,544,31,383,31"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,8,144,48"/>
+<area shape="poly" id="edge9_Node000007_Node000008" title=" " alt="" coords="158,25,282,25,282,31,158,31"/>
+<area shape="poly" id="edge11_Node000001_Node000009" title=" " alt="" coords="955,242,1046,236,1093,229,1139,217,1181,201,1220,180,1280,140,1283,144,1223,185,1183,206,1141,223,1094,234,1047,242,955,247"/>
+</map>

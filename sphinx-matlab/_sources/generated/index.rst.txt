@@ -1,0 +1,112 @@
+API Reference
+=============
+
+Model language (lang)
+---------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   lang
+   lang.+State
+   lang.constant
+   lang.lal
+   lang.layered
+   lang.nodes
+   lang.processes
+   lang.sections
+   lang.workflow
+
+Algorithm API (api)
+-------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   api.aoi
+   api.cache
+   api.da
+   api.dpfqn
+   api.dqsys
+   api.fes
+   api.fj
+   api.infer
+   api.lossn
+   api.lqn
+   api.lsn
+   api.lti
+   api.mam
+   api.mapqn
+   api.mc
+   api.mdd
+   api.me
+   api.moment
+   api.npfqn
+   api.pfqn
+   api.polling
+   api.qsys
+   api.retrieval
+   api.sim
+   api.sn
+   api.snc
+   api.spn
+   api.sum
+   api.wf
+   api.wfn
+
+Solvers (solvers)
+-----------------
+
+.. toctree::
+   :maxdepth: 1
+
+   solvers
+   solvers.AG
+   solvers.AUTO
+   solvers.BA
+   solvers.CTMC
+   solvers.ENV
+   solvers.FLD
+   solvers.LN
+   solvers.MAM
+   solvers.MVA
+   solvers.NC
+   solvers.SSA
+   solvers.TR
+   solvers.UQ
+   solvers.wrappers.JMT
+   solvers.wrappers.LDES
+   solvers.wrappers.LQNS
+
+Input/output (io)
+-----------------
+
+.. toctree::
+   :maxdepth: 1
+
+   io
+   io.+cppbridge
+   io.+jlinebridge
+   io.+linemodel
+   io.+linemodel.+dist
+   io.+linemodel.+node
+   io.+pybridge
+
+Model generators (gen)
+----------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   gen
+
+Optimization (opt)
+------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   opt.+opt
+   opt.+opt.+de
+   opt.+opt.+sens
+

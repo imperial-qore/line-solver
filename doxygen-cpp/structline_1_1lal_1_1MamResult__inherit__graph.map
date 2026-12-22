@@ -1,0 +1,5 @@
+<map id="line::lal::MamResult" name="line::lal::MamResult">
+<area shape="rect" id="Node000001" title="The union of Python&#39;s LAL MAM result dataclasses." alt="" coords="5,79,157,104"/>
+<area shape="rect" id="Node000002" href="$structline_1_1lal_1_1Result.html" title="The result container shared by the LAL solver paths (LALCTMCResult, the AG decomposition results,..." alt="" coords="22,5,141,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="84,44,84,79,79,79,79,44"/>
+</map>

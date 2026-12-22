@@ -1,0 +1,29 @@
+<map id="line::Error" name="line::Error">
+<area shape="rect" id="Node000001" title="Base error for the multiprecision C++ port." alt="" coords="355,199,440,224"/>
+<area shape="rect" id="Node000004" href="$classline_1_1ExternalError.html" title="A tool, binary, service or bridge LINE depends on is missing or failed: LINE:external:&lt;kind&gt;." alt="" coords="503,96,641,121"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="419,187,449,160,487,134,522,119,524,124,489,139,453,164,422,191"/>
+<area shape="rect" id="Node000008" href="$classline_1_1InputError.html" title="Malformed or inconsistent input (dimensions, negative populations, ...): LINE:input:&lt;kind&gt;." alt="" coords="513,149,631,175"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="453,193,526,172,527,177,454,198"/>
+<area shape="rect" id="Node000010" href="$classline_1_1InternalError.html" title="An invariant LINE should guarantee was violated, i.e." alt="" coords="505,199,639,224"/>
+<area shape="poly" id="edge9_Node000001_Node000010" title=" " alt="" coords="454,209,505,209,505,214,454,214"/>
+<area shape="rect" id="Node000011" href="$classline_1_1NumericError.html" title="The algorithm cannot produce a trustworthy answer on this instance: LINE:numerical:&lt;kind&gt;." alt="" coords="502,248,642,273"/>
+<area shape="poly" id="edge10_Node000001_Node000011" title=" " alt="" coords="454,225,527,245,526,251,453,230"/>
+<area shape="rect" id="Node000014" href="$classline_1_1UnsupportedError.html" title="A refusal: the feature, method or analysis is not covered: LINE:unsupported:&lt;kind&gt;." alt="" coords="488,297,656,323"/>
+<area shape="poly" id="edge13_Node000001_Node000014" title=" " alt="" coords="422,232,452,259,489,284,516,295,514,300,487,288,449,263,418,236"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="168,199,307,224"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="320,209,355,209,355,214,320,214"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,199,120,224"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="134,209,168,209,168,214,134,214"/>
+<area shape="rect" id="Node000005" href="$classline_1_1http_1_1HttpError.html" title="Transport&#45;level failure: unresolvable host, refused connection, timeout." alt="" coords="740,5,887,31"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="605,87,650,62,703,39,742,28,743,33,705,45,653,67,607,91"/>
+<area shape="rect" id="Node000006" href="$classline_1_1sym_1_1SymEngineError.html" title="The symbolic backend is unreachable, or rejected the request." alt="" coords="716,55,911,80"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="655,92,738,77,739,83,656,97"/>
+<area shape="rect" id="Node000007" href="$classline_1_1ws_1_1WsError.html" title="Transport&#45;level failure: the port is taken, the peer vanished, a bad frame." alt="" coords="748,104,879,129"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="655,109,748,112,748,117,655,114"/>
+<area shape="rect" id="Node000009" href="$classline_1_1lal_1_1StateSpaceLimitError.html" title="Raised when finite&#45;state compilation exceeds a configured resource limit." alt="" coords="721,154,905,194"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="645,163,721,167,721,172,645,168"/>
+<area shape="rect" id="Node000012" href="$classline_1_1fluid_1_1FluidNonHyperbolicError.html" title="Raised when the moment closure cannot serve this model: the linearization at the fixed point is not h..." alt="" coords="704,233,923,273"/>
+<area shape="poly" id="edge11_Node000011_Node000012" title=" " alt="" coords="656,255,703,254,704,259,656,261"/>
+<area shape="rect" id="Node000013" href="$classline_1_1pfqn_1_1SjnStarvationError.html" title="The conditional waiting time equation has no solution at some population." alt="" coords="724,297,903,337"/>
+<area shape="poly" id="edge12_Node000011_Node000013" title=" " alt="" coords="641,274,727,294,726,299,640,279"/>
+</map>

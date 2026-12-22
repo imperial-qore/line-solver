@@ -1,0 +1,7 @@
+api.mdd
+=======
+
+.. mat:automodule:: api.mdd
+   :members:
+   :undoc-members:
+   :show-inheritance:

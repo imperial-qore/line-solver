@@ -1,0 +1,9 @@
+<map id="line::qn::RowLayout&lt; T &gt;" name="line::qn::RowLayout&lt; T &gt;">
+<area shape="rect" id="Node000001" title="How a station&#39;s state row splits into [buffer | server | local vars]." alt="" coords="5,313,193,339"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="6,197,193,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,237,102,313,97,313,97,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="35,101,164,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="102,141,102,197,97,197,97,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="80,5,119,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="102,45,102,101,97,101,97,45"/>
+</map>

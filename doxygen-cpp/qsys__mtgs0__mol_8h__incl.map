@@ -1,0 +1,39 @@
+<map id="include/line/api/qsys/qsys_mtgs0_mol.h" name="include/line/api/qsys/qsys_mtgs0_mol.h">
+<area shape="rect" id="Node000001" title="Modified&#45;offered&#45;load and pointwise&#45;stationary approximations for a time&#45;varying multiserver system." alt="" coords="75,5,230,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="218,343,289,368"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="92,48,58,67,32,95,15,128,8,157,13,187,28,220,44,243,64,264,111,298,160,322,206,339,204,344,158,327,108,302,60,268,40,247,23,223,8,188,3,157,10,126,28,92,55,63,89,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="109,189,196,214"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="155,46,155,175,150,175,150,46"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="432,269,491,295"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="139,47,114,83,91,129,84,153,82,177,87,199,98,220,121,236,154,247,195,253,241,257,337,261,419,267,418,272,336,267,240,263,194,259,152,252,118,240,94,223,82,201,77,177,79,152,86,127,109,81,135,44"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="220,189,282,214"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="165,44,240,175,235,178,161,47"/>
+<area shape="rect" id="Node000006" href="$qsys__mtginf_8h.html" title="Exact time&#45;varying analysis of the Mt/G/infinity queue." alt="" coords="327,93,466,133"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="207,43,331,86,329,91,205,48"/>
+<area shape="rect" id="Node000011" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="616,269,760,295"/>
+<area shape="poly" id="edge24_Node000001_Node000011" title=" " alt="" coords="230,32,363,51,519,81,593,101,658,123,710,150,729,164,744,180,751,201,745,223,731,244,715,262,711,258,727,241,740,221,745,201,739,183,726,168,707,154,656,128,591,106,517,86,363,56,230,38"/>
+<area shape="rect" id="Node000016" href="$error_8h.html" title="The exception types the port throws." alt="" coords="291,269,408,295"/>
+<area shape="poly" id="edge25_Node000001_Node000016" title=" " alt="" coords="107,48,77,67,55,95,38,129,31,160,36,189,54,220,68,231,89,241,146,257,213,267,277,274,277,279,212,273,145,262,87,246,65,235,50,223,31,191,26,160,33,127,50,92,74,63,104,43"/>
+<area shape="poly" id="edge8_Node000006_Node000002" title=" " alt="" coords="380,135,331,193,305,231,281,271,269,301,261,330,256,328,264,299,277,268,300,228,327,190,376,132"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="344,136,198,187,197,182,342,131"/>
+<area shape="poly" id="edge10_Node000006_Node000004" title=" " alt="" coords="406,133,455,256,450,258,401,135"/>
+<area shape="poly" id="edge11_Node000006_Node000005" title=" " alt="" coords="366,136,283,184,281,179,363,131"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="622,189,707,214"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="458,131,611,179,619,182,618,187,609,184,457,136"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="657,343,720,368"/>
+<area shape="poly" id="edge7_Node000006_Node000008" title=" " alt="" coords="466,117,541,125,622,138,695,156,723,167,743,179,769,205,783,233,786,263,775,296,755,321,730,338,727,334,751,317,770,293,781,262,778,234,764,209,740,183,721,171,693,161,621,143,541,131,466,123"/>
+<area shape="rect" id="Node000009" href="$qsys__types_8h.html" title="Shared return type and arithmetic helpers for the templated qsys port." alt="" coords="459,181,598,221"/>
+<area shape="poly" id="edge12_Node000006_Node000009" title=" " alt="" coords="427,131,489,172,486,176,424,136"/>
+<area shape="poly" id="edge22_Node000006_Node000011" title=" " alt="" coords="466,116,537,124,613,136,679,154,704,166,721,180,729,199,728,221,719,241,708,259,704,257,715,239,722,219,724,200,717,183,701,170,677,159,612,141,537,129,466,122"/>
+<area shape="poly" id="edge23_Node000006_Node000016" title=" " alt="" coords="394,134,359,257,354,256,388,133"/>
+<area shape="poly" id="edge14_Node000009_Node000004" title=" " alt="" coords="514,223,482,260,478,257,510,220"/>
+<area shape="poly" id="edge13_Node000009_Node000008" title=" " alt="" coords="544,220,571,255,606,293,660,333,656,337,603,297,567,259,540,223"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="499,343,558,368"/>
+<area shape="poly" id="edge15_Node000009_Node000010" title=" " alt="" coords="531,222,531,329,526,329,526,222"/>
+<area shape="poly" id="edge16_Node000009_Node000011" title=" " alt="" coords="568,219,654,261,651,266,566,224"/>
+<area shape="poly" id="edge19_Node000009_Node000016" title=" " alt="" coords="487,224,389,266,387,261,484,219"/>
+<area shape="poly" id="edge17_Node000011_Node000008" title=" " alt="" coords="691,295,691,329,686,329,686,295"/>
+<area shape="poly" id="edge18_Node000011_Node000010" title=" " alt="" coords="664,297,568,339,566,335,662,292"/>
+<area shape="poly" id="edge20_Node000016_Node000002" title=" " alt="" coords="336,297,282,336,279,332,333,293"/>
+<area shape="poly" id="edge21_Node000016_Node000010" title=" " alt="" coords="379,292,488,335,486,340,377,297"/>
+</map>

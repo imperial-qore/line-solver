@@ -1,0 +1,1572 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Core Modules &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Utilities and Constants" href="constants_reference.html" />
+    <link rel="prev" title="Examples" href="examples.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../generated/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Core Modules</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/pages/core_reference.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="examples.html" class="btn btn-neutral float-left" title="Examples" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="constants_reference.html" class="btn btn-neutral float-right" title="Utilities and Constants" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="core-modules">
+<h1>Core Modules<a class="headerlink" href="#core-modules" title="Link to this heading"></a></h1>
+<p><em>Networks, nodes, classes, distributions, solvers</em></p>
+<p>These modules provide the fundamental building blocks for creating and solving queueing models.</p>
+<section id="network-models-matlab-src-lang">
+<h2>Network Models (matlab/src/lang/)<a class="headerlink" href="#network-models-matlab-src-lang" title="Link to this heading"></a></h2>
+<p>The lang module contains the core classes for building queueing network models.</p>
+<section id="main-classes">
+<h3>Main Classes<a class="headerlink" href="#main-classes" title="Link to this heading"></a></h3>
+<p><strong>Network</strong> - Main queueing network model container</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network(name)</span></code></dt><dd><p>Create a new queueing network model</p>
+</dd>
+</dl>
+<p><strong>Static Factory Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.cyclic(N,</span> <span class="pre">D,</span> <span class="pre">strategy,</span> <span class="pre">S)</span></code></dt><dd><p>Generate cyclic queueing network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.tandem(lambda,</span> <span class="pre">D,</span> <span class="pre">strategy)</span></code></dt><dd><p>Generate tandem queueing network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.cyclicPs(N,</span> <span class="pre">D)</span></code></dt><dd><p>Create cyclic network with PS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.cyclicFcfs(N,</span> <span class="pre">D,</span> <span class="pre">S)</span></code></dt><dd><p>Create cyclic network with FCFS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.tandemPs(lambda,</span> <span class="pre">D)</span></code></dt><dd><p>Create tandem network with PS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">Network.tandemFcfs(lambda,</span> <span class="pre">D)</span></code></dt><dd><p>Create tandem network with FCFS scheduling</p>
+</dd>
+</dl>
+<p><strong>Network Construction</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">addNode(model,</span> <span class="pre">node)</span></code></dt><dd><p>Add a node (Queue, Source, Sink, etc.) to the network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addJobClass(model,</span> <span class="pre">classObj)</span></code></dt><dd><p>Add a job class (OpenClass or ClosedClass)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addLink(model,</span> <span class="pre">nodeA,</span> <span class="pre">nodeB)</span></code></dt><dd><p>Create a link between two nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addLinks(model,</span> <span class="pre">nodeList)</span></code></dt><dd><p>Add multiple links from a node list</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addRegion(model,</span> <span class="pre">nodes)</span></code></dt><dd><p>Create a finite capacity region over nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addItemSet(model,</span> <span class="pre">itemSet)</span></code></dt><dd><p>Add an item set for cache modeling</p>
+</dd>
+</dl>
+<p><strong>Routing</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">link(model,</span> <span class="pre">P)</span></code></dt><dd><p>Link nodes using routing probability matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">relink(model,</span> <span class="pre">P)</span></code></dt><dd><p>Re-establish links using new routing matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">linkAndLog(model,</span> <span class="pre">nodes,</span> <span class="pre">classes,</span> <span class="pre">P,</span> <span class="pre">wantLogger,</span> <span class="pre">logPath)</span></code></dt><dd><p>Link nodes with logging capability</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setRouting(model,</span> <span class="pre">nodeA,</span> <span class="pre">nodeB,</span> <span class="pre">jobclass,</span> <span class="pre">prob)</span></code></dt><dd><p>Set routing probability from nodeA to nodeB for a job class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">serialRouting(model,</span> <span class="pre">nodes,</span> <span class="pre">...)</span></code></dt><dd><p>Create serial routing pattern through nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initRoutingMatrix(model)</span></code></dt><dd><p>Initialize routing probability matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">P</span> <span class="pre">=</span> <span class="pre">getRoutingMatrix(model,</span> <span class="pre">arvRates)</span></code></dt><dd><p>Get routing matrix with optional arrival rates</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">P</span> <span class="pre">=</span> <span class="pre">getLinkedRoutingMatrix(model)</span></code></dt><dd><p>Get the currently linked routing matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">printRoutingMatrix(model,</span> <span class="pre">onlyclass)</span></code></dt><dd><p>Print routing matrix to console</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Nodes</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">nodes</span> <span class="pre">=</span> <span class="pre">getNodes(model)</span></code></dt><dd><p>Get all nodes in the network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">names</span> <span class="pre">=</span> <span class="pre">getNodeNames(model)</span></code></dt><dd><p>Get names of all nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">types</span> <span class="pre">=</span> <span class="pre">getNodeTypes(model)</span></code></dt><dd><p>Get types of all nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">node</span> <span class="pre">=</span> <span class="pre">getNodeByName(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get node by name</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">node</span> <span class="pre">=</span> <span class="pre">getNodeByIndex(model,</span> <span class="pre">idx)</span></code></dt><dd><p>Get node by index</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getNodeIndex(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get index of a node by name</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">M</span> <span class="pre">=</span> <span class="pre">getNumberOfNodes(model)</span></code></dt><dd><p>Get total number of nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">nodes</span> <span class="pre">=</span> <span class="pre">getStatefulNodes(model)</span></code></dt><dd><p>Get all stateful nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">names</span> <span class="pre">=</span> <span class="pre">getStatefulNodeNames(model)</span></code></dt><dd><p>Get names of stateful nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">M</span> <span class="pre">=</span> <span class="pre">getNumberOfStatefulNodes(model)</span></code></dt><dd><p>Get count of stateful nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexStatefulNodes(model)</span></code></dt><dd><p>Get indices of stateful nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getStatefulNodeIndex(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get index of stateful node</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Stations</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">names</span> <span class="pre">=</span> <span class="pre">getStationNames(model)</span></code></dt><dd><p>Get names of all stations</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">station</span> <span class="pre">=</span> <span class="pre">getStationByName(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get station by name</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">station</span> <span class="pre">=</span> <span class="pre">getStationByIndex(model,</span> <span class="pre">idx)</span></code></dt><dd><p>Get station by index</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getStationIndex(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get index of a station</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">M</span> <span class="pre">=</span> <span class="pre">getNumberOfStations(model)</span></code></dt><dd><p>Get total number of stations</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getStationIndexes(model)</span></code></dt><dd><p>Get indices of all stations</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">sched</span> <span class="pre">=</span> <span class="pre">getStationScheduling(model)</span></code></dt><dd><p>Get scheduling strategies for all stations</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">S</span> <span class="pre">=</span> <span class="pre">getStationServers(model)</span></code></dt><dd><p>Get number of servers at each station</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">S</span> <span class="pre">=</span> <span class="pre">getStatefulServers(model)</span></code></dt><dd><p>Get server counts for stateful nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexSourceStation(model)</span></code></dt><dd><p>Get index of source station</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexSourceNode(model)</span></code></dt><dd><p>Get index of source node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexSinkNode(model)</span></code></dt><dd><p>Get index of sink node</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Classes</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">classes</span> <span class="pre">=</span> <span class="pre">getClasses(model)</span></code></dt><dd><p>Get all job classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">names</span> <span class="pre">=</span> <span class="pre">getClassNames(model)</span></code></dt><dd><p>Get names of all classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">class</span> <span class="pre">=</span> <span class="pre">getClassByName(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get class by name</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">class</span> <span class="pre">=</span> <span class="pre">getClassByIndex(model,</span> <span class="pre">idx)</span></code></dt><dd><p>Get class by index</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getClassIndex(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get index of a class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">R</span> <span class="pre">=</span> <span class="pre">getNumberOfClasses(model)</span></code></dt><dd><p>Get total number of classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">N</span> <span class="pre">=</span> <span class="pre">getNumberOfJobs(model)</span></code></dt><dd><p>Get population vector for all classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refs</span> <span class="pre">=</span> <span class="pre">getReferenceStations(model)</span></code></dt><dd><p>Get reference stations for classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refs</span> <span class="pre">=</span> <span class="pre">getReferenceClasses(model)</span></code></dt><dd><p>Get reference classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexOpenClasses(model)</span></code></dt><dd><p>Get indices of open classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getIndexClosedClasses(model)</span></code></dt><dd><p>Get indices of closed classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">chain</span> <span class="pre">=</span> <span class="pre">getClassChain(model,</span> <span class="pre">className)</span></code></dt><dd><p>Get chain for a class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getClassChainIndex(model,</span> <span class="pre">className)</span></code></dt><dd><p>Get chain index for a class</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Chains</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[chainTable,</span> <span class="pre">chainMatrix]</span> <span class="pre">=</span> <span class="pre">getChains(model,</span> <span class="pre">rt)</span></code></dt><dd><p>Get chain table and matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">C</span> <span class="pre">=</span> <span class="pre">getNumberOfChains(model)</span></code></dt><dd><p>Get number of chains in the model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">D</span> <span class="pre">=</span> <span class="pre">getDemandsChain(model)</span></code></dt><dd><p>Get service demands by chain</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Structure</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">sn</span> <span class="pre">=</span> <span class="pre">getStruct(model,</span> <span class="pre">structType,</span> <span class="pre">wantState)</span></code></dt><dd><p>Get internal data structure representation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[M,</span> <span class="pre">R]</span> <span class="pre">=</span> <span class="pre">getSize(model)</span></code></dt><dd><p>Get [M,R] where M=nodes, R=classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">conn</span> <span class="pre">=</span> <span class="pre">getConnectionMatrix(model)</span></code></dt><dd><p>Get node connection matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[H,</span> <span class="pre">G]</span> <span class="pre">=</span> <span class="pre">getGraph(model)</span></code></dt><dd><p>Get graph representation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">mask</span> <span class="pre">=</span> <span class="pre">getClassSwitchingMask(model)</span></code></dt><dd><p>Get class switching mask</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">fj</span> <span class="pre">=</span> <span class="pre">getForkJoins(model,</span> <span class="pre">rt)</span></code></dt><dd><p>Get fork-join pairs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ulf</span> <span class="pre">=</span> <span class="pre">getUsedLangFeatures(model)</span></code></dt><dd><p>Get structure of used language features</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Performance Handles</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[Q,U,R,T,A,W]</span> <span class="pre">=</span> <span class="pre">getAvgHandles(model)</span></code></dt><dd><p>Get all average metric handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Q</span> <span class="pre">=</span> <span class="pre">getAvgQLenHandles(model)</span></code></dt><dd><p>Get queue length handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">U</span> <span class="pre">=</span> <span class="pre">getAvgUtilHandles(model)</span></code></dt><dd><p>Get utilization handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">R</span> <span class="pre">=</span> <span class="pre">getAvgRespTHandles(model)</span></code></dt><dd><p>Get response time handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">T</span> <span class="pre">=</span> <span class="pre">getAvgTputHandles(model)</span></code></dt><dd><p>Get throughput handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">=</span> <span class="pre">getAvgArvRHandles(model)</span></code></dt><dd><p>Get arrival rate handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">W</span> <span class="pre">=</span> <span class="pre">getAvgResidTHandles(model)</span></code></dt><dd><p>Get residence time handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[Qt,Ut,Tt]</span> <span class="pre">=</span> <span class="pre">getTranHandles(model)</span></code></dt><dd><p>Get transient metric handles</p>
+</dd>
+</dl>
+<p><strong>Query Methods - Parameters</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[D,</span> <span class="pre">Z]</span> <span class="pre">=</span> <span class="pre">getDemands(model)</span></code></dt><dd><p>Get service demands</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[lambda,D,N,Z,mu,S]</span> <span class="pre">=</span> <span class="pre">getProductFormParameters(model)</span></code></dt><dd><p>Get product-form parameters</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">params</span> <span class="pre">=</span> <span class="pre">getProductFormChainParameters(model)</span></code></dt><dd><p>Get product-form parameters by chain</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ld</span> <span class="pre">=</span> <span class="pre">getLimitedLoadDependence(model)</span></code></dt><dd><p>Get load-dependent scaling factors</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">cd</span> <span class="pre">=</span> <span class="pre">getLimitedClassDependence(model)</span></code></dt><dd><p>Get class-dependent scaling factors</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">path</span> <span class="pre">=</span> <span class="pre">getLogPath(model)</span></code></dt><dd><p>Get logging path</p>
+</dd>
+</dl>
+<p><strong>Query Methods - CTMC Analysis</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Q</span> <span class="pre">=</span> <span class="pre">getGenerator(model,</span> <span class="pre">...)</span></code></dt><dd><p>Get CTMC generator matrix (delegates to CTMC)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SS</span> <span class="pre">=</span> <span class="pre">getStateSpace(model,</span> <span class="pre">...)</span></code></dt><dd><p>Get state space (delegates to CTMC)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MCTMC</span> <span class="pre">=</span> <span class="pre">getCTMC(model,</span> <span class="pre">par1,</span> <span class="pre">par2)</span></code></dt><dd><p>Get marked CTMC representation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MCTMC</span> <span class="pre">=</span> <span class="pre">getMarkedCTMC(model,</span> <span class="pre">...)</span></code></dt><dd><p>Alias for getCTMC</p>
+</dd>
+</dl>
+<p><strong>Boolean Query Methods - Classes and Chains</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasOpenClasses(model)</span></code></dt><dd><p>Check if model has open classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasClosedClasses(model)</span></code></dt><dd><p>Check if model has closed classes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasClassSwitching(model)</span></code></dt><dd><p>Check if model has class switching</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasSingleChain(model)</span></code></dt><dd><p>Check if single chain model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasMultiChain(model)</span></code></dt><dd><p>Check if multi-chain model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasSingleClass(model)</span></code></dt><dd><p>Check if single class model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasMultiClass(model)</span></code></dt><dd><p>Check if multi-class model</p>
+</dd>
+</dl>
+<p><strong>Boolean Query Methods - Nodes</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasFork(model)</span></code></dt><dd><p>Check if model has fork nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasJoin(model)</span></code></dt><dd><p>Check if model has join nodes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasMultiServer(model)</span></code></dt><dd><p>Check for multi-server stations</p>
+</dd>
+</dl>
+<p><strong>Boolean Query Methods - Scheduling</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasFCFS(model)</span></code></dt><dd><p>Check if model has FCFS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasDPS(model)</span></code></dt><dd><p>Check if model has DPS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasGPS(model)</span></code></dt><dd><p>Check if model has GPS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasINF(model)</span></code></dt><dd><p>Check if model has infinite server scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasPS(model)</span></code></dt><dd><p>Check if model has PS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasSIRO(model)</span></code></dt><dd><p>Check if model has SIRO scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasHOL(model)</span></code></dt><dd><p>Check if model has HOL scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasLCFS(model)</span></code></dt><dd><p>Check if model has LCFS scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasLCFSPR(model)</span></code></dt><dd><p>Check if model has LCFSPR scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasSEPT(model)</span></code></dt><dd><p>Check if model has SEPT scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasLEPT(model)</span></code></dt><dd><p>Check if model has LEPT scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasSJF(model)</span></code></dt><dd><p>Check if model has SJF scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasLJF(model)</span></code></dt><dd><p>Check if model has LJF scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasHomogeneousScheduling(model,</span> <span class="pre">strategy)</span></code></dt><dd><p>Check for homogeneous scheduling</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasMultiClassFCFS(model)</span></code></dt><dd><p>Check for multi-class FCFS</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasMultiClassHeterFCFS(model)</span></code></dt><dd><p>Check for heterogeneous multi-class FCFS</p>
+</dd>
+</dl>
+<p><strong>Boolean Query Methods - Properties</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasInitState(model)</span></code></dt><dd><p>Check if initial state is defined</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">hasProductFormSolution(model)</span></code></dt><dd><p>Check if model has product-form solution</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">isMatlabNative(model)</span></code></dt><dd><p>Returns true for MATLAB implementation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">isJavaNative(model)</span></code></dt><dd><p>Returns false for MATLAB implementation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">isLimitedLoadDependent(model)</span></code></dt><dd><p>Check for load dependence</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">isStateValid(model)</span></code></dt><dd><p>Check if state is valid</p>
+</dd>
+</dl>
+<p><strong>State Initialization</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">reset(model,</span> <span class="pre">resetState)</span></code></dt><dd><p>Reset the model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">resetHandles(model)</span></code></dt><dd><p>Reset performance metric handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">resetModel(model,</span> <span class="pre">resetState)</span></code></dt><dd><p>Reset model to initial state</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">resetNetwork(model,</span> <span class="pre">deleteCSnodes)</span></code></dt><dd><p>Reset network structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">resetStruct(model)</span></code></dt><dd><p>Reset internal data structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[state,</span> <span class="pre">priorStateSpace,</span> <span class="pre">stateSpace]</span> <span class="pre">=</span> <span class="pre">getState(model)</span></code></dt><dd><p>Get current state</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initDefault(model,</span> <span class="pre">nodes)</span></code></dt><dd><p>Initialize with default state</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initFromAvgTableQLen(model,</span> <span class="pre">AvgTable)</span></code></dt><dd><p>Initialize from average queue length table</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initFromAvgQLen(model,</span> <span class="pre">AvgQLen)</span></code></dt><dd><p>Initialize from average queue lengths</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initFromMarginal(model,</span> <span class="pre">n,</span> <span class="pre">options)</span></code></dt><dd><p>Initialize from marginal distribution</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initFromMarginalAndRunning(model,</span> <span class="pre">n,</span> <span class="pre">s,</span> <span class="pre">options)</span></code></dt><dd><p>Initialize from marginal and running jobs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initFromMarginalAndStarted(model,</span> <span class="pre">n,</span> <span class="pre">s,</span> <span class="pre">options)</span></code></dt><dd><p>Initialize from marginal and started jobs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setInitialized(model,</span> <span class="pre">bool)</span></code></dt><dd><p>Set initialization flag</p>
+</dd>
+</dl>
+<p><strong>Refresh Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">refreshStruct(model,</span> <span class="pre">hard)</span></code></dt><dd><p>Refresh internal data structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshRates(model,</span> <span class="pre">statSet,</span> <span class="pre">classSet)</span></code></dt><dd><p>Refresh service rates and SCVs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshProcessPhases(model,</span> <span class="pre">statSet,</span> <span class="pre">classSet)</span></code></dt><dd><p>Refresh process phases</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshProcessTypes(model)</span></code></dt><dd><p>Refresh process types</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshRoutingMatrix(model,</span> <span class="pre">rates)</span></code></dt><dd><p>Refresh routing matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshLST(model,</span> <span class="pre">statSet,</span> <span class="pre">classSet)</span></code></dt><dd><p>Refresh Laplace-Stieltjes transforms</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshSync(model)</span></code></dt><dd><p>Refresh synchronization constraints</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshPriorities(model)</span></code></dt><dd><p>Refresh class priorities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshScheduling(model)</span></code></dt><dd><p>Refresh scheduling strategies</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshProcesses(model,</span> <span class="pre">statSet,</span> <span class="pre">classSet)</span></code></dt><dd><p>Refresh all processes</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshChains(model,</span> <span class="pre">propagate)</span></code></dt><dd><p>Refresh chains and visits</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshCapacity(model)</span></code></dt><dd><p>Refresh capacity constraints</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">refreshLocalVars(model)</span></code></dt><dd><p>Refresh local variables</p>
+</dd>
+</dl>
+<p><strong>Utility Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setChecks(model,</span> <span class="pre">bool)</span></code></dt><dd><p>Enable/disable consistency checks</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setUsedLangFeature(model,</span> <span class="pre">className)</span></code></dt><dd><p>Mark a language feature as used</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setLogPath(model,</span> <span class="pre">logPath)</span></code></dt><dd><p>Set path for logging</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">sanitize(model)</span></code></dt><dd><p>Sanitize model for consistency</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">summary(model)</span></code></dt><dd><p>Print model summary</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">plot(model)</span></code></dt><dd><p>Plot network graph</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">view(model)</span></code></dt><dd><p>View network in JSIM viewer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">jsimwView(model)</span></code></dt><dd><p>View in JSIM What-If viewer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">jsimgView(model)</span></code></dt><dd><p>View in JSIM Graphical viewer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">source</span> <span class="pre">=</span> <span class="pre">getSource(model)</span></code></dt><dd><p>Get source node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">sink</span> <span class="pre">=</span> <span class="pre">getSink(model)</span></code></dt><dd><p>Get sink node</p>
+</dd>
+</dl>
+<p><strong>LayeredNetwork</strong> - Layered queueing network model for client-server systems</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork(name)</span></code></dt><dd><p>Create a new layered queueing network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork(name,</span> <span class="pre">filename)</span></code></dt><dd><p>Create and load from XML file</p>
+</dd>
+</dl>
+<p><strong>Static Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork.readXML(filename,</span> <span class="pre">verbose)</span></code></dt><dd><p>Read model from XML file</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork.load(filename,</span> <span class="pre">verbose)</span></code></dt><dd><p>Load model from file (alias for readXML)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork.parseXML(filename,</span> <span class="pre">verbose)</span></code></dt><dd><p>Parse XML file into LayeredNetwork</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">=</span> <span class="pre">LayeredNetwork.fromNetwork(network)</span></code></dt><dd><p>Convert Network model to LayeredNetwork</p>
+</dd>
+</dl>
+<p><strong>Construction Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">proc</span> <span class="pre">=</span> <span class="pre">addProcessor(model,</span> <span class="pre">name)</span></code></dt><dd><p>Add a processor (hardware) to the LQN</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">task</span> <span class="pre">=</span> <span class="pre">addTask(model,</span> <span class="pre">name,</span> <span class="pre">mult,</span> <span class="pre">proc)</span></code></dt><dd><p>Add a task (software component) running on processor</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">entry</span> <span class="pre">=</span> <span class="pre">addEntry(model,</span> <span class="pre">task,</span> <span class="pre">name)</span></code></dt><dd><p>Add an entry point (service interface) to task</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">addPrecedence(model,</span> <span class="pre">entryA,</span> <span class="pre">entryB)</span></code></dt><dd><p>Define call dependency between entries</p>
+</dd>
+</dl>
+<p><strong>Query Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">lqn</span> <span class="pre">=</span> <span class="pre">getStruct(model)</span></code></dt><dd><p>Get LQN data structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">getNumberOfLayers(model)</span></code></dt><dd><p>Get number of layers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">getNumberOfModels(model)</span></code></dt><dd><p>Get number of models in ensemble</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">layers</span> <span class="pre">=</span> <span class="pre">getLayers(model)</span></code></dt><dd><p>Get all layer models</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">getNodeIndex(model,</span> <span class="pre">node)</span></code></dt><dd><p>Get index of a node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">node</span> <span class="pre">=</span> <span class="pre">getNodeByName(model,</span> <span class="pre">name)</span></code></dt><dd><p>Get node by name</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[names,hosts,tasks,entries,acts]</span> <span class="pre">=</span> <span class="pre">getNodeNames(model)</span></code></dt><dd><p>Get all node names</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ulf</span> <span class="pre">=</span> <span class="pre">getUsedLangFeatures(model)</span></code></dt><dd><p>Get used language features per layer</p>
+</dd>
+</dl>
+<p><strong>Property-Style Aliases</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">idx</span> <span class="pre">=</span> <span class="pre">nodeIndex(model,</span> <span class="pre">node)</span></code></dt><dd><p>Alias for getNodeIndex</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">node</span> <span class="pre">=</span> <span class="pre">nodeByName(model,</span> <span class="pre">name)</span></code></dt><dd><p>Alias for getNodeByName</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">names</span> <span class="pre">=</span> <span class="pre">nodeNames(model)</span></code></dt><dd><p>Alias for getNodeNames</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">lqn</span> <span class="pre">=</span> <span class="pre">struct(model)</span></code></dt><dd><p>Alias for getStruct</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">numberOfLayers(model)</span></code></dt><dd><p>Alias for getNumberOfLayers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">numberOfModels(model)</span></code></dt><dd><p>Alias for getNumberOfModels</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">layers</span> <span class="pre">=</span> <span class="pre">layers(model)</span></code></dt><dd><p>Alias for getLayers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ulf</span> <span class="pre">=</span> <span class="pre">usedLangFeatures(model)</span></code></dt><dd><p>Alias for getUsedLangFeatures</p>
+</dd>
+</dl>
+<p><strong>Utility Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">reset(model,</span> <span class="pre">isHard)</span></code></dt><dd><p>Reset the layered model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">sn</span> <span class="pre">=</span> <span class="pre">summary(model)</span></code></dt><dd><p>Print model summary (returns sn structure)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">plot(model,</span> <span class="pre">showTaskGraph)</span></code></dt><dd><p>Plot the layered network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">plotGraph(model,</span> <span class="pre">useNodes)</span></code></dt><dd><p>Plot network graph</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">plotGraphSimple(model,</span> <span class="pre">useNodes)</span></code></dt><dd><p>Plot simplified graph</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">plotTaskGraph(model,</span> <span class="pre">useNodes)</span></code></dt><dd><p>Plot task graph</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">view(model)</span></code></dt><dd><p>View model in JLINE viewer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">writeXML(model,</span> <span class="pre">filename,</span> <span class="pre">useAbstractNames)</span></code></dt><dd><p>Write model to XML file</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setUsedLangFeature(model,</span> <span class="pre">e,</span> <span class="pre">className)</span></code></dt><dd><p>Mark a language feature as used in layer e</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">initUsedFeatures(model)</span></code></dt><dd><p>Initialize feature tracking</p>
+</dd>
+</dl>
+<p><strong>Ensemble</strong> - Collection of network models for ensemble analysis</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Ensemble</span></code></dt><dd><p>Collection of network models for ensemble analysis</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">NetworkStruct</span></code></dt><dd><p>Internal structure representation of a network</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RoutingMatrix</span></code></dt><dd><p>Defines customer routing between nodes</p>
+</dd>
+</dl>
+</section>
+<section id="node-classes-matlab-src-lang-nodes">
+<h3>Node Classes (matlab/src/lang/nodes/)<a class="headerlink" href="#node-classes-matlab-src-lang-nodes" title="Link to this heading"></a></h3>
+<p><strong>Source</strong> - Arrival point for open classes (generates customers)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">source</span> <span class="pre">=</span> <span class="pre">Source(model,</span> <span class="pre">name)</span></code></dt><dd><p>Create a source node</p>
+</dd>
+</dl>
+<p><strong>Arrival Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setArrival(source,</span> <span class="pre">jobclass,</span> <span class="pre">distribution)</span></code></dt><dd><p>Set arrival process for a job class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">distrib</span> <span class="pre">=</span> <span class="pre">getArrivalProcess(source,</span> <span class="pre">oclass)</span></code></dt><dd><p>Get arrival process for a class</p>
+</dd>
+</dl>
+<p><strong>Queue</strong> - Service station with waiting buffer (supports FCFS, LCFS, PS, etc.)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">queue</span> <span class="pre">=</span> <span class="pre">Queue(model,</span> <span class="pre">name,</span> <span class="pre">schedStrategy)</span></code></dt><dd><p>Create queue with scheduling strategy (FCFS, LCFS, PS, etc.)</p>
+</dd>
+</dl>
+<p><strong>Service Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setService(queue,</span> <span class="pre">jobclass,</span> <span class="pre">distribution)</span></code></dt><dd><p>Set service time distribution for a job class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setService(queue,</span> <span class="pre">jobclass,</span> <span class="pre">distribution,</span> <span class="pre">weight)</span></code></dt><dd><p>Set service distribution with weight parameter</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">distrib</span> <span class="pre">=</span> <span class="pre">getService(queue,</span> <span class="pre">jobclass)</span></code></dt><dd><p>Get service distribution for a class</p>
+</dd>
+</dl>
+<p><strong>Server Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setNumberOfServers(queue,</span> <span class="pre">numServers)</span></code></dt><dd><p>Set number of parallel servers</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setNumServers(queue,</span> <span class="pre">numServers)</span></code></dt><dd><p>Alternative method to set number of servers</p>
+</dd>
+</dl>
+<p><strong>Scheduling Parameters</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setStrategyParam(queue,</span> <span class="pre">jobclass,</span> <span class="pre">weight)</span></code></dt><dd><p>Set scheduling strategy parameter for class</p>
+</dd>
+</dl>
+<p><strong>Load and Class Dependence</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setLoadDependence(queue,</span> <span class="pre">alpha)</span></code></dt><dd><p>Set load-dependent service (PS, FCFS only)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setClassDependence(queue,</span> <span class="pre">beta)</span></code></dt><dd><p>Set class-dependent service (PS, FCFS only)</p>
+</dd>
+</dl>
+<p><strong>Polling Configuration (POLLING strategy)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setPollingType(queue,</span> <span class="pre">rule,</span> <span class="pre">par)</span></code></dt><dd><p>Set polling rule and parameter</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setSwitchover(queue,</span> <span class="pre">jobclass,</span> <span class="pre">soTime)</span></code></dt><dd><p>Set switchover time for POLLING</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setSwitchover(queue,</span> <span class="pre">jobclass_from,</span> <span class="pre">jobclass_to,</span> <span class="pre">soTime)</span></code></dt><dd><p>Set general switchover between classes</p>
+</dd>
+</dl>
+<p><strong>Delay-Off Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setDelayOff(queue,</span> <span class="pre">jobclass,</span> <span class="pre">setupTime,</span> <span class="pre">delayoffTime)</span></code></dt><dd><p>Set setup and delay-off times</p>
+</dd>
+</dl>
+<p><strong>Delay</strong> - Infinite-server station (think time/delay station)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">delay</span> <span class="pre">=</span> <span class="pre">Delay(model,</span> <span class="pre">name)</span></code></dt><dd><p>Create delay (infinite server) node</p>
+</dd>
+</dl>
+<p><strong>Service Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setService(delay,</span> <span class="pre">jobclass,</span> <span class="pre">distribution)</span></code></dt><dd><p>Set delay time distribution for a job class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setService(delay,</span> <span class="pre">jobclass,</span> <span class="pre">distribution,</span> <span class="pre">weight)</span></code></dt><dd><p>Set service distribution with weight</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">distrib</span> <span class="pre">=</span> <span class="pre">getService(delay,</span> <span class="pre">jobclass)</span></code></dt><dd><p>Get service distribution for a class</p>
+</dd>
+</dl>
+<p><strong>Sink</strong> - Departure point for open classes (absorbs customers)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">sink</span> <span class="pre">=</span> <span class="pre">Sink(model,</span> <span class="pre">name)</span></code></dt><dd><p>Create a sink node</p>
+</dd>
+</dl>
+<p><strong>Utility Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">sections</span> <span class="pre">=</span> <span class="pre">getSections(sink)</span></code></dt><dd><p>Get node sections</p>
+</dd>
+</dl>
+<p><strong>Other Node Types</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Router</span></code></dt><dd><p>Routing node for complex routing decisions</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Fork</span></code></dt><dd><p>Splits a job into parallel tasks</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Join</span></code></dt><dd><p>Merges parallel tasks back into a single job</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Cache</span></code></dt><dd><p>Content caching station with replacement policies</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ClassSwitch</span></code></dt><dd><p>Node that changes job class probabilistically</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Logger</span></code></dt><dd><p>Records job traces for analysis</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Place</span></code></dt><dd><p>Petri net place (for generalized stochastic Petri nets)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Transition</span></code></dt><dd><p>Petri net transition (for generalized stochastic Petri nets)</p>
+</dd>
+</dl>
+</section>
+<section id="job-class-classes">
+<h3>Job Class Classes<a class="headerlink" href="#job-class-classes" title="Link to this heading"></a></h3>
+<p><strong>OpenClass</strong> - Job class with external arrivals (open workload)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">jobclass</span> <span class="pre">=</span> <span class="pre">OpenClass(model,</span> <span class="pre">name)</span></code></dt><dd><p>Create an open job class</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">jobclass</span> <span class="pre">=</span> <span class="pre">OpenClass(model,</span> <span class="pre">name,</span> <span class="pre">priority)</span></code></dt><dd><p>Create open class with priority level</p>
+</dd>
+</dl>
+<p><strong>Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setReferenceStation(jobclass,</span> <span class="pre">source)</span></code></dt><dd><p>Set reference station (must be a Source)</p>
+</dd>
+</dl>
+<p><strong>ClosedClass</strong> - Job class with fixed population (closed workload)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">jobclass</span> <span class="pre">=</span> <span class="pre">ClosedClass(model,</span> <span class="pre">name,</span> <span class="pre">population,</span> <span class="pre">refNode)</span></code></dt><dd><p>Create closed class with fixed population</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">jobclass</span> <span class="pre">=</span> <span class="pre">ClosedClass(model,</span> <span class="pre">name,</span> <span class="pre">population,</span> <span class="pre">refNode,</span> <span class="pre">priority)</span></code></dt><dd><p>Create closed class with priority</p>
+</dd>
+</dl>
+<p><strong>Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setReferenceStation(jobclass,</span> <span class="pre">refNode)</span></code></dt><dd><p>Set reference station</p>
+</dd>
+</dl>
+<p><strong>Utility</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">summary(jobclass)</span></code></dt><dd><p>Print class summary with population</p>
+</dd>
+</dl>
+<p><strong>Other Job Class Types</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SelfLoopingClass</span></code></dt><dd><p>Special class for self-looping behavior</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DisabledClass</span></code></dt><dd><p>Placeholder for disabled class</p>
+</dd>
+</dl>
+</section>
+<section id="support-classes">
+<h3>Support Classes<a class="headerlink" href="#support-classes" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Chain</span></code></dt><dd><p>Group of related job classes forming a Markov chain</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Element</span></code></dt><dd><p>Base class for model elements</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">NetworkElement</span></code></dt><dd><p>Base class for network-specific elements</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Event</span></code></dt><dd><p>Represents discrete events in the model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ModeEvent</span></code></dt><dd><p>Mode-specific event representation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Mode</span></code></dt><dd><p>Operating mode for multi-mode models</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Env</span></code></dt><dd><p>Random environment definition</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">GlobalConstants</span></code></dt><dd><p>Global configuration constants</p>
+</dd>
+</dl>
+</section>
+</section>
+<section id="solvers-matlab-src-solvers">
+<h2>Solvers (matlab/src/solvers/)<a class="headerlink" href="#solvers-matlab-src-solvers" title="Link to this heading"></a></h2>
+<p>The solvers module provides various analytical and simulation-based solvers.</p>
+<section id="base-solver-classes-and-common-methods">
+<h3>Base Solver Classes and Common Methods<a class="headerlink" href="#base-solver-classes-and-common-methods" title="Link to this heading"></a></h3>
+<p>All solver classes inherit from <strong>NetworkSolver</strong> and provide these common methods:</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">solver</span> <span class="pre">=</span> <span class="pre">SolverXXX(model)</span></code></dt><dd><p>Create solver instance for a model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">solver</span> <span class="pre">=</span> <span class="pre">SolverXXX(model,</span> <span class="pre">options)</span></code></dt><dd><p>Create solver with custom options</p>
+</dd>
+</dl>
+<p><strong>Analysis Execution</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">results</span> <span class="pre">=</span> <span class="pre">solve(solver)</span></code></dt><dd><p>Run the solver and return results structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[runtime,</span> <span class="pre">analyzer]</span> <span class="pre">=</span> <span class="pre">runAnalyzer(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Run solver analysis with detailed output</p>
+</dd>
+</dl>
+<p><strong>Average Performance Metrics</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[QN,UN,RN,TN,AN,WN]</span> <span class="pre">=</span> <span class="pre">getAvg(solver)</span></code></dt><dd><p>Get average performance metrics</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[QN,UN,RN,TN,AN,WN]</span> <span class="pre">=</span> <span class="pre">getAvg(solver,</span> <span class="pre">Q,U,R,T)</span></code></dt><dd><p>Get specified average metrics using handles</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">AvgTable</span> <span class="pre">=</span> <span class="pre">getAvgTable(solver)</span></code></dt><dd><p>Get results as formatted table</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[QNc,UNc,RNc,TNc]</span> <span class="pre">=</span> <span class="pre">getAvgChain(solver)</span></code></dt><dd><p>Get chain-level average metrics</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[CNc,XNc]</span> <span class="pre">=</span> <span class="pre">getAvgSys(solver)</span></code></dt><dd><p>Get system-level averages</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[QN,UN,RN,TN,AN,WN]</span> <span class="pre">=</span> <span class="pre">getAvgNode(solver)</span></code></dt><dd><p>Get node-level averages</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">QN</span> <span class="pre">=</span> <span class="pre">getAvgQLenChain(solver)</span></code></dt><dd><p>Get chain queue lengths</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">UN</span> <span class="pre">=</span> <span class="pre">getAvgUtilChain(solver)</span></code></dt><dd><p>Get chain utilizations</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RN</span> <span class="pre">=</span> <span class="pre">getAvgRespTChain(solver)</span></code></dt><dd><p>Get chain response times</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TN</span> <span class="pre">=</span> <span class="pre">getAvgTputChain(solver)</span></code></dt><dd><p>Get chain throughputs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">AN</span> <span class="pre">=</span> <span class="pre">getAvgArvRChain(solver)</span></code></dt><dd><p>Get chain arrival rates</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RN</span> <span class="pre">=</span> <span class="pre">getAvgSysRespT(solver)</span></code></dt><dd><p>Get system response time</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">TN</span> <span class="pre">=</span> <span class="pre">getAvgSysTput(solver)</span></code></dt><dd><p>Get system throughput</p>
+</dd>
+</dl>
+<p><strong>Transient Metrics (solver-dependent)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[QNt,UNt,TNt]</span> <span class="pre">=</span> <span class="pre">getTranAvg(solver,</span> <span class="pre">Qt,Ut,Tt)</span></code></dt><dd><p>Get transient average metrics</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[Pi_t,</span> <span class="pre">SSnode]</span> <span class="pre">=</span> <span class="pre">getTranProb(solver,</span> <span class="pre">node)</span></code></dt><dd><p>Get transient node probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[Pi_t,</span> <span class="pre">SSnode_a]</span> <span class="pre">=</span> <span class="pre">getTranProbAggr(solver,</span> <span class="pre">node)</span></code></dt><dd><p>Get transient aggregated node probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[Pi_t,</span> <span class="pre">SSsys]</span> <span class="pre">=</span> <span class="pre">getTranProbSys(solver)</span></code></dt><dd><p>Get transient system probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[Pi_t,</span> <span class="pre">SSsysa]</span> <span class="pre">=</span> <span class="pre">getTranProbSysAggr(solver)</span></code></dt><dd><p>Get transient aggregated system probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RD</span> <span class="pre">=</span> <span class="pre">getTranCdfRespT(solver,</span> <span class="pre">R)</span></code></dt><dd><p>Get transient response time CDF</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RD</span> <span class="pre">=</span> <span class="pre">getTranCdfPassT(solver,</span> <span class="pre">R)</span></code></dt><dd><p>Get transient passage time CDF</p>
+</dd>
+</dl>
+<p><strong>State Probabilities (solver-dependent)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Pnir</span> <span class="pre">=</span> <span class="pre">getProb(solver,</span> <span class="pre">node,</span> <span class="pre">state)</span></code></dt><dd><p>Get state probabilities at node</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Pnir</span> <span class="pre">=</span> <span class="pre">getProbAggr(solver,</span> <span class="pre">node,</span> <span class="pre">state_a)</span></code></dt><dd><p>Get aggregated state probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Pn</span> <span class="pre">=</span> <span class="pre">getProbSys(solver)</span></code></dt><dd><p>Get system-wide state probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Pn</span> <span class="pre">=</span> <span class="pre">getProbSysAggr(solver)</span></code></dt><dd><p>Get aggregated system probabilities</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">lNormConst</span> <span class="pre">=</span> <span class="pre">getProbNormConstAggr(solver)</span></code></dt><dd><p>Get log normalizing constant</p>
+</dd>
+</dl>
+<p><strong>Distributions (solver-dependent)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">RD</span> <span class="pre">=</span> <span class="pre">getCdfRespT(solver,</span> <span class="pre">R)</span></code></dt><dd><p>Get response time CDF</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">RD</span> <span class="pre">=</span> <span class="pre">getCdfSysRespT(solver)</span></code></dt><dd><p>Get system response time CDF</p>
+</dd>
+</dl>
+<p><strong>Sampling (solver-dependent)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">tstate</span> <span class="pre">=</span> <span class="pre">sample(solver,</span> <span class="pre">node,</span> <span class="pre">numSamples)</span></code></dt><dd><p>Sample node state trajectory</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">tstate</span> <span class="pre">=</span> <span class="pre">sampleAggr(solver,</span> <span class="pre">node,</span> <span class="pre">numSamples)</span></code></dt><dd><p>Sample aggregated node state</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">tstate</span> <span class="pre">=</span> <span class="pre">sampleSys(solver,</span> <span class="pre">numSamples)</span></code></dt><dd><p>Sample system state trajectory</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">tstate</span> <span class="pre">=</span> <span class="pre">sampleSysAggr(solver,</span> <span class="pre">numSamples)</span></code></dt><dd><p>Sample aggregated system state</p>
+</dd>
+</dl>
+<p><strong>Query Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">sn</span> <span class="pre">=</span> <span class="pre">getStruct(solver)</span></code></dt><dd><p>Get model data structure</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">name</span> <span class="pre">=</span> <span class="pre">getName(solver)</span></code></dt><dd><p>Get solver name</p>
+</dd>
+</dl>
+<p><strong>Property-Style Aliases (from EnsembleSolver)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">=</span> <span class="pre">solver(obj,</span> <span class="pre">e)</span></code></dt><dd><p>Alias for getSolver - get solver for stage e</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">it</span> <span class="pre">=</span> <span class="pre">iteration(obj)</span></code></dt><dd><p>Alias for getIteration - get current iteration</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">numberOfModels(obj)</span></code></dt><dd><p>Alias for getNumberOfModels</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">avg</span> <span class="pre">=</span> <span class="pre">ensembleAvg(obj)</span></code></dt><dd><p>Alias for getEnsembleAvg</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">tables</span> <span class="pre">=</span> <span class="pre">ensembleAvgTables(obj)</span></code></dt><dd><p>Alias for getEnsembleAvgTables</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">methods</span> <span class="pre">=</span> <span class="pre">listValidMethods(solver)</span></code></dt><dd><p>Get list of valid solution methods</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">options</span> <span class="pre">=</span> <span class="pre">getOptions(solver)</span></code></dt><dd><p>Get current solver options</p>
+</dd>
+</dl>
+<p><strong>Control Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">reset(solver)</span></code></dt><dd><p>Reset solver state</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setOptions(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Set solver options</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">setChecks(solver,</span> <span class="pre">bool)</span></code></dt><dd><p>Enable/disable consistency checks</p>
+</dd>
+</dl>
+<p><strong>Static Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">featSupported</span> <span class="pre">=</span> <span class="pre">SolverXXX.getFeatureSet()</span></code></dt><dd><p>Get supported model features</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[bool,</span> <span class="pre">featSupported]</span> <span class="pre">=</span> <span class="pre">SolverXXX.supports(model)</span></code></dt><dd><p>Check if model is supported</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">options</span> <span class="pre">=</span> <span class="pre">SolverXXX.defaultOptions()</span></code></dt><dd><p>Get default solver options</p>
+</dd>
+</dl>
+<p>&lt;tr&gt;&lt;td colspan=”2”&gt;**Property-Style Aliases (for get* methods)**&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AvgTable = avgTable(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgTable&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AvgTable = avgSysTable(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgSysTable&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AvgTable = avgNodeTable(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgNodeTable&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AvgTable = avgChainTable(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgChainTable&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[QNc,UNc,RNc,TNc] = avgChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[CNc,XNc] = avgSys(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgSys&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[QN,UN,RN,TN,AN,WN] = avgNode(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgNode&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``RN = avgSysRespT(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgSysRespT&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``TN = avgSysTput(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgSysTput&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AN = avgArvRChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgArvRChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``QN = avgQLenChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgQLenChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``UN = avgUtilChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgUtilChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``RN = avgRespTChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgRespTChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``TN = avgTputChain(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgTputChain&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``QN = avgQLen(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgQLen&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``UN = avgUtil(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgUtil&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``RN = avgRespT(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgRespT&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``TN = avgTput(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgTput&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``AN = avgArvR(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgArvR&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[QNt,UNt,TNt] = tranAvg(solver, Qt,Ut,Tt)``&lt;/td&gt;&lt;td&gt;Alias for getTranAvg&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``RD = cdfRespT(solver, R)``&lt;/td&gt;&lt;td&gt;Alias for getCdfRespT&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``Pnir = prob(solver, node, state)``&lt;/td&gt;&lt;td&gt;Alias for getProb&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``Pnir = probAggr(solver, node, state_a)``&lt;/td&gt;&lt;td&gt;Alias for getProbAggr&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``Pn = probSys(solver)``&lt;/td&gt;&lt;td&gt;Alias for getProbSys&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``Pn = probSysAggr(solver)``&lt;/td&gt;&lt;td&gt;Alias for getProbSysAggr&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``lNormConst = probNormConstAggr(solver)``&lt;/td&gt;&lt;td&gt;Alias for getProbNormConstAggr&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[Q,U,R,T,A,W] = avgHandles(solver)``&lt;/td&gt;&lt;td&gt;Alias for getAvgHandles&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;``[Qt,Ut,Tt] = tranHandles(solver)``&lt;/td&gt;&lt;td&gt;Alias for getTranHandles&lt;/td&gt;&lt;/tr&gt;
+<strong>Solver Options</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SolverOptions</span></code></dt><dd><p>Configuration options for solvers (method, tolerance, iterations, etc.)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SolverFeatureSet</span></code></dt><dd><p>Describes features supported by a solver</p>
+</dd>
+</dl>
+</section>
+<section id="analytical-solvers">
+<h3>Analytical Solvers<a class="headerlink" href="#analytical-solvers" title="Link to this heading"></a></h3>
+<p><strong>MVA</strong> - Mean Value Analysis (MVA/)</p>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘mva’, ‘exact’, ‘amva’, ‘qna’, ‘qdlin’, ‘amva.qdlin’, ‘bs’, ‘amva.bs’, ‘sqni’, ‘qd’, ‘amva.qd’, ‘qli’, ‘amva.qli’, ‘fli’, ‘amva.fli’, ‘lin’, ‘egflin’, ‘gflin’, ‘amva.lin’, ‘mm1’, ‘mmk’, ‘mg1’, ‘mgi1’, ‘gm1’, ‘gig1’, ‘gig1.kingman’, ‘gigk’, ‘gigk.kingman_approx’, ‘gig1.gelenbe’, ‘gig1.heyman’, ‘gig1.kimura’, ‘gig1.allen’, ‘gig1.kobayashi’, ‘gig1.klb’, ‘gig1.marchal’, plus bounds methods</p>
+<p><strong>Description</strong></p>
+<p>Exact solver for product-form networks, approximate solver for non-product-form. Supports closed, open, and mixed models with various scheduling disciplines.</p>
+<p><strong>CTMC</strong> - Continuous-Time Markov Chain (CTMC/)</p>
+<p><strong>Additional Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[infGen,</span> <span class="pre">eventFilt,</span> <span class="pre">synchInfo]</span> <span class="pre">=</span> <span class="pre">getGenerator(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Get infinitesimal generator matrix</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[infGen,</span> <span class="pre">eventFilt,</span> <span class="pre">synchInfo]</span> <span class="pre">=</span> <span class="pre">getInfGen(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Get infinitesimal generator (alias)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[infGen,</span> <span class="pre">eventFilt,</span> <span class="pre">synchInfo,</span> <span class="pre">SS,</span> <span class="pre">SSnode]</span> <span class="pre">=</span> <span class="pre">getSymbolicGenerator(solver,</span> <span class="pre">invertSymbol,</span> <span class="pre">primeNumbers)</span></code></dt><dd><p>Get symbolic generator with state space</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[SS,</span> <span class="pre">SSnode]</span> <span class="pre">=</span> <span class="pre">getStateSpace(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Get state space representation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SSa</span> <span class="pre">=</span> <span class="pre">getStateSpaceAggr(solver)</span></code></dt><dd><p>Get aggregated state space</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MCTMC</span> <span class="pre">=</span> <span class="pre">getMarkedCTMC(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Get marked CTMC object</p>
+</dd>
+</dl>
+<p><strong>Property-Style Aliases</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SS</span> <span class="pre">=</span> <span class="pre">stateSpace(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Alias for getStateSpace</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Q</span> <span class="pre">=</span> <span class="pre">generator(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Alias for getGenerator</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘exact’, ‘mdd’</p>
+<p><strong>Description</strong></p>
+<p>State-space enumeration solver. Exact for models with finite state space. Supports arbitrary service distributions and scheduling.</p>
+<p><strong>FLD</strong> - Fluid/Mean-Field Approximation (Fluid/)</p>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘softmin’, ‘statedep’, ‘closing’, ‘matrix’</p>
+<p><strong>Description</strong></p>
+<p>ODE-based fluid approximation for large-scale models. Efficient for models with large populations.</p>
+<p><strong>MAM</strong> - Matrix-Analytic Methods (MAM/)</p>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘dec.source’, ‘dec.mmap’, ‘dec.poisson’, ‘mna’</p>
+<p><strong>Description</strong></p>
+<p>Matrix-analytic methods for models with phase-type distributions and Markovian arrival processes.</p>
+<p><strong>NC</strong> - Normalizing Constant (NC/)</p>
+<p><strong>Additional Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[normConst,</span> <span class="pre">lNormConst]</span> <span class="pre">=</span> <span class="pre">getNormalizingConstant(solver)</span></code></dt><dd><p>Get normalizing constant</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘exact’, ‘imci’, ‘ls’, ‘le’, ‘mmint2’, ‘gleint’, ‘pana’, ‘ca’, ‘kt’, ‘sampling’, ‘propfair’, ‘comom’, ‘cub’, ‘rd’, ‘nrp’, ‘nrl’, ‘gm’, ‘cftp’, ‘cftp.approx’</p>
+<p><strong>Description</strong></p>
+<p>Normalizing constant computation for closed product-form networks. Multiple exact and approximate algorithms.</p>
+<p><strong>SSA</strong> - Stochastic Simulation Algorithm (SSA/)</p>
+<p><strong>Additional Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[runtime,</span> <span class="pre">tranSysState,</span> <span class="pre">tranSync]</span> <span class="pre">=</span> <span class="pre">run(solver,</span> <span class="pre">options)</span></code></dt><dd><p>Run stochastic simulation</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘ssa’, ‘serial’, ‘para’, ‘parallel’, ‘nrm’</p>
+<p><strong>Description</strong></p>
+<p>Gillespie-style stochastic simulation. Supports all model features, provides trajectory sampling.</p>
+<p><strong>AUTO</strong> - Automatic solver selection (AUTO/)</p>
+<p><strong>Additional Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">chooseSolver(solver,</span> <span class="pre">method)</span></code></dt><dd><p>Choose appropriate solver based on model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">chooseSolverAI(solver,</span> <span class="pre">method)</span></code></dt><dd><p>AI-based solver selection</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">chooseSolverHeur(solver,</span> <span class="pre">method)</span></code></dt><dd><p>Heuristic solver selection</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">chooseAvgSolverAI(solver)</span></code></dt><dd><p>AI-based choice for Avg methods</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">chooseAvgSolverHeur(solver)</span></code></dt><dd><p>Heuristic choice for Avg methods</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">delegate(solver,</span> <span class="pre">method,</span> <span class="pre">nretout,</span> <span class="pre">varargin)</span></code></dt><dd><p>Delegate method to chosen solver</p>
+</dd>
+</dl>
+<p><strong>Description</strong></p>
+<p>Automatically selects the best solver for a given model and metric. Delegates all performance metric methods to the chosen solver.</p>
+</section>
+<section id="external-solver-wrappers">
+<h3>External Solver Wrappers<a class="headerlink" href="#external-solver-wrappers" title="Link to this heading"></a></h3>
+<p><strong>JMT</strong> - Java Modelling Tools (JMT/)</p>
+<p><strong>Configuration</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">setJMTJarPath(solver,</span> <span class="pre">path)</span></code></dt><dd><p>Set path to JMT.jar</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">path</span> <span class="pre">=</span> <span class="pre">getJMTJarPath(solver)</span></code></dt><dd><p>Get JMT.jar path</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">path</span> <span class="pre">=</span> <span class="pre">getFilePath(solver)</span></code></dt><dd><p>Get file path for JMT files</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">filename</span> <span class="pre">=</span> <span class="pre">getFileName(solver)</span></code></dt><dd><p>Get filename for JMT files</p>
+</dd>
+</dl>
+<p><strong>Analysis</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[result,</span> <span class="pre">parsed]</span> <span class="pre">=</span> <span class="pre">getResults(solver)</span></code></dt><dd><p>Get simulation results</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">result</span> <span class="pre">=</span> <span class="pre">getResultsJSIM(solver)</span></code></dt><dd><p>Get JSIM simulation results</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">result</span> <span class="pre">=</span> <span class="pre">getResultsJMVA(solver)</span></code></dt><dd><p>Get JMVA analytical results</p>
+</dd>
+</dl>
+<p><strong>File I/O</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">writeJSIM(solver,</span> <span class="pre">sn,</span> <span class="pre">outputFileName)</span></code></dt><dd><p>Write JSIM model file</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">writeJMVA(solver,</span> <span class="pre">sn,</span> <span class="pre">outputFileName,</span> <span class="pre">options)</span></code></dt><dd><p>Write JMVA model file</p>
+</dd>
+</dl>
+<p><strong>Viewing</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">jsimwView(solver,</span> <span class="pre">options)</span></code></dt><dd><p>View in JSIM What-If viewer</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">jsimgView(solver,</span> <span class="pre">options)</span></code></dt><dd><p>View in JSIM graphical viewer</p>
+</dd>
+</dl>
+<p><strong>Static Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">JMT.isAvailable()</span></code></dt><dd><p>Check if JMT is available</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">JMT.jsimgOpen(filename)</span></code></dt><dd><p>Open file in JSIM graphical mode</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">JMT.jsimwOpen(filename)</span></code></dt><dd><p>Open file in JSIM What-If mode</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">parseLogs(solver,</span> <span class="pre">model,</span> <span class="pre">isNodeLogged,</span> <span class="pre">metric)</span></code></dt><dd><p>Parse JMT log files</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">parseTranState(solver,</span> <span class="pre">fileArv,</span> <span class="pre">fileDep,</span> <span class="pre">nodePreload)</span></code></dt><dd><p>Parse transient state data</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">parseTranRespT(solver,</span> <span class="pre">fileArv,</span> <span class="pre">fileDep)</span></code></dt><dd><p>Parse transient response time data</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘jsim’, ‘jmva’, ‘jmva.amva’, ‘jmva.mva’, ‘jmva.recal’, ‘jmva.comom’, ‘jmva.chow’, ‘jmva.bs’, ‘jmva.aql’, ‘jmva.lin’, ‘jmva.dmlin’</p>
+<p><strong>Description</strong></p>
+<p>Wrapper for Java Modelling Tools solvers. Provides both simulation (JSIM) and analytical (JMVA) capabilities.</p>
+<p><strong>LQNS</strong> - Layered Queueing Network Solver (LQNS/)</p>
+<p><strong>Analysis</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">AvgTable</span> <span class="pre">=</span> <span class="pre">getAvgTable(solver)</span></code></dt><dd><p>Get metrics table for layered model</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[result,</span> <span class="pre">iterations]</span> <span class="pre">=</span> <span class="pre">parseXMLResults(solver,</span> <span class="pre">filename)</span></code></dt><dd><p>Parse LQNS XML results</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">savedfname</span> <span class="pre">=</span> <span class="pre">plot(solver,</span> <span class="pre">model)</span></code></dt><dd><p>Plot layered model</p>
+</dd>
+</dl>
+<p><strong>Static Methods</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">LQNS.isAvailable()</span></code></dt><dd><p>Check if LQNS is available on system path</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bool</span> <span class="pre">=</span> <span class="pre">SolverLQNS.hasQnsolver()</span></code></dt><dd><p>Check if qnsolver is available on system path (needed by the qns methods)</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>On a LayeredNetwork: ‘default’, ‘lqns’, ‘srvn’, ‘exactmva’, ‘srvn.exactmva’, ‘sim’, ‘lqsim’, ‘lqns.default’</p>
+<p>On a Network: ‘default’, ‘qns’, ‘qns.conway’, ‘qns.rolia’, ‘qns.zhou’, ‘qns.suri’, ‘qns.reiser’, ‘qns.schmidt’</p>
+<p><strong>Description</strong></p>
+<p>Wrapper for Layered Queueing Network Solver. Supports both analytical and simulation methods for LQN models.
+On a flat Network it runs the qnsolver tool of the LQNS distribution, whose multiserver approximations are
+selected by the qns methods (‘default’ and ‘qns’ use rolia). Product-form or open models go to qnsolver;
+closed non-product-form models are converted with QN2LQN and solved by lqns. The qns methods are refused
+on a LayeredNetwork. This replaces the former SolverQNS.</p>
+</section>
+<section id="composite-model-solvers">
+<h3>Composite Model Solvers<a class="headerlink" href="#composite-model-solvers" title="Link to this heading"></a></h3>
+<p><strong>LN</strong> - Layered Network Decomposition (LN/)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">solver</span> <span class="pre">=</span> <span class="pre">LN(lqnmodel,</span> <span class="pre">solverFactory,</span> <span class="pre">options)</span></code></dt><dd><p>Create layered network solver with factory for per-layer solvers</p>
+</dd>
+</dl>
+<p><strong>Analysis</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[QN,UN,RN,TN,AN,WN]</span> <span class="pre">=</span> <span class="pre">getEnsembleAvg(solver)</span></code></dt><dd><p>Get layer-averaged metrics</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[AvgTable,QT,UT,RT,WT,AT,TT]</span> <span class="pre">=</span> <span class="pre">getAvgTable(solver,</span> <span class="pre">useLQNSNaming)</span></code></dt><dd><p>Get metrics table with optional LQN naming</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">cdfRespT</span> <span class="pre">=</span> <span class="pre">getCdfRespT(solver)</span></code></dt><dd><p>Get entry response time CDFs</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[QNlqn_t,</span> <span class="pre">UNlqn_t,</span> <span class="pre">TNlqn_t]</span> <span class="pre">=</span> <span class="pre">getTranAvg(solver)</span></code></dt><dd><p>Get transient layer averages</p>
+</dd>
+</dl>
+<p><strong>Layer Management</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">svcmatrix</span> <span class="pre">=</span> <span class="pre">getEntryServiceMatrix(solver)</span></code></dt><dd><p>Get entry service matrix</p>
+</dd>
+</dl>
+<p><strong>Property-Style Aliases (from EnsembleSolver)</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">=</span> <span class="pre">solver(obj,</span> <span class="pre">e)</span></code></dt><dd><p>Alias for getSolver - get solver for layer e</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">it</span> <span class="pre">=</span> <span class="pre">iteration(obj)</span></code></dt><dd><p>Alias for getIteration - get current iteration</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">E</span> <span class="pre">=</span> <span class="pre">numberOfModels(obj)</span></code></dt><dd><p>Alias for getNumberOfModels</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">avg</span> <span class="pre">=</span> <span class="pre">ensembleAvg(obj)</span></code></dt><dd><p>Alias for getEnsembleAvg</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">tables</span> <span class="pre">=</span> <span class="pre">ensembleAvgTables(obj)</span></code></dt><dd><p>Alias for getEnsembleAvgTables</p>
+</dd>
+</dl>
+<p><strong>Valid Methods</strong></p>
+<p>‘default’, ‘moment3’</p>
+<p><strong>Description</strong></p>
+<p>Layered network decomposition solver. Iteratively solves each layer using specified per-layer solver.</p>
+<p><strong>ENV</strong> - Random Environment Solver (ENV/)</p>
+<p><strong>Constructor</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">solver</span> <span class="pre">=</span> <span class="pre">ENV(renv,</span> <span class="pre">solverFactory,</span> <span class="pre">options)</span></code></dt><dd><p>Create environment solver with factory for stage solvers</p>
+</dd>
+</dl>
+<p><strong>Analysis</strong></p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">[QN,UN,RN,TN,AN,WN]</span> <span class="pre">=</span> <span class="pre">getEnsembleAvg(solver)</span></code></dt><dd><p>Get environment-averaged metrics</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">AvgTable</span> <span class="pre">=</span> <span class="pre">getAvgTable(solver,</span> <span class="pre">keepDisabled)</span></code></dt><dd><p>Get metrics table</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">envsn</span> <span class="pre">=</span> <span class="pre">getStruct(solver)</span></code></dt><dd><p>Get environment structures (cell array)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">[renvInfGen,</span> <span class="pre">stageInfGen,</span> <span class="pre">...]</span> <span class="pre">=</span> <span class="pre">getGenerator(solver)</span></code></dt><dd><p>Get random environment generator</p>
+</dd>
+</dl>
+<p><strong>Description</strong></p>
+<p>Solver for models in random environments. Computes weighted averages across environment stages.</p>
+<p><strong>LINE</strong> - Unified solver interface</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">LINE</span></code></dt><dd><p>Unified solver interface that delegates to appropriate solver</p>
+</dd>
+</dl>
+</section>
+</section>
+<section id="distributions-matlab-src-lang-processes">
+<h2>Distributions (matlab/src/lang/processes/)<a class="headerlink" href="#distributions-matlab-src-lang-processes" title="Link to this heading"></a></h2>
+<p>The processes module provides probability distributions for service and arrival processes.</p>
+<section id="base-distribution-classes">
+<h3>Base Distribution Classes<a class="headerlink" href="#base-distribution-classes" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Distribution</span></code></dt><dd><p>Abstract base class for all distributions</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ContinuousDistribution</span></code></dt><dd><p>Base class for continuous distributions</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DiscreteDistribution</span></code></dt><dd><p>Base class for discrete distributions</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Markovian</span></code></dt><dd><p>Marker interface for Markovian (memoryless) distributions</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Process</span></code></dt><dd><p>Base class for stochastic processes</p>
+</dd>
+</dl>
+</section>
+<section id="continuous-distributions">
+<h3>Continuous Distributions<a class="headerlink" href="#continuous-distributions" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Exp</span></code></dt><dd><p>(rate)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Det</span></code></dt><dd><p>(value)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Erlang</span></code></dt><dd><p>(k, rate)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Gamma</span></code></dt><dd><p>(shape, scale)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">HyperExp</span></code></dt><dd><p>(p, rates)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Lognormal</span></code></dt><dd><p>(mu, sigma)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Pareto</span></code></dt><dd><p>(shape, scale)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Uniform</span></code></dt><dd><p>(min, max)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Weibull</span></code></dt><dd><p>(shape, scale)</p>
+</dd>
+</dl>
+</section>
+<section id="phase-type-distributions">
+<h3>Phase-Type Distributions<a class="headerlink" href="#phase-type-distributions" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">APH</span></code></dt><dd><p>(alpha, T)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Coxian</span></code></dt><dd><p>(mu, phi)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Cox2</span></code></dt><dd><p>(mu1, mu2, phi1)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">PH</span></code></dt><dd><p>(alpha, T)</p>
+</dd>
+</dl>
+</section>
+<section id="markovian-arrival-processes">
+<h3>Markovian Arrival Processes<a class="headerlink" href="#markovian-arrival-processes" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">MAP</span></code></dt><dd><p>(D0, D1)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MarkedMAP</span></code></dt><dd><p>(D0, D1, …)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MMPP2</span></code></dt><dd><p>(lambda0, lambda1, sigma0, sigma1)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MarkedMMPP</span></code></dt><dd><p>(D0, D1, …)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MarkovModulated</span></code></dt><dd><ul class="simple">
+<li></li>
+</ul>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MarkovProcess</span></code></dt><dd><ul class="simple">
+<li></li>
+</ul>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">MarkovChain</span></code></dt><dd><ul class="simple">
+<li></li>
+</ul>
+</dd>
+</dl>
+</section>
+<section id="discrete-distributions">
+<h3>Discrete Distributions<a class="headerlink" href="#discrete-distributions" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Bernoulli</span></code></dt><dd><ol class="loweralpha simple" start="16">
+<li></li>
+</ol>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Binomial</span></code></dt><dd><p>(n, p)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DiscreteUniform</span></code></dt><dd><p>(min, max)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Geometric</span></code></dt><dd><ol class="loweralpha simple" start="16">
+<li></li>
+</ol>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Poisson</span></code></dt><dd><p>(rate)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Zipf</span></code></dt><dd><p>(s, N)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">DiscreteSampler</span></code></dt><dd><p>(p, x)</p>
+</dd>
+</dl>
+</section>
+<section id="special-distributions">
+<h3>Special Distributions<a class="headerlink" href="#special-distributions" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Disabled</span></code></dt><dd><ul class="simple">
+<li></li>
+</ul>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Immediate</span></code></dt><dd><ul class="simple">
+<li></li>
+</ul>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Replayer</span></code></dt><dd><p>(filename)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Trace</span></code></dt><dd><p>(filename)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">EmpiricalCDF</span></code></dt><dd><p>(c, x)</p>
+</dd>
+</dl>
+</section>
+</section>
+<section id="layered-networks-matlab-src-lang-layered">
+<h2>Layered Networks (matlab/src/lang/layered/)<a class="headerlink" href="#layered-networks-matlab-src-lang-layered" title="Link to this heading"></a></h2>
+<p>The layered module provides support for layered queueing networks (LQNs).</p>
+<section id="id1">
+<h3>Main Classes<a class="headerlink" href="#id1" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">LayeredNetwork</span></code></dt><dd><p>Container for layered queueing network models</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LayeredNetworkElement</span></code></dt><dd><p>Base class for LQN elements</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">LayeredNetworkStruct</span></code></dt><dd><p>Internal structure representation</p>
+</dd>
+</dl>
+</section>
+<section id="network-elements">
+<h3>Network Elements<a class="headerlink" href="#network-elements" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">Processor</span></code></dt><dd><p>Hardware resource (CPU, disk, etc.)</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Host</span></code></dt><dd><p>Alias for Processor</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Task</span></code></dt><dd><p>Software component running on a processor</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Entry</span></code></dt><dd><p>Service interface of a task</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Activity</span></code></dt><dd><p>Unit of work within an entry</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ActivityPrecedence</span></code></dt><dd><p>Control flow between activities</p>
+</dd>
+</dl>
+</section>
+<section id="cache-tasks">
+<h3>Cache Tasks<a class="headerlink" href="#cache-tasks" title="Link to this heading"></a></h3>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">CacheTask</span></code></dt><dd><p>Task with caching behavior</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">SetupTask</span></code></dt><dd><p>Task whose servers switch off when idle, paying a setup time on reactivation</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">FunctionTask</span></code></dt><dd><p>Deprecated alias of SetupTask</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ItemEntry</span></code></dt><dd><p>Entry for cache item access</p>
+</dd>
+</dl>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="examples.html" class="btn btn-neutral float-left" title="Examples" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="constants_reference.html" class="btn btn-neutral float-right" title="Utilities and Constants" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

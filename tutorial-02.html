@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 2: Multiclass M/G/1 Queue" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, M/G/1" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 2: Multiclass M/G/1 Queue - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html" selected="selected">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-01.html">&larr; Prev: Tutorial 01</a></span><span class="nav-next"><a href="tutorial-03.html">Next: Tutorial 03 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-02" class="tutorial-section">
+	<h2>Tutorial 2: Multiclass M/G/1 Queue</h2>
+    <details><summary>Check cutoff sensitivity against an M/M/1 reference</summary><p>For the steady-state CTMC with an artificial population cutoff, <code>boundaryMass</code> is the stationary probability that at least one station and open class reaches its artificial limit. A state touching two limits counts once. Physical capacities are excluded. Compare both the metric and boundary mass at increasing cutoffs: the mass is a sensitivity diagnostic, not a bound on metric error.</p>
+    <table class="algorithm-table"><caption>Arrival rate 0.9, service rate 1. The infinite-capacity mean population is 9.</caption><thead><tr><th>Cutoff</th><th>Mean population</th><th>Boundary mass</th></tr></thead><tbody><tr><td>10</td><td>3.96944</td><td>0.050814</td></tr><tr><td>20</td><td>6.41989</td><td>0.013651</td></tr><tr><td>40</td><td>8.44723</td><td>0.001498</td></tr><tr><td>80</td><td>8.98407</td><td>0.000022</td></tr></tbody></table></details>
+	<p class="tutorial-subtitle">This example considers a more challenging variant with two classes of incoming jobs with nonexponential service times. For the first class, service times are Erlang distributed; for the second class, they are read from a trace file. Both classes have exponentially distributed inter-arrival times.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut02_mg1_network.png" alt="Multiclass M/G/1 Queue Network Diagram" style="max-width: 400px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Example 2: A multiclass M/G/1 queue
+model = Network('M/G/1');
+source = Source(model,'Source');
+queue = Queue(model, 'Queue', SchedStrategy.FCFS);
+sink = Sink(model,'Sink');
+
+jobclass1 = OpenClass(model, 'Class1');
+jobclass2 = OpenClass(model, 'Class2');
+
+source.setArrival(jobclass1, Exp(0.5));
+source.setArrival(jobclass2, Exp(0.5));
+
+queue.setService(jobclass1, Erlang.fitMeanAndSCV(1,1/3));
+queue.setService(jobclass2, Replayer(which('example_trace.txt')));
+
+P = model.initRoutingMatrix();
+P.set(jobclass1, Network.serialRouting(source,queue,sink));
+P.set(jobclass2, Network.serialRouting(source,queue,sink));
+model.link(P);
+
+ldesAvgTable = LDES(model,'seed',23000,'samples',10000).avgTable()
+
+queue.setService(jobclass2, Replayer(which('example_trace.txt')).fitAPH());
+mamAvgTable = MAM(model).avgTable()</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+model = Network('M/G/1')
+source = Source(model, 'Source')
+queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+sink = Sink(model, 'Sink')
+
+jobclass1 = OpenClass(model, 'Class1')
+jobclass2 = OpenClass(model, 'Class2')
+
+source.set_arrival(jobclass1, Exp(0.5))
+source.set_arrival(jobclass2, Exp(0.5))
+
+queue.set_service(jobclass1, Erlang.fit_mean_and_scv(1.0, 1/3))
+# LDES replays the raw trace
+tracePath = lineRootFolder() + "/examples/gettingstarted/example_trace.txt"
+queue.set_service(jobclass2, Replayer(tracePath))
+
+P = model.init_routing_matrix()
+P.set(jobclass1, Network.serial_routing(source,queue,sink))
+P.set(jobclass2, Network.serial_routing(source,queue,sink))
+model.link(P)
+
+ldesAvgTable = LDES(model, seed=23000, samples=10000).avg_table()
+
+# MAM needs a Markovian law: fit an APH to the trace first
+queue.set_service(jobclass2, Replayer(tracePath).fit_aph())
+mamAvgTable = MAM(model).avg_table()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.examples.ExampleData;
+import jline.lang.RoutingMatrix;
+import jline.lang.processes.Erlang;
+import jline.lang.processes.Replayer;
+import jline.solvers.NetworkAvgTable;
+import jline.solvers.ldes.LDES;
+import jline.solvers.mam.MAM;
+
+Network model = new Network("M/G/1");
+Source source = new Source(model, "Source");
+Queue queue = new Queue(model, "Queue", SchedStrategy.FCFS);
+Sink sink = new Sink(model, "Sink");
+
+OpenClass jobclass1 = new OpenClass(model, "Class1");
+OpenClass jobclass2 = new OpenClass(model, "Class2");
+source.setArrival(jobclass1, new Exp(0.5));
+source.setArrival(jobclass2, new Exp(0.5));
+queue.setService(jobclass1, Erlang.fitMeanAndSCV(1, (double) 1 / 3));
+String fileName = ExampleData.path("/example_trace.txt");
+queue.setService(jobclass2, new Replayer(fileName));
+
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(jobclass1, jobclass1, Network.serialRouting(source, queue, sink));
+P.set(jobclass2, jobclass2, Network.serialRouting(source, queue, sink));
+model.link(P);
+
+NetworkAvgTable ldesAvgTable = new LDES(model, "seed", 23000, "samples", 10000).avgTable();
+ldesAvgTable.print();
+queue.setService(jobclass2, new Replayer(fileName).fitAPH());
+new MAM(model).avgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+Network model("M/G/1");
+Source source(model, "Source");
+Queue queue(model, "Queue", SchedStrategy::FCFS);
+Sink sink(model, "Sink");
+
+OpenClass jobclass1(model, "Class1");
+OpenClass jobclass2(model, "Class2");
+source.set_arrival(jobclass1, Exp(0.5));
+source.set_arrival(jobclass2, Exp(0.5));
+queue.set_service(jobclass1, Erlang::fit_mean_and_scv(1.0, 1.0 / 3.0));
+queue.set_service(jobclass2, Replayer("example_trace.txt"));
+
+Routing P = model.init_routing_matrix();
+P.set(jobclass1, model.serial_routing({source, queue, sink}));
+P.set(jobclass2, model.serial_routing({source, queue, sink}));
+model.link(P);
+
+SolverOptions options;
+options.set_seed(23000).set_samples(10000);
+AvgTable ldes_avg_table = SolverLDES(model, options).avg_table();
+ldes_avg_table.print();
+
+AvgTable mam_avg_table = SolverMAM(model).avg_table();
+mam_avg_table.print();</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output (LDES solver)</h4>
+		<pre>ldesAvgTable =
+    Station    JobClass     QLen        Util       RespT     ResidT      ArvR       Tput
+    _______    ________    _______    ________    _______    _______    _______    _______
+    Source      Class1           0           0          0          0          0        0.5
+    Source      Class2           0           0          0          0          0        0.5
+    Queue       Class1     0.83114     0.48506     1.7003     1.7003     0.4891    0.48871
+    Queue       Class2     0.41233    0.050177    0.83801    0.83801    0.49234    0.49165</pre>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output (MAM solver)</h4>
+		<pre>mamAvgTable =
+    Station    JobClass     QLen        Util       RespT     ResidT     ArvR    Tput
+    _______    ________    _______    ________    _______    _______    ____    ____
+    Source      Class1           0           0          0          0      0     0.5
+    Source      Class2           0           0          0          0      0     0.5
+    Queue       Class1     0.87646         0.5     1.7529     1.7529    0.5     0.5
+    Queue       Class2       0.427    0.050536    0.85399    0.85399    0.5     0.5</pre>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html" selected="selected">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-01.html">&larr; Prev: Tutorial 01</a></span><span class="nav-next"><a href="tutorial-03.html">Next: Tutorial 03 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

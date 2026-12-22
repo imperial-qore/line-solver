@@ -1,0 +1,16 @@
+<map id="line::pfqn::SensResult&lt; T &gt;" name="line::pfqn::SensResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="62,348,263,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="89,197,236,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="165,251,165,348,160,348,160,251"/>
+<area shape="rect" id="Node000003" href="$structline_1_1pfqn_1_1SensParam.html" title="One differentiation parameter." alt="" coords="36,101,198,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="114,140,113,157,117,172,135,195,131,199,112,174,108,157,108,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="290,101,419,127"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="277,126,242,137,211,153,189,174,173,199,169,196,185,171,207,149,240,132,275,121"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="354,197,493,237"/>
+<area shape="poly" id="edge7_Node000006_Node000004" title=" " alt="" coords="382,134,397,149,410,173,420,196,415,198,406,175,392,152,378,137"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="335,5,374,31"/>
+<area shape="poly" id="edge8_Node000001_Node000005" title=" " alt="" coords="322,25,248,34,158,50,76,73,45,87,26,103,16,119,10,135,11,170,23,206,44,241,71,274,100,304,149,346,146,350,96,308,67,278,40,244,18,208,5,171,5,135,11,117,22,100,43,83,74,68,157,45,247,29,321,20"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="357,45,357,101,352,101,352,45"/>
+<area shape="poly" id="edge6_Node000006_Node000005" title=" " alt="" coords="389,26,432,42,482,67,529,103,549,125,565,150,569,162,567,174,552,191,525,203,494,211,493,206,524,198,549,187,562,172,563,163,560,152,545,128,525,107,479,72,430,47,387,31"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="378,246,185,350,182,346,376,241"/>
+</map>

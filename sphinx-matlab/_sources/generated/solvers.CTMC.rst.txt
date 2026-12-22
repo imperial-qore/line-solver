@@ -1,0 +1,7 @@
+solvers.CTMC
+============
+
+.. mat:automodule:: solvers.CTMC
+   :members:
+   :undoc-members:
+   :show-inheritance:

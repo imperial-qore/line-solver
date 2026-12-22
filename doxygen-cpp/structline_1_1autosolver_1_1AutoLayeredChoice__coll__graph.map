@@ -1,0 +1,9 @@
+<map id="line::autosolver::AutoLayeredChoice" name="line::autosolver::AutoLayeredChoice">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,293,219,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="11,197,213,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="115,237,115,293,109,293,109,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="47,101,177,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="115,141,115,197,109,197,109,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="93,5,131,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="115,45,115,101,109,101,109,45"/>
+</map>

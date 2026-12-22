@@ -1,0 +1,19 @@
+<map id="line::io::TikzGraph" name="line::io::TikzGraph">
+<area shape="rect" id="Node000001" title="Nodes in model order plus sn.connmatrix over them." alt="" coords="224,417,364,443"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="412,95,499,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="470,131,474,143,480,184,479,217,468,248,448,284,404,345,349,395,316,419,313,415,346,391,401,341,444,281,463,246,474,216,475,184,469,145,465,133"/>
+<area shape="rect" id="Node000005" href="$structline_1_1io_1_1TikzNode.html" title="One node as the TikZ exporter sees it." alt="" coords="317,211,452,236"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="437,132,427,145,407,181,392,212,387,209,402,178,423,143,433,129"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="386,5,525,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="458,59,458,94,453,94,453,59"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="225,307,363,347"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="297,361,297,417,291,417,291,361"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="379,250,360,284,332,308,328,304,356,281,375,248"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="43,211,172,236"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="147,240,177,258,202,280,247,304,244,309,199,285,174,262,144,245"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="19,307,193,347"/>
+<area shape="poly" id="edge9_Node000008_Node000006" title=" " alt="" coords="32,244,12,261,8,274,14,285,26,295,44,304,41,309,23,300,9,288,3,274,8,259,29,240"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="88,95,127,120"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="110,134,110,210,105,210,105,134"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="154,351,274,415,272,420,152,355"/>
+</map>

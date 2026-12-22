@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Queueing Theory Algorithms" />
+	<meta name="keywords" content="LINE solver, queueing theory, performance evaluation, Markov chains, simulation" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>LINE Solver: Queueing Theory Algorithms</title>
+	<link rel="stylesheet" href="css/line-solver.css" />
+	<link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" rel="stylesheet" />
+	<!-- Global site tag (gtag.js) - Google Analytics -->
+	<script async src="https://www.googletagmanager.com/gtag/js?id=UA-128388377-1"></script>
+	<script>
+	  window.dataLayer = window.dataLayer || [];
+	  function gtag(){dataLayer.push(arguments);}
+	  gtag('js', new Date());
+	  gtag('config', 'UA-128388377-1');
+	</script>
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript">
+		function showPage(pageId) {
+			if (pageId === '#docs') {
+				pageId = '#papers';
+			}
+			$('.page').hide();
+			$('.sidebar-nav li').removeClass('active');
+			$('.sidebar-nav .expandable').removeClass('open');
+
+			var navMatchTargets = [pageId, 'index.html' + pageId];
+			if (pageId === '#papers') {
+				navMatchTargets.push('#docs', 'index.html#docs');
+			} else if (pageId === '#home') {
+				navMatchTargets.push('index.html');
+			}
+
+			// Find and activate the corresponding nav item
+			var foundSubmenuMatch = false;
+			$('.sidebar-nav .submenu li').each(function(){
+				var navHref = $(this).find('a').attr('href');
+				if (navMatchTargets.indexOf(navHref) !== -1) {
+					$(this).addClass('active');
+					foundSubmenuMatch = true;
+					$(this).closest('.expandable').addClass('open');
+				}
+			});
+
+			if (!foundSubmenuMatch) {
+				$('.sidebar-nav > li').each(function(){
+					if (!$(this).hasClass('expandable')) {
+						var navHref = $(this).find('> a').attr('href');
+						if (navMatchTargets.indexOf(navHref) !== -1) {
+							$(this).addClass('active');
+						}
+					}
+				});
+			}
+
+			// Show the requested page or default to home
+			if ($(pageId).length > 0) {
+				$(pageId).fadeIn(150);
+			} else {
+				$('#home').fadeIn(150);
+				$('.sidebar-nav li:first').addClass('active');
+			}
+		}
+
+		function handleHashChange() {
+			var hash = window.location.hash;
+			if (hash) {
+				showPage(hash);
+			} else {
+				showPage('#home');
+			}
+		}
+
+		$(document).ready(function(){
+			handleHashChange();
+			$(window).on('hashchange', handleHashChange);
+
+			$('.sidebar-nav li').click(function(e){
+				var link = $(this).find('a');
+				var href = link.attr('href');
+				if (!href) return true;
+
+				if (href.indexOf('http') === 0 || link.attr('target') === '_blank') {
+					e.stopPropagation();
+					return true;
+				}
+
+				if (href.indexOf('index.html#') === 0) {
+					window.location.hash = href.replace('index.html', '');
+					return false;
+				}
+
+				if (href === 'index.html') {
+					window.location.hash = '#home';
+					return false;
+				}
+
+				if (href.indexOf('.html') !== -1 && href.indexOf('#') !== 0) {
+					e.stopPropagation();
+					return true;
+				}
+
+				window.location.hash = href;
+				return false;
+			});
+
+			$('.switch').click(function(){
+				var activeTab = $(this).attr('href');
+				window.location.hash = activeTab;
+				return false;
+			});
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+		});
+	</script>
+</head>
+
+<body>
+
+<div id="wrap">
+
+<div id="header">
+<p id="toplinks">Skip to: <a class="switch" href="#home">Downloads</a> | <a class="switch" href="#overview">Overview</a> | <a class="switch" href="#papers">Documentation</a> | <a class="switch" href="#solvers">Solvers</a></p>
+
+<h1><a href="index.html">LINE Solver</a></h1>
+<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li class="active"><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div id="home" class="page" style="display: block;">
+	<p>LINE is an open source solver for simulation and analytical solution of <a class="switch" href="#overview">queueing models</a>. The tool is developed by the <a href="http://qore.doc.ic.ac.uk/">QORE lab</a> at Imperial College London and distributed under the <a href="http://opensource.org/licenses/BSD-3-Clause" target="_blank">BSD-3</a> license (<a href="license.html">full license text</a>).</p>
+
+	<h2>Getting started</h2>
+	<!-- Integrated (all-language) release: one call-to-action centred over the
+	     language cards below. The integrated zip carries the R source package as
+	     r/linesolver_<ver>.0.tar.gz; the R card links line-<ver>-r.zip, which wraps the same
+	     tarball unchanged (since 3.0.10; the bare tarball is no longer uploaded). -->
+	<p class="res-integrated">
+		<a class="download-button download-button-integrated" href="https://sourceforge.net/projects/line-solver/files/latest/download">
+			<img src="img/icon-download.svg" alt="Download Icon" class="icon" />
+			Download integrated release 3.0.11 (Python, Matlab, Java, C++, and R)
+		</a>
+	</p>
+	<div class="res-grid">
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-python.svg" alt="Python" class="icon" />Python</h3>
+			<p><a class="download-button" href="https://sourceforge.net/projects/line-solver/files/3.0.11/line-3.0.11-python.zip/download">
+				<img src="img/icon-download.svg" alt="Download Icon" class="icon" />Download 3.0.11</a></p>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-python.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-python.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-python.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-python.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="sphinx/index.html">API reference</a></li>
+				<li><a href="doc/LINE-cheatsheet-python.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-matlab.svg" alt="Matlab" class="icon" />Matlab</h3>
+			<p><a class="download-button" href="https://sourceforge.net/projects/line-solver/files/3.0.11/line-3.0.11-matlab.zip/download">
+				<img src="img/icon-download.svg" alt="Download Icon" class="icon" />Download 3.0.11</a></p>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-matlab.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-matlab.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-matlab.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-matlab.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="sphinx-matlab/index.html">API reference</a></li>
+				<li><a href="doc/LINE-cheatsheet-matlab.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-java.svg" alt="Java" class="icon" />Java</h3>
+			<p><a class="download-button" href="https://sourceforge.net/projects/line-solver/files/3.0.11/line-3.0.11-java.zip/download">
+				<img src="img/icon-download.svg" alt="Download Icon" class="icon" />Download 3.0.11</a></p>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-java.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-java.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-java.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-java.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="javadoc/index.html">API reference</a></li>
+				<li><a href="doc/LINE-cheatsheet-java.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-cpp.svg" alt="C++" class="icon" />C++</h3>
+			<p><a class="download-button" href="https://sourceforge.net/projects/line-solver/files/3.0.11/line-3.0.11-cpp.zip/download">
+				<img src="img/icon-download.svg" alt="Download Icon" class="icon" />Download 3.0.11</a></p>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-cpp.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-cpp.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-cpp.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-cpp.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doxygen-cpp/index.html">API reference</a></li>
+				<li><a href="doc/LINE-cheatsheet-cpp.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-r.svg" alt="R" class="icon" />R (beta)</h3>
+			<p><a class="download-button" href="https://sourceforge.net/projects/line-solver/files/3.0.11/line-3.0.11-r.zip/download">
+				<img src="img/icon-download.svg" alt="Download Icon" class="icon" />Download 3.0.11</a></p>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-r.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-r.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-r.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-r.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/linesolver-manual.pdf">API reference <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-r.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+	</div>
+	<p class="res-general"><strong>Notes:</strong></p>
+	<ul class="res-general">
+		<li>C++ and R ship as source: build C++ with <code>./make.sh</code>; R needs a C++ toolchain (see <code>r/README.md</code>).</li>
+		<li>The <code>lang</code> option lets MATLAB and Python run the engine of another codebase (e.g., <code>lang='cpp'</code>).</li>
+	</ul>
+
+	<h2 style="margin-top: 1.5em;">Quick Example: Solving an M/M/1 Queue</h2>
+	<p>Build and solve an open M/M/1 queueing model with arrival rate &lambda; = 1.0 and service rate &mu; = 2.0 in a few lines of code (see <a href="tutorials.html">Tutorials</a> for more examples):</p>
+	<div class="example-section">
+		<div class="language-tabs">
+			<button class="language-tab active" data-lang="python">Python</button>
+			<button class="language-tab" data-lang="matlab">MATLAB</button>
+			<button class="language-tab" data-lang="java">Java</button>
+			<button class="language-tab" data-lang="cpp">C++</button>
+			<button class="language-tab" data-lang="r">R</button>
+		</div>
+		<div class="language-content active" data-lang="python">
+			<div class="code-block-wrapper">
+				<button class="copy-button" onclick="copyCode(this)">Copy</button>
+				<pre><code class="language-python">from line_solver import *
+
+model = Network('M/M/1')
+source = Source(model, 'Source')
+queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+sink = Sink(model, 'Sink')
+
+jobclass = OpenClass(model, 'Class1')
+source.setArrival(jobclass, Exp(1.0))
+queue.setService(jobclass, Exp(2.0))
+model.link(Network.serialRouting(source, queue, sink))
+
+print(MVA(model).avg_table())</code></pre>
+			</div>
+		</div>
+		<div class="language-content" data-lang="matlab">
+			<div class="code-block-wrapper">
+				<button class="copy-button" onclick="copyCode(this)">Copy</button>
+				<pre><code class="language-matlab">model = Network('M/M/1');
+source = Source(model, 'Source');
+queue = Queue(model, 'Queue', SchedStrategy.FCFS);
+sink = Sink(model, 'Sink');
+
+jobclass = OpenClass(model, 'Class1');
+source.setArrival(jobclass, Exp(1.0));
+queue.setService(jobclass, Exp(2.0));
+model.link(Network.serialRouting(source, queue, sink));
+
+MVA(model).getAvgTable</code></pre>
+			</div>
+		</div>
+		<div class="language-content" data-lang="java">
+			<div class="code-block-wrapper">
+				<button class="copy-button" onclick="copyCode(this)">Copy</button>
+				<pre><code class="language-java">Network model = new Network("M/M/1");
+Source source = new Source(model, "Source");
+Queue queue = new Queue(model, "Queue", SchedStrategy.FCFS);
+Sink sink = new Sink(model, "Sink");
+
+OpenClass jobclass = new OpenClass(model, "Class1");
+source.setArrival(jobclass, new Exp(1.0));
+queue.setService(jobclass, new Exp(2.0));
+model.link(Network.serialRouting(source, queue, sink));
+
+new MVA(model).getAvgTable().print();</code></pre>
+			</div>
+		</div>
+		<div class="language-content" data-lang="cpp">
+			<div class="code-block-wrapper">
+				<button class="copy-button" onclick="copyCode(this)">Copy</button>
+				<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    Network model("M/M/1");
+    Source source(model, "Source");
+    Queue queue(model, "Queue", SchedStrategy::FCFS);
+    Sink sink(model, "Sink");
+
+    OpenClass jobclass(model, "Class1");
+    source.set_arrival(jobclass, Exp(1.0));
+    queue.set_service(jobclass, Exp(2.0));
+    model.link(model.serial_routing({source, queue, sink}));
+
+    MVA(model).avg_table().print();
+    return 0;
+}</code></pre>
+			</div>
+		</div>
+		<div class="language-content" data-lang="r">
+			<div class="code-block-wrapper">
+				<button class="copy-button" onclick="copyCode(this)">Copy</button>
+				<pre><code class="language-r">library(linesolver)
+
+model  &lt;- Network$new("M/M/1")
+source &lt;- Source$new(model, "Source")
+queue  &lt;- Queue$new(model, "Queue", SchedStrategy$FCFS)
+sink   &lt;- Sink$new(model, "Sink")
+
+jobclass &lt;- OpenClass$new(model, "Class1")
+source$set_arrival(jobclass, Exp(1.0))
+queue$set_service(jobclass, Exp(2.0))
+model$link(serial_routing(source, queue, sink))
+
+MVA$new(model)$avg_table()</code></pre>
+			</div>
+		</div>
+	</div>
+
+	<h2 style="margin-top: 1.5em;">MCP Integration</h2>
+	<p>LINE is available as a <a href="https://modelcontextprotocol.io/" target="_blank">Model Context Protocol (MCP)</a> server, enabling LLM tools to build and solve queueing models through natural language. Install with <code>pip install line-solver</code>, which puts a <code>line-mcp</code> command on your path for the client to launch, and see the <a href="mcp.html">MCP Integration page</a> or the <a href="doc/LINE-mcp.pdf">MCP Getting Started Guide</a> for details.</p>
+
+	<h2>Acknowledgement</h2>
+	<p>The development of LINE has been partially funded by the European Commission grants FP7-318484 (<a href="https://cordis.europa.eu/project/id/318484">MODAClouds</a>), H2020-644869 (<a href="https://cordis.europa.eu/project/id/644869" target="_blank">DICE</a>), H2020-825040 (<a href="http://radon-h2020.eu" target="_blank">RADON</a>), the Horizon Europe grants 101299128 (<a href="https://cordis.europa.eu/project/id/101299128" target="_blank">EuroFMX</a>) and 101298393 (<a href="https://cordis.europa.eu/project/id/101298393" target="_blank">f-inference</a>), and by the EPSRC grant EP/M009211/1 (<a href="http://wp.doc.ic.ac.uk/optimam/" target="_blank">OptiMAM</a>).</p>
+	<p>If you use LINE for a research paper, please cite the following article:</p>
+	<ul>
+		<li>Giuliano Casale. <a href="doc/wsc20line.pdf">Integrated Performance Evaluation of Extended Queueing Network Models with LINE</a>. Proceedings of the 2020 Winter Simulation Conference, ACM Press, December 2020.</li>
+	</ul>
+
+	</div>
+
+	<div id="overview" class="page">
+	<h2>Supported Models</h2>
+	<p>LINE can evaluate several types of queueing models and systems, including:</p>
+
+	<ul style="column-count: 2; column-gap: 40px;">
+		<li>M/M/1 queues</li>
+		<li>M/M/c multiserver queues</li>
+		<li>G/G/1 queues</li>
+		<li>G/G/c queues</li>
+		<li>Matrix analytic methods
+			<ul>
+				<li>M/G/1 queues</li>
+				<li>M/G/c queues</li>
+				<li>PH/PH/1 queues</li>
+				<li>ME/ME/1 queues</li>
+				<li>PH/PH/c queues</li>
+				<li>MAP/MAP/1 queues</li>
+				<li>MAP/MAP/c queues</li>
+				<li>RAP/RAP/1 queues</li>
+				<li>BMAP/BMAP/1 queues</li>
+			</ul>
+		</li>
+		<li>BCMP/Kelly product-form queueing networks
+			<ul>
+				<li>open</li>
+				<li>closed</li>
+				<li>mixed</li>
+				<li>load-dependent</li>
+				<li>class-dependent</li>
+				<li>class switching</li>
+			</ul>
+		</li>
+		<li>Extended queueing networks
+			<ul>
+				<li>fork-join</li>
+				<li>priority</li>
+				<li>blocking</li>
+				<li>state-dependent routing</li>
+				<li>random environments</li>
+				<li>polling</li>
+				<li>finite-capacity regions</li>
+				<li>order-independent stations</li>
+				<li>retrial, balking and reneging</li>
+				<li>server breakdowns and setup times</li>
+			</ul>
+		</li>
+		<li>G-networks with signals
+			<ul>
+				<li>negative customers</li>
+				<li>triggers and replies</li>
+				<li>catastrophes</li>
+			</ul>
+		</li>
+		<li>Stochastic Petri nets
+			<ul>
+				<li>timed and immediate transitions</li>
+				<li>marking-dependent firing rates</li>
+				<li>queueing Petri nets</li>
+			</ul>
+		</li>
+		<li>Loss networks with finite capacity and blocking</li>
+		<li>Cache models with LRU, FIFO, and other replacement policies</li>
+		<li>Layered networks
+			<ul>
+				<li>Layered queueing networks (LQN)</li>
+				<li>Layered cache-queueing models (LCQ)</li>
+			</ul>
+		</li>
+	</ul>
+
+	<p style="margin-top: 30px;">For further details, see the <a href="statistics.html">project statistics</a> page and the <a href="algorithms.html">algorithm catalog</a>.</p>
+
+	</div>
+
+	<div id="solvers" class="page">
+	<h2>Solvers</h2>
+	<p>Each solver page lists all methods, aliases, model restrictions and configuration fields. See <a href="solver-options.html">shared solver options</a> for common defaults and usage, or browse the <a href="algorithms.html">Algorithms</a> catalog of all solution methods. When no specific solver is required, <a href="solver-auto.html"><code>AUTO</code></a> examines the model topology, distributions and scheduling disciplines, and selects a suitable exact, approximate or simulation method.</p>
+
+	<h4>LINE Native Solvers</h4>
+	<p>The following solvers are implemented natively in LINE:</p>
+	<table class="solver-table">
+		<tr>
+			<th>Solver</th>
+			<th>Description</th>
+			<th>Best For</th>
+		</tr>
+		<tr>
+			<td><a href="solver-ag.html">AG</a></td>
+			<td>Agent-based reversed-rate fixed points for cooperating processes and G-networks.</td>
+			<td>G-networks with signals, negative customers, and product-form RCAT processes</td>
+		</tr>
+		<tr>
+			<td><a href="solver-ba.html">BA</a></td>
+			<td>Throughput, queue-length and response-time bounds, including blocking and Petri-net relaxations.</td>
+			<td>Fast asymptotic bounds on throughput and response time without full state-space exploration</td>
+		</tr>
+		<tr>
+			<td><a href="solver-ctmc.html">CTMC</a></td>
+			<td>Constructs and solves the underlying Markov chain using the global-balance equations and uniformization.</td>
+			<td>Small state spaces, exact steady-state and transient probability analysis</td>
+		</tr>
+		<tr>
+			<td><a href="solver-ldes.html">LDES</a></td>
+			<td>Discrete-event simulator built on the SSJ library, available as a native C++ engine and as a Java engine. MATLAB and Python drive either through a JSON subprocess interface.</td>
+			<td>High-speed discrete-event simulation of general non-Markovian and extended queueing networks</td>
+		</tr>
+		<tr>
+			<td><a href="solver-fld.html">FLD</a></td>
+			<td>Solves models using fluid/mean-field approximation based on ODEs.</td>
+			<td>Large populations, multiserver queues, and transient dynamics via ODEs</td>
+		</tr>
+		<tr>
+			<td><a href="solver-mam.html">MAM</a></td>
+			<td>Applies matrix-analytic methods and parametric decomposition for quasi-birth-death processes.</td>
+			<td>Single queues and open networks with MAP/PH arrivals and nonexponential service</td>
+		</tr>
+		<tr>
+			<td><a href="solver-mva.html">MVA</a></td>
+			<td>Implements exact and approximate mean value analysis for closed and mixed networks.</td>
+			<td>Fast steady-state averages of product-form and extended closed/open/mixed networks</td>
+		</tr>
+		<tr>
+			<td><a href="solver-nc.html">NC</a></td>
+			<td>Computes performance metrics, including probability distributions, by estimating normalizing constants.</td>
+			<td>Exact and asymptotic normalizing constants and state probabilities in closed networks</td>
+		</tr>
+		<tr>
+			<td><a href="solver-ssa.html">SSA</a></td>
+			<td>Performs continuous-time Markov-chain simulation with Gillespie and next-reaction methods, plus exact-corrected multilevel Monte Carlo estimates of finite-horizon rewards.</td>
+			<td>Stochastic simulation of Markovian models with arbitrary features and finite-horizon rewards</td>
+		</tr>
+	</table>
+
+	<h4>LINE Native Meta-Solvers</h4>
+	<p>Metasolvers analyze complex models by coordinating the execution of other solvers:</p>
+	<table class="solver-table">
+		<tr>
+			<th>Solver</th>
+			<th>Description</th>
+			<th>Best For</th>
+		</tr>
+		<tr>
+			<td><a href="solver-auto.html">AUTO</a></td>
+			<td>Automatically selects the most appropriate solver based on model characteristics.</td>
+			<td>General-purpose usage when you want LINE to pick the best solver automatically</td>
+		</tr>
+		<tr>
+			<td><a href="solver-env.html">ENV</a></td>
+			<td>Analyzes queueing models operating in random environments with multiple operational stages.</td>
+			<td>Systems subject to breakdowns, repairs, or phase-changing random environments</td>
+		</tr>
+		<tr>
+			<td><a href="solver-ln.html">LN</a></td>
+			<td>Analyzes layered queueing networks using iterative decomposition.</td>
+			<td>Multitier software architectures and microservices modeled as Layered Queueing Networks</td>
+		</tr>
+		<tr>
+			<td><a href="solver-uq.html">UQ</a></td>
+			<td>Quantifies parameter uncertainty by propagating a prior distribution through a model and aggregating the results into posterior performance metrics.</td>
+			<td>Sensitivity analysis and confidence intervals under uncertain input parameters</td>
+		</tr>
+	</table>
+
+	<h4>LINE Wrappers</h4>
+	<p>LINE provides wrapper solvers that integrate external tools for specialized analysis:</p>
+	<table class="solver-table">
+		<tr>
+			<th>Solver</th>
+			<th>Description</th>
+			<th>Best For</th>
+		</tr>
+		<tr>
+			<td><a href="solver-jmt.html">JMT</a></td>
+			<td>A wrapper for the Java Modelling Tools suite enabling execution of JMVA and JSIM.</td>
+			<td>Discrete-event simulation via JSIMio and cross-validation with Java Modelling Tools</td>
+		</tr>
+		<tr>
+			<td><a href="solver-lqns.html">LQNS</a></td>
+			<td>A wrapper for the LQNS solver for layered queueing networks, which also runs the qnsolver library of the LQNS suite for product-form analysis of ordinary queueing networks.</td>
+			<td>Solving layered queueing networks via the external LQNS/LQSIM toolchain</td>
+		</tr>
+	</table>
+
+	<h4>External Tools Integration</h4>
+	<p>LINE integrates with several external performance modeling tools to extend its analysis capabilities:</p>
+	<table class="solver-table">
+		<tr>
+			<th>Tool</th>
+			<th>Description</th>
+			<th>Reference</th>
+		</tr>
+		<tr>
+			<td><a href="http://webspn.hit.bme.hu/~telek/tools/butools/" target="_blank">BuTools</a></td>
+			<td>A collection of tools for phase-type distributions and Markovian arrival processes developed at Budapest University of Technology.</td>
+			<td><a class="ref-link" href="bibliography.html#ref-Hor17">[63]</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://jmt.sourceforge.net/" target="_blank">JMT</a></td>
+			<td>Java Modelling Tools, an open-source suite for performance evaluation developed at Politecnico di Milano. LINE uses a custom build: <a href="https://line-solver.sourceforge.io/latest/JMT.jar" target="_blank">JAR</a>, <a href="https://line-solver.sourceforge.io/latest/JMT-custom-sources.zip" target="_blank">sources</a>.</td>
+			<td><a class="ref-link" href="bibliography.html#ref-BerCS07">[11]</a></td>
+		</tr>
+		<tr>
+			<td><a href="http://www.cs.wm.edu/MAPQN/kpctoolbox.html" target="_blank">KPC-Toolbox</a></td>
+			<td>A MATLAB toolbox for fitting Markovian Arrival Processes developed at William &amp; Mary.</td>
+			<td><a class="ref-link" href="https://doi.org/10.1109/QEST.2008.33" target="_blank">DOI</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://www.cs.wm.edu/MAMSolver/" target="_blank">MAMSolver</a></td>
+			<td>A tool for matrix-analytic methods developed at William &amp; Mary.</td>
+			<td><a class="ref-link" href="bibliography.html#ref-RisS07">[101]</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://win.uantwerpen.be/~vanhoudt/" target="_blank">Q-MAM</a></td>
+			<td>A MATLAB toolbox for matrix-analytic methods in queueing theory developed at University of Antwerp.</td>
+			<td><a class="ref-link" href="https://doi.org/10.4108/ICST.VALUETOOLS2008.4368" target="_blank">DOI</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://github.com/ngast/rmf_tool" target="_blank">rmf_tool</a></td>
+			<td>A library for computing refined mean field approximations for density-dependent population processes, developed at Inria by Nicolas Gast.</td>
+			<td><a class="ref-link" href="bibliography.html#ref-Gast17">[52]</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://win.uantwerpen.be/~vanhoudt/" target="_blank">SMCSolver</a></td>
+			<td>A solver for structured Markov chains in queueing models developed at University of Pisa and University of Antwerp.</td>
+			<td><a class="ref-link" href="https://doi.org/10.1145/1190366.1190370" target="_blank">DOI</a></td>
+		</tr>
+		<tr>
+			<td><a href="https://simul.iro.umontreal.ca/ssj/" target="_blank">SSJ</a></td>
+			<td>A library for stochastic simulation developed at Universit&eacute; de Montr&eacute;al.</td>
+			<td><a class="ref-link" href="https://doi.org/10.1109/WSC.2005.1574309" target="_blank">DOI</a></td>
+		</tr>
+	</table>
+
+	<h4>Interoperability</h4>
+	<p>LINE supports cross-language execution, model transformations, and integration with external tools. See the <a href="interop.html">Interoperability</a> page.</p>
+	</div>
+
+	<div id="papers" class="page">
+	<h2>Manuals &amp; Publications</h2>
+	<p>LINE provides six documentation types for every supported language:</p>
+
+	<ul>
+		<li><strong>Primer (PDF):</strong> A gentle tutorial introduction to queueing modeling concepts and your first LINE models.</li>
+		<li><strong>User Manual (PDF):</strong> Comprehensive guide to all node types, job classes, scheduling strategies, solvers, and options.</li>
+		<li><strong>Examples (PDF):</strong> Catalog of worked examples covering classical queues, BCMP networks, LQNs, and random environments.</li>
+		<li><strong>Internals (PDF):</strong> Architectural reference describing data structures (<code>NetworkStruct</code>), solver pipelines, and algorithms.</li>
+		<li><strong>Cheatsheet (PDF):</strong> Compact quick-reference card summarizing constructors, distributions, and solver calls.</li>
+		<li><strong>API Reference:</strong> Searchable class, method, and function documentation generated via Sphinx, Javadoc, and Doxygen (HTML), and for R the package reference generated from its Rd files (PDF).</li>
+	</ul>
+
+	<div class="res-grid">
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-python.svg" alt="Python" class="icon" />Python</h3>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-python.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-python.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-python.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-python.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-python.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+				<li><a href="sphinx/index.html">API reference</a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-matlab.svg" alt="Matlab" class="icon" />Matlab</h3>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-matlab.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-matlab.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-matlab.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-matlab.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-matlab.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+				<li><a href="sphinx-matlab/index.html">API reference</a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-java.svg" alt="Java" class="icon" />Java</h3>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-java.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-java.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-java.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-java.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-java.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+				<li><a href="javadoc/index.html">API reference</a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-cpp.svg" alt="C++" class="icon" />C++</h3>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-cpp.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-cpp.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-cpp.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-cpp.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-cpp.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+				<li><a href="doxygen-cpp/index.html">API reference</a></li>
+			</ul>
+		</div>
+		<div class="res-card">
+			<h3 class="res-card-title"><img src="img/logo-r.svg" alt="R" class="icon" />R (beta)</h3>
+			<ul class="res-links">
+				<li><a href="doc/LINE-primer-r.pdf">Primer <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-user-r.pdf">Manual <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-examples-r.pdf">Examples <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-internals-r.pdf">Internals <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/LINE-cheatsheet-r.pdf">Cheatsheet <span class="res-tag">PDF</span></a></li>
+				<li><a href="doc/linesolver-manual.pdf">API reference <span class="res-tag">PDF</span></a></li>
+			</ul>
+		</div>
+	</div>
+	<p class="res-general">Language-independent:
+		<a href="doc/LINE-mcp.pdf">MCP Getting Started <span class="res-tag">PDF</span></a></p>
+
+	<h3 id="citing-line" style="margin-top: 28px;">Citing LINE</h3>
+	<p>If you use LINE for a research paper, please cite the following article:</p>
+	<ul>
+		<li>G. Casale. <a href="doc/wsc20line.pdf" target="_blank">Integrated Performance Evaluation of Extended Queueing Network Models with LINE</a>. Winter Simulation Conference, ACM Press, December 2020.</li>
+	</ul>
+
+	<h3 id="papers-list">Selected Publications</h3>
+	<p>The following research papers extend or apply LINE across different domains (see also the full <a href="bibliography.html">Algorithms Bibliography</a>):</p>
+	<ul>
+		<li>Y. Gao, G. Casale, R. Singhal. <a href="https://doi.org/10.1145/3689936">Performance Modeling of Distributed Data Processing in Microservice Applications</a>. ACM TOMPECS, October 2024.</li>
+		<li>Y. Zhou, M. Sheldon, G. Casale. <a href="https://doi.org/10.1109/MASCOTS63447.2024.00015">Approximating Closed Queueing Networks in Semi-Markov Random Environments</a>. IEEE MASCOTS, October 2024.</li>
+		<li>G. Casale, Y. Gao, Z. Niu, L. Zhu. <a href="https://doi.org/10.1145/3661825">LN: A Flexible Algorithmic Framework for Layered Queueing Network Analysis</a>. ACM TOMACS, July 2024.</li>
+		<li>R.-A. Dobre, Z. Niu, G. Casale. <a href="https://doi.org/10.1145/3629527.3651432">Approximating Fork-Join Systems via Mixed Model Transformations</a>. ACM/SPEC ICPE, May 2024.</li>
+		<li>Z. Li, G. Casale. <a href="https://doi.org/10.1145/3629527.3651431">Matrix Network Analyzer: A New Decomposition Algorithm for Phase-type Queueing Networks</a>. ACM/SPEC ICPE, May 2024.</li>
+		<li>Z. Niu, G. Casale. <a href="https://doi.org/10.1109/TSE.2024.3360663">Neural Density Estimation of Response Times in Layered Software Systems</a>. IEEE TSE, January 2024.</li>
+		<li>R. Wang, G. Casale, A. Filieri. <a href="https://doi.org/10.1145/3579847">Estimating Multiclass Service Demand Distributions Using Markovian Arrival Processes</a>. ACM TOMACS, February 2023.</li>
+		<li>Z. Niu, G. Casale. <a href="https://doi.org/10.1109/MASCOTS53633.2021.9614283">A Mixture Density Network Approach to Predicting Response Times in Layered Systems</a>. IEEE MASCOTS, November 2021.</li>
+		<li>G. Casale. <a href="https://dl.acm.org/doi/abs/10.1145/3302541.3311959" target="_blank">Automated Multiparadigm Analysis of Extended and Layered Queueing Models with LINE</a>. ACM/SPEC ICPE, 2019.</li>
+		<li>J. F. Perez and G. Casale. <a href="http://ieeexplore.ieee.org/document/7843645/">LINE: Evaluating Software Applications in Unreliable Environments</a>. IEEE Transactions on Reliability, 66(3), pp. 837-853, Sept 2017.</li>
+		<li>C. Muller, P. Rygielski, S. Spinner and S. Kounev. <a href="https://www.sciencedirect.com/science/article/pii/S157106611630069X" target="_blank">Enabling Fluid Analysis for Queueing Petri Nets via Model Transformation</a>. Intl. Workshop on Practical Applications of Stochastic Modelling (PASM), 2016.</li>
+		<li>D. J. Dubois and G. Casale. <a href="https://spiral.imperial.ac.uk/handle/10044/1/32496" target="_blank">OptiSpot: minimizing application deployment cost using spot cloud resources</a>. IEEE CLOUD, 2016.</li>
+		<li>R. Osman, J. F. Perez and G. Casale. <a href="https://spiral.imperial.ac.uk/handle/10044/1/33189" target="_blank">Quantifying the Impact of Replication on the Quality-of-Service in Cloud Databases</a>. IEEE Intl. Conference on Software Quality, Reliability, and Security (QRS), 2016.</li>
+		<li>D. J. Dubois and G. Casale. <a href="http://link.springer.com/article/10.1007/s10586-016-0568-7" target="_blank">OptiSpot: minimizing application deployment cost using spot cloud resources</a>. Cluster Computing, 2016.</li>
+		<li>J. F. Perez and G. Casale. <a href="https://ieeexplore.ieee.org/abstract/document/6821177" target="_blank">Assessing SLA compliance from Palladio component models</a>. Proceedings of the 2nd Workshop on Management of resources and services in Cloud and Sky computing (MICAS), IEEE Press, 2013.</li>
+	</ul>
+	</div>
+</div>
+
+<div id="footer">
+<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-r.min.js"></script>
+<script src="js/line-solver.js"></script>
+</body>
+</html>

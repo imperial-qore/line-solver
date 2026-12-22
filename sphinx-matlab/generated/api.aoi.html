@@ -1,0 +1,1180 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.aoi &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.cache" href="api.cache.html" />
+    <link rel="prev" title="lang.workflow" href="lang.workflow.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.aoi</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.aoi.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.workflow.html" class="btn btn-neutral float-left" title="lang.workflow" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.cache.html" class="btn btn-neutral float-right" title="api.cache" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-aoi">
+<h1>api.aoi<a class="headerlink" href="#api-aoi" title="Link to this heading"></a></h1>
+<dl class="mat script" id="module-api.aoi">
+<dt class="sig sig-object mat" id="mexify_aoi">
+<span class="sig-name descname"><span class="pre">mexify_aoi</span></span><a class="headerlink" href="#mexify_aoi" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">aoi_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of Age of
+Information (AoI) metric functions for improved performance.
+Only pure scalar-in/scalar-out functions are included.</p>
+<dl>
+<dt>Skipped functions (Coder-incompatible):</dt><dd><dl class="simple">
+<dt>aoi_lst_det, aoi_lst_exp, aoi_lst_erlang, aoi_lst_ph</dt><dd><ul class="simple">
+<li><p>Return function handles</p></li>
+</ul>
+</dd>
+<dt>aoi_fcfs_mgi1, aoi_fcfs_gim1, aoi_lcfspr_mgi1, aoi_lcfspr_gim1</dt><dd><ul class="simple">
+<li><p>Take function handle (LST) arguments</p></li>
+</ul>
+</dd>
+<dt>aoi_lcfss_mgi1, aoi_lcfss_gim1, aoi_lcfsd_mgi1, aoi_lcfsd_gim1</dt><dd><ul class="simple">
+<li><p>Take function handle (LST) arguments</p></li>
+</ul>
+</dd>
+</dl>
+<p>aoi_is_aoi        - SchedStrategy/NodeType enum dependencies
+aoi_extract_params - SchedStrategy, sn.proc cell array
+aoi_dist2ph        - Cell array unpacking</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lst_ph">
+<span class="sig-name descname"><span class="pre">aoi_lst_ph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">T</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lst_ph" title="Link to this definition"></a></dt>
+<dd><p>AOI_LST_PH Laplace-Stieltjes transform for phase-type distribution</p>
+<p>lst = aoi_lst_ph(alpha, T)</p>
+<p>Returns a function handle for the LST of a phase-type (PH) distribution
+with initial probability vector alpha and sub-generator matrix T.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>alpha</strong> (<em>row vector</em>) – Initial probability vector (1 x n)</p></li>
+<li><p><strong>T</strong> (<em>matrix</em>) – Sub-generator matrix (n x n)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>lst (function_handle)</em> – LST function &#64;(s) alpha * inv(s*I - T) * (-T*e)</p>
+</dd>
+</dl>
+<p>The LST of PH(alpha, T) is: H*(s) = alpha * (s*I - T)^{-1} * t
+where t = -T * ones(n,1) is the exit rate vector.</p>
+<p>For numerical stability, we use: H*(s) = alpha * ((s*I - T) t)</p>
+<p>See also: <a class="reference internal" href="#aoi_lst_exp" title="aoi_lst_exp"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_exp()</span></code></a>, <a class="reference internal" href="#aoi_lst_erlang" title="aoi_lst_erlang"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_erlang()</span></code></a>, <a class="reference internal" href="#aoi_lst_det" title="aoi_lst_det"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_det()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lst_exp">
+<span class="sig-name descname"><span class="pre">aoi_lst_exp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lst_exp" title="Link to this definition"></a></dt>
+<dd><p>AOI_LST_EXP Laplace-Stieltjes transform for exponential distribution</p>
+<p>lst = aoi_lst_exp(mu)</p>
+<p>Returns a function handle for the LST of an exponential distribution
+with rate mu.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>mu</strong> (<em>double</em>) – Rate parameter (mean = 1/mu)</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>lst (function_handle)</em> – LST function &#64;(s) mu/(mu+s)</p>
+</dd>
+</dl>
+<p>The LST of Exp(mu) is: H*(s) = mu / (mu + s)</p>
+<p>See also: <a class="reference internal" href="#aoi_lst_erlang" title="aoi_lst_erlang"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_erlang()</span></code></a>, <a class="reference internal" href="#aoi_lst_det" title="aoi_lst_det"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_det()</span></code></a>, <a class="reference internal" href="#aoi_lst_ph" title="aoi_lst_ph"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_ph()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lst_erlang">
+<span class="sig-name descname"><span class="pre">aoi_lst_erlang</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lst_erlang" title="Link to this definition"></a></dt>
+<dd><p>AOI_LST_ERLANG Laplace-Stieltjes transform for Erlang distribution</p>
+<p>lst = aoi_lst_erlang(k, mu)</p>
+<p>Returns a function handle for the LST of an Erlang-k distribution
+with rate parameter mu.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>k</strong> (<em>integer</em>) – Shape parameter (number of phases)</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Rate parameter per phase (mean = k/mu)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>lst (function_handle)</em> – LST function &#64;(s) (mu/(mu+s))^k</p>
+</dd>
+</dl>
+<p>The LST of Erlang(k, mu) is: H*(s) = (mu / (mu + s))^k</p>
+<p>See also: <a class="reference internal" href="#aoi_lst_exp" title="aoi_lst_exp"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_exp()</span></code></a>, <a class="reference internal" href="#aoi_lst_det" title="aoi_lst_det"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_det()</span></code></a>, <a class="reference internal" href="#aoi_lst_ph" title="aoi_lst_ph"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_ph()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lst_det">
+<span class="sig-name descname"><span class="pre">aoi_lst_det</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lst_det" title="Link to this definition"></a></dt>
+<dd><p>AOI_LST_DET Laplace-Stieltjes transform for deterministic (constant) distribution</p>
+<p>lst = aoi_lst_det(d)</p>
+<p>Returns a function handle for the LST of a deterministic distribution
+with constant value d.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>d</strong> (<em>double</em>) – Constant value (must be positive)</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>lst (function_handle)</em> – LST function &#64;(s) exp(-s*d)</p>
+</dd>
+</dl>
+<p>The LST of a deterministic random variable X = d is: H*(s) = exp(-s*d)</p>
+<p>See also: <a class="reference internal" href="#aoi_lst_exp" title="aoi_lst_exp"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_exp()</span></code></a>, <a class="reference internal" href="#aoi_lst_erlang" title="aoi_lst_erlang"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_erlang()</span></code></a>, <a class="reference internal" href="#aoi_lst_ph" title="aoi_lst_ph"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_ph()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfss_mgi1">
+<span class="sig-name descname"><span class="pre">aoi_lcfss_mgi1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">H_lst</span></em>, <em class="sig-param"><span class="pre">E_H</span></em>, <em class="sig-param"><span class="pre">E_H2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfss_mgi1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSS_MGI1 Mean AoI for M/GI/1 non-preemptive LCFS-S queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfss_mgi1(lambda, H_lst, E_H, E_H2)</p>
+<p>Computes the Age of Information metrics for an M/GI/1 queue with
+non-preemptive Last-Come First-Served with Set-aside (LCFS-S) discipline.</p>
+<dl class="simple">
+<dt>In LCFS-S, when a new update arrives while the server is busy:</dt><dd><ul class="simple">
+<li><p>The new update waits in the queue</p></li>
+<li><p>When service completes, the most recent update in queue is served next</p></li>
+<li><p>Older updates stay in queue (“set aside”) and are still served later,
+although their delivery no longer reduces the age</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>H_lst</strong> (<em>function_handle</em>) – LST of service time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>E_H</strong> (<em>double</em>) – Mean service time (first moment)</p></li>
+<li><p><strong>E_H2</strong> (<em>double</em>) – Second moment of service time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<p>Formulas (Inoue et al., IEEE Trans. IT, 2019, Section 3.3, NP-LCFS (D),
+i.e. non-preemptive LCFS without discarding), with H*(s) the service LST:</p>
+<blockquote>
+<div><p>E[A]     = lambda*E[H^2]/2 + ((1-rho)^2/(rho*H*(lambda)) + 2)*E[H]     (eq. 70)
+E[Apeak] = E[H] + E[W] + 1/(lambda*(2 - rho - H*(lambda)))
+E[W]     = ((1 - H*(lambda))/lambda + H*’(lambda))/(2 - rho - H*(lambda))
+A*(s)    = eq. (66)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_lcfsd_mgi1" title="aoi_lcfsd_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfsd_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mgi1" title="aoi_lcfspr_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mgi1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfss_gim1">
+<span class="sig-name descname"><span class="pre">aoi_lcfss_gim1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y_lst</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">E_Y</span></em>, <em class="sig-param"><span class="pre">E_Y2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfss_gim1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSS_GIM1 Mean AoI for GI/M/1 non-preemptive LCFS-S queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfss_gim1(Y_lst, mu, E_Y, E_Y2)</p>
+<p>Computes the Age of Information metrics for a GI/M/1 queue with
+non-preemptive Last-Come First-Served with Set-aside (LCFS-S) discipline.</p>
+<dl class="simple">
+<dt>In LCFS-S, when a new update arrives while the server is busy:</dt><dd><ul class="simple">
+<li><p>The new update waits in the queue</p></li>
+<li><p>When service completes, the most recent update in queue is served next</p></li>
+<li><p>Older updates stay in queue (“set aside”) and are still served later,
+although their delivery no longer reduces the age</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Y_lst</strong> (<em>function_handle</em>) – LST of interarrival time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+<li><p><strong>E_Y</strong> (<em>double</em>) – Mean interarrival time (first moment)</p></li>
+<li><p><strong>E_Y2</strong> (<em>double</em>) – Second moment of interarrival time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<p>Formulas (Inoue et al., IEEE Trans. IT, 2019, Section 3.3, NP-LCFS (D),
+i.e. non-preemptive LCFS without discarding), with G*(s) the interarrival
+LST, rho = 1/(E_Y*mu) and gamma the root of G*(mu - mu*x) = x:</p>
+<blockquote>
+<div><p>E[A]     = 1/mu + E[G^2]/(2E[G]) + rho*(-G*’(mu - mu*gamma))      (eq. 71)
+E[Apeak] = P0*(E[G] + (1+G*(mu))/mu)</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>Pw*(1/mu + (E[G] + G*’(mu) + (gamma-G*(mu))/(gamma*mu))/(1-G*(mu))),</p></li>
+</ul>
+<p>P0 = (1-gamma)/(1-gamma*G*(mu)), Pw = 1-P0           (eqs. 100-103)</p>
+</div></blockquote>
+<p>A*(s)    = eq. (67)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_lcfsd_gim1" title="aoi_lcfsd_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfsd_gim1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_gim1" title="aoi_fcfs_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_gim1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_gim1" title="aoi_lcfspr_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_gim1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfspr_mm1">
+<span class="sig-name descname"><span class="pre">aoi_lcfspr_mm1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfspr_mm1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSPR_MM1 Mean, variance, and peak AoI for M/M/1 preemptive LCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_lcfspr_mm1(lambda, mu)</p>
+<p>Computes the Age of Information metrics for an M/M/1 queue with
+preemptive Last-Come First-Served (LCFS-PR) discipline.</p>
+<p>In LCFS-PR, when a new update arrives, it preempts the current update
+in service (if any). This ensures the freshest update is always served,
+leading to lower AoI than FCFS.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Section IV):</dt><dd><p>Mean AoI: E[A] = (1/mu) * (1 + 1/rho)
+Peak AoI: E[Apeak] = 1/(lambda+mu) + 1/lambda + 1/mu</p>
+</dd>
+</dl>
+<p>Note: LCFS-PR always achieves lower mean AoI than FCFS for M/M/1.</p>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mm1" title="aoi_fcfs_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mgi1" title="aoi_lcfspr_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mgi1()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">aoi_compare</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfspr_mgi1">
+<span class="sig-name descname"><span class="pre">aoi_lcfspr_mgi1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">H_lst</span></em>, <em class="sig-param"><span class="pre">E_H</span></em>, <em class="sig-param"><span class="pre">E_H2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfspr_mgi1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSPR_MGI1 Mean AoI and LST for M/GI/1 preemptive LCFS queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfspr_mgi1(lambda, H_lst, E_H, E_H2)</p>
+<p>Computes the Age of Information metrics for an M/GI/1 queue with
+preemptive Last-Come First-Served (LCFS-PR) discipline.</p>
+<p>In LCFS-PR, when a new update arrives, it preempts the current update
+in service (if any). This ensures the freshest update is always served.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>H_lst</strong> (<em>function_handle</em>) – LST of service time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>E_H</strong> (<em>double</em>) – Mean service time (first moment)</p></li>
+<li><p><strong>E_H2</strong> (<em>double</em>) – Second moment of service time (for reference)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Section IV):</dt><dd><p>Looking back from any instant, each earlier update is delivered iff its
+service ends before the next arrival, so the age is a geometric sum of
+Exp(lambda) gaps ending at the first delivered update:</p>
+<blockquote>
+<div><p>A*(s)    = lambda*H*(s+lambda) / (s + lambda*H*(s+lambda))
+E[A]     = 1/(lambda*H*(lambda))
+E[Apeak] = -H*(lambda)’/H*(lambda) + 1/(lambda*H*(lambda))</p>
+</div></blockquote>
+<p>Both reduce to 1/lambda + 1/mu and the Exp(lambda)*Exp(mu) product only
+when the service is exponential.</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mm1" title="aoi_lcfspr_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_gim1" title="aoi_lcfspr_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_gim1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfspr_md1">
+<span class="sig-name descname"><span class="pre">aoi_lcfspr_md1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfspr_md1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSPR_MD1 Mean, variance, and peak AoI for M/D/1 preemptive LCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_lcfspr_md1(lambda, d)</p>
+<p>Computes the Age of Information metrics for an M/D/1 queue with
+preemptive Last-Come First-Served (LCFS-PR) discipline.</p>
+<p>In LCFS-PR, when a new update arrives, it preempts the current update
+in service (if any). For M/D/1, an update is successful if no new
+arrivals occur during its deterministic service time d.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>d</strong> (<em>double</em>) – Deterministic service time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Section IV):</dt><dd><p>For preemptive LCFS with M/GI/1, A*(s) = f(s)/(s + f(s)) with
+f(s) = lambda*H*(s+lambda), so E[A] = 1/f(0), E[A^2] = 2*(1+f’(0))/f(0)^2.
+With H*(s) = exp(-s*d):</p>
+<blockquote>
+<div><p>E[A]   = exp(lambda*d)/lambda
+Var[A] = (exp(2*lambda*d) - 2*lambda*d*exp(lambda*d))/lambda^2</p>
+</div></blockquote>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_md1" title="aoi_fcfs_md1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_md1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mm1" title="aoi_lcfspr_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mgi1" title="aoi_lcfspr_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mgi1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfspr_gim1">
+<span class="sig-name descname"><span class="pre">aoi_lcfspr_gim1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y_lst</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">E_Y</span></em>, <em class="sig-param"><span class="pre">E_Y2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfspr_gim1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSPR_GIM1 Mean AoI and LST for GI/M/1 preemptive LCFS queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfspr_gim1(Y_lst, mu, E_Y, E_Y2)</p>
+<p>Computes the Age of Information metrics for a GI/M/1 queue with
+preemptive Last-Come First-Served (LCFS-PR) discipline.</p>
+<p>In LCFS-PR, when a new update arrives, it preempts the current update
+in service (if any). This ensures the freshest update is always served.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Y_lst</strong> (<em>function_handle</em>) – LST of interarrival time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+<li><p><strong>E_Y</strong> (<em>double</em>) – Mean interarrival time (first moment)</p></li>
+<li><p><strong>E_Y2</strong> (<em>double</em>) – Second moment of interarrival time (for reference)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Section IV):</dt><dd><p>With memoryless service the latest delivered update is the latest arrival
+before the last Exp(mu) service epoch, so the age is the backward
+recurrence time of the arrival process plus an independent Exp(mu):</p>
+<blockquote>
+<div><p>A*(s)    = (mu/(s+mu)) * lambda*(1 - Y*(s))/s
+E[A]     = lambda*E[Y^2]/2 + 1/mu
+E[Apeak] = E[S|success] + 1/(lambda*(1-Y*(mu)))</p>
+</div></blockquote>
+<p>Both reduce to E[Y] + 1/mu and Y*(s)*mu/(s+mu) only for Poisson arrivals.</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_gim1" title="aoi_fcfs_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_gim1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mm1" title="aoi_lcfspr_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mgi1" title="aoi_lcfspr_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mgi1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfspr_dm1">
+<span class="sig-name descname"><span class="pre">aoi_lcfspr_dm1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tau</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfspr_dm1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSPR_DM1 Mean, variance, and peak AoI for D/M/1 preemptive LCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_lcfspr_dm1(tau, mu)</p>
+<p>Computes the Age of Information metrics for a D/M/1 queue with
+preemptive Last-Come First-Served (LCFS-PR) discipline.</p>
+<p>In LCFS-PR, when a new update arrives, it preempts the current update
+in service (if any). For D/M/1, arrivals are deterministic (every tau
+time units) and service is exponential with rate mu.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>tau</strong> (<em>double</em>) – Deterministic interarrival time</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Section IV):</dt><dd><p>For preemptive LCFS with GI/M/1 the age is the backward recurrence time
+of the arrivals, uniform on (0,tau) here, plus an independent Exp(mu):</p>
+<blockquote>
+<div><p>E[A]   = tau/2 + 1/mu
+Var[A] = tau^2/12 + 1/mu^2</p>
+</div></blockquote>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_dm1" title="aoi_fcfs_dm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_dm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mm1" title="aoi_lcfspr_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mm1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_gim1" title="aoi_lcfspr_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_gim1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfsd_mgi1">
+<span class="sig-name descname"><span class="pre">aoi_lcfsd_mgi1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">H_lst</span></em>, <em class="sig-param"><span class="pre">E_H</span></em>, <em class="sig-param"><span class="pre">E_H2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfsd_mgi1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSD_MGI1 Mean AoI for M/GI/1 non-preemptive LCFS-D queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfsd_mgi1(lambda, H_lst, E_H, E_H2)</p>
+<p>Computes the Age of Information metrics for an M/GI/1 queue with
+non-preemptive Last-Come First-Served with Discarding (LCFS-D) discipline.</p>
+<dl class="simple">
+<dt>In LCFS-D, when a new update arrives while the server is busy:</dt><dd><ul class="simple">
+<li><p>If there’s an update waiting in queue, it is discarded</p></li>
+<li><p>The new update takes its place in the queue</p></li>
+<li><p>When service completes, the waiting update (if any) is served</p></li>
+</ul>
+</dd>
+</dl>
+<p>This is also known as M/GI/1/2* (buffer size 2 with replacement).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>H_lst</strong> (<em>function_handle</em>) – LST of service time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>E_H</strong> (<em>double</em>) – Mean service time (first moment)</p></li>
+<li><p><strong>E_H2</strong> (<em>double</em>) – Second moment of service time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<p>Formulas (Inoue et al., IEEE Trans. IT, 2019, Section 3.3, NP-LCFS (C)),
+with H*(s) the service LST:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>E[A]     = (lambda*E[H^2]/2 + H*(lambda)/lambda - H*’(lambda))/(rho + H*(lambda))</dt><dd><ul class="simple">
+<li><p>(1 - H*(lambda))/lambda + H*’(lambda) + E[H]          (eq. 68)</p></li>
+</ul>
+</dd>
+</dl>
+<p>E[Apeak] = 1/lambda + H*’(lambda) + 2*E[H]
+A*(s)    = eq. (64)</p>
+</div></blockquote>
+<p>Discarding keeps the system stable for every rho, so rho &gt;= 1 is accepted.</p>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_lcfss_mgi1" title="aoi_lcfss_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfss_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_mgi1" title="aoi_lcfspr_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mgi1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_lcfsd_gim1">
+<span class="sig-name descname"><span class="pre">aoi_lcfsd_gim1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y_lst</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">E_Y</span></em>, <em class="sig-param"><span class="pre">E_Y2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_lcfsd_gim1" title="Link to this definition"></a></dt>
+<dd><p>AOI_LCFSD_GIM1 Mean AoI for GI/M/1 non-preemptive LCFS-D queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_lcfsd_gim1(Y_lst, mu, E_Y, E_Y2)</p>
+<p>Computes the Age of Information metrics for a GI/M/1 queue with
+non-preemptive Last-Come First-Served with Discarding (LCFS-D) discipline.</p>
+<dl class="simple">
+<dt>In LCFS-D, when a new update arrives while the server is busy:</dt><dd><ul class="simple">
+<li><p>If there’s an update waiting in queue, it is discarded</p></li>
+<li><p>The new update takes its place in the queue</p></li>
+<li><p>When service completes, the waiting update (if any) is served</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Y_lst</strong> (<em>function_handle</em>) – LST of interarrival time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+<li><p><strong>E_Y</strong> (<em>double</em>) – Mean interarrival time (first moment)</p></li>
+<li><p><strong>E_Y2</strong> (<em>double</em>) – Second moment of interarrival time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<p>Formulas (Inoue et al., IEEE Trans. IT, 2019, Section 3.3, NP-LCFS (C)),
+with G*(s) the interarrival LST and rho = 1/(E_Y*mu):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>E[A]     = 1/mu + E[G^2]/(2E[G])</dt><dd><ul class="simple">
+<li><p>rho*(-G*’(mu) + mu*G*(mu)*G*’’(mu)/(1 + mu*G*’(mu)))   (eq. 69)</p></li>
+</ul>
+</dd>
+<dt>E[Apeak] = P0*(E[G] + (1+G*(mu))/mu) + Pw*(E[G]/(1-G*(mu)) + 1/mu),</dt><dd><p>P0 = q/(q+G*(mu)), Pw = 1-P0, q = 1 + mu*G*’(mu)/(1-G*(mu)) (eq. 91)</p>
+</dd>
+</dl>
+<p>A*(s)    = eq. (65)</p>
+</div></blockquote>
+<p>Discarding keeps the system stable for every rho, so rho &gt;= 1 is accepted.</p>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_lcfss_gim1" title="aoi_lcfss_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfss_gim1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_gim1" title="aoi_fcfs_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_gim1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_gim1" title="aoi_lcfspr_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_gim1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_is_aoi">
+<span class="sig-name descname"><span class="pre">aoi_is_aoi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_is_aoi" title="Link to this definition"></a></dt>
+<dd><p>AOI_IS_AOI Check if network is a valid AoI topology for aoi-fluid analysis</p>
+<p>[isAoI, aoiInfo] = AOI_IS_AOI(sn)</p>
+<p>Validates that the network structure is suitable for Age of Information
+analysis using the aoi-fluid MFQ solvers.</p>
+<p>Requirements:
+- Single open class
+- Single-queue open system: Source -&gt; Queue -&gt; Sink
+- Queue capacity = 1 (bufferless) or 2 (single-buffer)
+- Single server (nservers = 1)
+- Scheduling: FCFS, LCFS, or LCFSPR
+- For capacity=2: arrivals must be exponential (Poisson)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>sn</strong> (<em>struct</em>) – Network structure from Network.getStruct()</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><p><em>isAoI (logical)</em> – True if topology is valid for AoI analysis
+aoiInfo (struct): Contains topology information:</p>
+<blockquote>
+<div><p>.sourceIdx, .queueIdx, .sinkIdx: Node indices
+.sourceStation, .queueStation: Station indices
+.capacity: Queue capacity (1 or 2)
+.schedStrategy: Scheduling strategy
+.systemType: ‘bufferless’ or ‘singlebuffer’
+.errorMsg: Error message if not valid</p>
+</div></blockquote>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_fcfs_mm1">
+<span class="sig-name descname"><span class="pre">aoi_fcfs_mm1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_fcfs_mm1" title="Link to this definition"></a></dt>
+<dd><p>AOI_FCFS_MM1 Mean, variance, and peak AoI for M/M/1 FCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_fcfs_mm1(lambda, mu)</p>
+<p>Computes the Age of Information metrics for an M/M/1 queue with
+First-Come First-Served (FCFS) discipline.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019):</dt><dd><p>Mean AoI: E[A] = (1/mu) * (1 + 1/rho + rho^2/(1-rho))
+Peak AoI: E[Apeak] = (1/mu) * (1 + 1/rho + rho/(1-rho))</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_lcfspr_mm1" title="aoi_lcfspr_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_mm1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">aoi_optimal_rate</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_fcfs_mgi1">
+<span class="sig-name descname"><span class="pre">aoi_fcfs_mgi1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">H_lst</span></em>, <em class="sig-param"><span class="pre">E_H</span></em>, <em class="sig-param"><span class="pre">E_H2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_fcfs_mgi1" title="Link to this definition"></a></dt>
+<dd><p>AOI_FCFS_MGI1 Mean AoI and LST for M/GI/1 FCFS queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_fcfs_mgi1(lambda, H_lst, E_H, E_H2)</p>
+<p>Computes the Age of Information metrics for an M/GI/1 queue with
+First-Come First-Served (FCFS) discipline.</p>
+<p>M/GI/1: Poisson arrivals with rate lambda, general independent service.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>H_lst</strong> (<em>function_handle</em>) – LST of service time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>E_H</strong> (<em>double</em>) – Mean service time (first moment)</p></li>
+<li><p><strong>E_H2</strong> (<em>double</em>) – Second moment of service time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Theorem 2):</dt><dd><p>LST of AoI: A*(s) = (lambda * H*(s)) / (s + lambda - lambda*H*(s)) * W*(s)
+where W*(s) is the LST of waiting time (Pollaczek-Khinchine).</p>
+<p>Mean AoI (Proposition 1):
+E[A] = E[H] + E[T] + (1-2*rho)/lambda - d/ds T*(s)|_{s=lambda}  (exact)</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mm1" title="aoi_fcfs_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mm1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_gim1" title="aoi_fcfs_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_gim1()</span></code></a>, <a class="reference internal" href="#aoi_lst_exp" title="aoi_lst_exp"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_exp()</span></code></a>, <a class="reference internal" href="#aoi_lst_erlang" title="aoi_lst_erlang"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lst_erlang()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_fcfs_md1">
+<span class="sig-name descname"><span class="pre">aoi_fcfs_md1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_fcfs_md1" title="Link to this definition"></a></dt>
+<dd><p>AOI_FCFS_MD1 Mean, variance, and peak AoI for M/D/1 FCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_fcfs_md1(lambda, d)</p>
+<p>Computes the Age of Information metrics for an M/D/1 queue with
+First-Come First-Served (FCFS) discipline.</p>
+<p>M/D/1: Poisson arrivals with rate lambda, deterministic service time d.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> (<em>double</em>) – Arrival rate (Poisson arrivals)</p></li>
+<li><p><strong>d</strong> (<em>double</em>) – Deterministic service time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019):</dt><dd><p>Uses M/GI/1 FCFS results with deterministic service.
+For M/D/1:</p>
+<blockquote>
+<div><p>E[H] = d, E[H^2] = d^2 (deterministic)
+rho = lambda * d
+E[W] = lambda * d^2 / (2*(1-rho))  (Pollaczek-Khinchine)
+E[T] = E[W] + d
+E[A] = d*(1/2 + 1/(2*(1-rho)) + ((1-rho)/rho)*exp(rho))  (exact)</p>
+</div></blockquote>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mm1" title="aoi_fcfs_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mm1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_md1" title="aoi_lcfspr_md1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_md1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_fcfs_gim1">
+<span class="sig-name descname"><span class="pre">aoi_fcfs_gim1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y_lst</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">E_Y</span></em>, <em class="sig-param"><span class="pre">E_Y2</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_fcfs_gim1" title="Link to this definition"></a></dt>
+<dd><p>AOI_FCFS_GIM1 Mean AoI and LST for GI/M/1 FCFS queue</p>
+<p>[meanAoI, lstAoI, peakAoI] = aoi_fcfs_gim1(Y_lst, mu, E_Y, E_Y2)</p>
+<p>Computes the Age of Information metrics for a GI/M/1 queue with
+First-Come First-Served (FCFS) discipline.</p>
+<p>GI/M/1: General independent arrivals, exponential service with rate mu.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>Y_lst</strong> (<em>function_handle</em>) – LST of interarrival time, &#64;(s) -&gt; complex</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+<li><p><strong>E_Y</strong> (<em>double</em>) – Mean interarrival time (first moment)</p></li>
+<li><p><strong>E_Y2</strong> (<em>double</em>) – Second moment of interarrival time</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+lstAoI (function_handle): LST of AoI distribution
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019, Theorem 3):</dt><dd><dl class="simple">
+<dt>The key parameter sigma is the unique root in (0,1) of:</dt><dd><p>Y*(mu - mu*sigma) = sigma</p>
+</dd>
+</dl>
+<p>LST of AoI: A*(s) = (mu*sigma_s) / (s + mu - mu*sigma_s) * D*(s)
+where sigma_s solves Y*(s + mu - mu*sigma_s) = sigma_s
+and D*(s) is the LST of system delay.</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mm1" title="aoi_fcfs_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mm1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_mgi1" title="aoi_fcfs_mgi1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mgi1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_dm1" title="aoi_fcfs_dm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_dm1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_fcfs_dm1">
+<span class="sig-name descname"><span class="pre">aoi_fcfs_dm1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">tau</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_fcfs_dm1" title="Link to this definition"></a></dt>
+<dd><p>AOI_FCFS_DM1 Mean, variance, and peak AoI for D/M/1 FCFS queue</p>
+<p>[meanAoI, varAoI, peakAoI] = aoi_fcfs_dm1(tau, mu)</p>
+<p>Computes the Age of Information metrics for a D/M/1 queue with
+First-Come First-Served (FCFS) discipline.</p>
+<dl class="simple">
+<dt>D/M/1: Deterministic arrivals with interarrival time tau (rate 1/tau),</dt><dd><p>exponential service with rate mu.</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>tau</strong> (<em>double</em>) – Deterministic interarrival time</p></li>
+<li><p><strong>mu</strong> (<em>double</em>) – Service rate (exponential service)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>meanAoI (double)</em> – Mean (average) Age of Information
+varAoI (double): Variance of Age of Information
+peakAoI (double): Mean Peak Age of Information</p>
+</dd>
+</dl>
+<dl>
+<dt>Formulas (from Inoue et al., IEEE Trans. IT, 2019):</dt><dd><p>Uses GI/M/1 FCFS results with deterministic arrivals.
+For D/M/1, the key parameter is sigma, the root of:</p>
+<blockquote>
+<div><p>sigma = exp(-mu*tau*(1-sigma))</p>
+</div></blockquote>
+<p>which gives the probability an arriving customer finds system non-empty.</p>
+</dd>
+<dt>Reference:</dt><dd><p>Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, “A General Formula for
+the Stationary Distribution of the Age of Information and Its
+Application to Single-Server Queues,” IEEE Trans. Information Theory,
+vol. 65, no. 12, pp. 8305-8324, 2019.</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_fcfs_mm1" title="aoi_fcfs_mm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_mm1()</span></code></a>, <a class="reference internal" href="#aoi_fcfs_gim1" title="aoi_fcfs_gim1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_fcfs_gim1()</span></code></a>, <a class="reference internal" href="#aoi_lcfspr_dm1" title="aoi_lcfspr_dm1"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_lcfspr_dm1()</span></code></a></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_dist2ph">
+<span class="sig-name descname"><span class="pre">aoi_dist2ph</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">proc</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_dist2ph" title="Link to this definition"></a></dt>
+<dd><p>AOI_DIST2PH Convert LINE process representation to PH format for aoi-fluid</p>
+<p>[alpha, T] = AOI_DIST2PH(proc)</p>
+<p>Converts LINE’s {D0, D1} MAP representation to (alpha, T) PH format
+where alpha is the initial probability vector and T is the sub-generator matrix.</p>
+<dl class="simple">
+<dt>In PH representation:</dt><dd><ul class="simple">
+<li><p>alpha: Row vector of initial probabilities (sums to 1)</p></li>
+<li><p>T: Sub-generator matrix (negative diagonal, non-negative off-diagonal)</p></li>
+<li><p>Absorption rates: -T * ones(n,1)</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>proc</strong> (<em>cell</em>) – LINE process representation {D0, D1} where:
+D0: Sub-generator matrix (like T in PH)
+D1: Completion/transition matrix</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>alpha</em> – Initial probability row vector
+T: Sub-generator matrix</p>
+</dd>
+</dl>
+<p>See also: <a class="reference internal" href="#aoi_extract_params" title="aoi_extract_params"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">aoi_extract_params()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">solveBufferless</span></code>, <code class="docutils literal notranslate"><span class="pre">solveSingleBuffer</span></code></p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="aoi_extract_params">
+<span class="sig-name descname"><span class="pre">aoi_extract_params</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">aoiInfo</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#aoi_extract_params" title="Link to this definition"></a></dt>
+<dd><p>AOI_EXTRACT_PARAMS Extract parameters from LINE network for aoi-fluid solvers</p>
+<p>[aoiParams, aoiInfo] = AOI_EXTRACT_PARAMS(sn, aoiInfo, options)</p>
+<p>Maps LINE model representation to aoi-fluid function inputs:
+- For bufferless (capacity=1): extract (tau, T, sigma, S, p)
+- For single-buffer (capacity=2): extract (lambda, sigma, S, r)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn</strong> (<em>struct</em>) – Network structure from Network.getStruct()</p></li>
+<li><p><strong>aoiInfo</strong> (<em>struct</em>) – Topology information from aoi_is_aoi()</p></li>
+<li><p><strong>options</strong> (<em>struct</em>) – Solver options, may contain:
+- config.aoi_preemption: Override preemption probability (0-1)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><p><em>aoiParams (struct)</em> –</p>
+<dl class="simple">
+<dt>Parameters for aoi-fluid solver:</dt><dd><dl class="simple">
+<dt>For bufferless:</dt><dd><p>.tau: Arrival initial probability vector
+.T: Arrival sub-generator matrix
+.sigma: Service initial probability vector
+.S: Service sub-generator matrix
+.p: Preemption probability (0=FCFS, 1=preemptive)</p>
+</dd>
+<dt>For single-buffer:</dt><dd><p>.lambda: Arrival rate (Poisson)
+.sigma: Service initial probability vector
+.S: Service sub-generator matrix
+.r: Replacement probability (0=FCFS, 1=replacement)</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>aoiInfo (struct): Updated with extracted parameters</p>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.workflow.html" class="btn btn-neutral float-left" title="lang.workflow" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.cache.html" class="btn btn-neutral float-right" title="api.cache" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

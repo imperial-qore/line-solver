@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=UA-128388377-1"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'UA-128388377-1');
+</script>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Index of all solution methods" />
+	<meta name="keywords" content="LINE solver, algorithms, methods, index" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Algorithms - LINE Solver Documentation</title>
+	<style>
+		#algorithm-index td:nth-child(1) {
+			width: 7%;
+			white-space: nowrap;
+			font-size: 1em;
+			font-weight: 600;
+		}
+		#algorithm-index tbody th {
+			width: 20%;
+		}
+		#algorithm-index td:nth-child(4) {
+			width: 6%;
+			white-space: nowrap;
+		}
+		#algorithm-index td:nth-child(5) {
+			width: 5%;
+			white-space: nowrap;
+		}
+		.algo-filter {
+			margin: 20px 0 10px 0;
+		}
+		.algo-filter input[type="text"] {
+			padding: 7px 10px;
+			border: 1px solid #ccc;
+			border-radius: 4px;
+			font-size: 0.95em;
+			width: 260px;
+		}
+		.algo-filter select {
+			padding: 7px 10px;
+			border: 1px solid #ccc;
+			border-radius: 4px;
+			font-size: 0.95em;
+			margin-left: 8px;
+		}
+		.algo-count {
+			color: #666;
+			font-size: 0.9em;
+			margin-left: 10px;
+		}
+	</style>
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			// Handle expandable menu items
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			var originalRows = $('#algorithm-index tbody tr').get();
+
+			// Filter the index by free text and by solver
+			function applyFilter(){
+				var needle = $.trim($('#algo-search').val()).toLowerCase();
+				var solver = $('#algo-solver').val();
+				var shown = 0;
+				var rows = originalRows.slice(0);
+				if (solver !== '') {
+					rows.sort(function(a, b){
+						var aSelected = $(a).data('solver') === solver;
+						var bSelected = $(b).data('solver') === solver;
+						if (aSelected && bSelected) {
+							var aMethod = $(a).children('th').first().find('code').first().text().toLowerCase();
+							var bMethod = $(b).children('th').first().find('code').first().text().toLowerCase();
+							return aMethod.localeCompare(bMethod);
+						}
+						if (aSelected) { return -1; }
+						if (bSelected) { return 1; }
+						return originalRows.indexOf(a) - originalRows.indexOf(b);
+					});
+				}
+				$.each(rows, function(_, row){
+					$('#algorithm-index tbody').append(row);
+				});
+				$('#algorithm-index tbody tr').each(function(){
+					var row = $(this);
+					var okSolver = (solver === '' || row.data('solver') === solver);
+					var okText = (needle === '' || row.text().toLowerCase().indexOf(needle) !== -1);
+					if (okSolver && okText) { row.show(); shown++; } else { row.hide(); }
+				});
+				$('#algo-count').text(shown + ' of ' + TOTAL + ' methods shown');
+			}
+			var TOTAL = $('#algorithm-index tbody tr').length;
+			$('#algo-search').on('input', applyFilter);
+			$('#algo-solver').on('change', applyFilter);
+			applyFilter();
+		});
+	</script>
+</head>
+
+<body>
+
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li class="active"><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<h2>Algorithms</h2>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">A table listing every solution method offered in LINE. A method can be selected by calling the relevant solver option, e.g. as <code>SolverMVA(model, method='bs')</code> in Python. Each algorithm is listed once under its canonical name: aliases, and <code>default</code> methods that only dispatch to a listed algorithm, are omitted. The <em>Since</em> column gives the LINE release in which the method first became available, under its current name or an earlier one, with 3.0.11 denoting the current release.</p>
+	</div>
+
+	<div class="solver-section" id="index">
+	<div class="algo-filter">
+		<input type="text" id="algo-search" placeholder="Filter by name or description" />
+		<select id="algo-solver">
+		<option value="">All solvers</option>
+		<option value="AG">AG</option>
+		<option value="AUTO">AUTO</option>
+		<option value="BA">BA</option>
+		<option value="CTMC">CTMC</option>
+		<option value="ENV">ENV</option>
+		<option value="FLD">FLD</option>
+		<option value="JMT">JMT</option>
+		<option value="LDES">LDES</option>
+		<option value="LN">LN</option>
+		<option value="LQNS">LQNS</option>
+		<option value="MAM">MAM</option>
+		<option value="MVA">MVA</option>
+		<option value="NC">NC</option>
+		<option value="SSA">SSA</option>
+		<option value="UQ">UQ</option>
+		</select>
+		<span class="algo-count" id="algo-count"></span>
+	</div>
+
+	<table class="algorithm-table solver-reference" id="algorithm-index">
+	<caption>All solution methods, by solver</caption>
+	<thead><tr><th scope="col">Solver</th><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th><th scope="col">Since</th></tr></thead>
+	<tbody>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>inap</code></th><td>INAP fixed point for cooperating processes; exact when the RCAT product-form conditions hold.</td><td><a class="ref-link" href="bibliography.html#ref-MarinB09">[83]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>inaprc</code></th><td>The INAP solution with the reversed rate estimated by rate conservation instead (as used in the AutoCAT method).</td><td><a class="ref-link" href="bibliography.html#ref-CasH13">[23]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>inapinf</code></th><td>INAP fixed point based on matrix-geometric decomposition of the cooperating processes on the infinite state space.</td><td><a class="ref-link" href="bibliography.html#ref-MarinRB12">[84]</a>, <a class="ref-link" href="bibliography.html#ref-Neu81">[94]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>ctmc</code></th><td>Exact stationary solution of the labelled CTMC a finite LAL Composition compiles to.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>rcat</code></th><td>RCAT product form of a finite LAL Composition, verified in exact rational arithmetic; refused when the certificate fails.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>meanfield</code></th><td>Independent agent marginals of a finite LAL Composition, with each event rate averaged over the other participants.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="AG"><td><a href="solver-ag.html">AG</a></td><th scope="row"><code>grouped</code></th><td>Exact joint chain within each agent group of a finite LAL Composition, with mean-field coupling across the groups.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>auto</code>, <code>auto.upper</code>, <code>auto.lower</code></th><td>Evaluate every feasible noniterative bound and keep the tightest side; a family that rejects the model is skipped.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>aba.upper</code>, <code>aba.lower</code></th><td>Asymptotic Bounds Analysis: X &lt;= min(1/Dmax, N/(Z+sum D)) and its pessimistic counterpart.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a>, <a class="ref-link" href="bibliography.html#ref-MunW74">[92]</a>, <a class="ref-link" href="bibliography.html#ref-DenB78">[41]</a></td><td>2.0.3</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>bjb.upper</code>, <code>bjb.lower</code></th><td>Balanced Job Bounds: the ABA bracket refined by substituting the mean and maximum demand into the residence time.</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a>, <a class="ref-link" href="bibliography.html#ref-ZahSEG82">[123]</a></td><td>2.0.3</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>pb.upper</code>, <code>pb.lower</code></th><td>Proportional bounds: the same bracket with the power-mean demands D^2/sum(D) and D^N/sum(D^(N-1)).</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a>, <a class="ref-link" href="bibliography.html#ref-HsiL87">[64]</a></td><td>2.0.3</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>gb.upper</code>, <code>gb.lower</code></th><td>Geometric Bounds of Casale-Muntz-Serazzi: geometric-sum bounds on cycle time and throughput, and the matching queue-length bound.</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a></td><td>2.0.3</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>sb.upper</code>, <code>sb.lower</code></th><td>Harel simple closed-network throughput bound, both sides; no delay station.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td><td>2.0.17</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>harel.upper</code></th><td>Upper throughput bound extrapolated from the exact throughput at population n &lt;= 7.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>harel.lower</code></th><td>Lower throughput bound from the first and N-th power sums of the relative utilizations.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>kriz.upper</code>, <code>kriz.lower</code></th><td>Kriz throughput bounds for closed single-class networks with a delay: the upper side is the smallest of the bottleneck, square-root and exponentiation bounds, the lower side the square-root bound; <code>options.level &gt;= 1</code> adds the balanced bounds of Thm 3.2 to both.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>ibjb.upper</code>, <code>ibjb.lower</code></th><td>Dallery improved balanced job bounds: the tight upper BJB capped by the bottleneck, and the matching lower BJB.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>ldsy.upper</code>, <code>ldsy.lower</code></th><td>Shanthikumar-Yao throughput bounds for queue-dependent service rates; single class, admitting load-dependent, multiserver and delay stations.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>mw.upper</code></th><td>Majumdar-Woodside robust (worst-case) throughput bound, discipline-insensitive, NBUE service; the only closed family encompassing HOL and the preemptive-priority disciplines.</td><td><a class="ref-link" href="bibliography.html#ref-MajW98">[80]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>mw.lower</code></th><td>The matching robust throughput guarantee, lower side.</td><td><a class="ref-link" href="bibliography.html#ref-MajW98">[80]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>pbh.upper</code>, <code>pbh.lower</code></th><td>PBH: the Eager-Sevcik hierarchy initialized from the PB bound.</td><td><a class="ref-link" href="bibliography.html#ref-EagS83">[48]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>bjbh.upper</code>, <code>bjbh.lower</code></th><td>BJBH: the Eager-Sevcik hierarchy initialized from the BJB bound.</td><td><a class="ref-link" href="bibliography.html#ref-EagS83">[48]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>cbh.upper</code>, <code>cbh.lower</code></th><td>Convolutional Bound Hierarchy: one column of the Buzen g-array filled with BJB estimates, the remaining stations convolved exactly.</td><td><a class="ref-link" href="bibliography.html#ref-DowEGS84">[46]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>ssd.upper</code>, <code>ssd.lower</code></th><td>Dallery-Suri server-station disaggregation bound with the think-time correction; the classical family that accepts multiserver stations.</td><td><a class="ref-link" href="bibliography.html#ref-DalS86">[38]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>sib.upper</code>, <code>sib.lower</code></th><td>Srinivasan Successively Improving Bounds on cycle time and throughput; zero think time only.</td><td><a class="ref-link" href="bibliography.html#ref-Sri85">[111]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>cub.upper</code></th><td>Kerola composite multiclass upper bound on per-class throughput.</td><td><a class="ref-link" href="bibliography.html#ref-Kerola86">[69]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>mbjb.lower</code></th><td>The multiclass Balanced Job Bound that seeds <code>cub.upper</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Kerola86">[69]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>looping.upper</code>, <code>looping.lower</code></th><td>Eager multiclass looping bound.</td><td><a class="ref-link" href="bibliography.html#ref-Eag84">[47]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>scb.upper</code></th><td>Demand-free upper bound on multiclass throughput, capped by U &lt;= 1; brackets the multiclass system the single-class model aggregates.</td><td><a class="ref-link" href="bibliography.html#ref-DowCKT92">[45]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>scb.lower</code></th><td>Exact single-class throughput as a lower bound on the multiclass throughput, with the single-class utilizations as lower bounds.</td><td><a class="ref-link" href="bibliography.html#ref-DowCKT92">[45]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>ldac.lower</code></th><td>Anselmi-Cremonesi lower throughput bound for closed single-class BCMP networks via the asymptotic closed-open equivalence.</td><td><a class="ref-link" href="bibliography.html#ref-AnsC08">[4]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>bpt.lower</code></th><td>Bertsimas-Paschalidis-Tsitsiklis first-order LP relaxation of the achievable region; open networks.</td><td><a class="ref-link" href="bibliography.html#ref-BerPT94">[14]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>bgt.upper</code></th><td>Piecewise-linear Lyapunov function whose linear program certifies stability and bounds the mean queue lengths under any work-conserving policy; open networks.</td><td><a class="ref-link" href="bibliography.html#ref-BerGT01">[13]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>snc.upper</code></th><td>Stochastic network calculus: MGF arrival and service envelopes propagated hop by hop over a feedforward open network.</td><td><a class="ref-link" href="bibliography.html#ref-FidR15">[50]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>lr</code>, <code>lr.upper</code>, <code>lr.lower</code></th><td>LP-based Linear Reduction bound, one LP per station; not an alias of <code>qrf.mmi.linear</code>.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.mmi</code></th><td>Quadratic reduction on the closed MAP queueing chain, mutual-information objective, nonlinear no-blocking reduction.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.mem</code></th><td>The same reduction with the maximum-entropy objective.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.bethe</code></th><td>Tree-reweighted (Bethe) free entropy over the same no-blocking polytope; the only convex QRF objective, so the answer is start-point independent.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a>, <a class="ref-link" href="bibliography.html#ref-WaiJW05">[117]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.mmi.ld</code></th><td>MMI quadratic reduction with the load-dependent alpha matrix, which is what lets it serve delay, multiserver and load-dependent stations.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.mmi.linear</code></th><td>The same load-dependent envelope with explicit equality constraints in place of the nonlinear reduction.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.bas</code></th><td>LP quadratic reduction over the Blocking-After-Service polytope; may derive the blocking tables from station capacities.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.bas.mmi</code></th><td>MMI objective over that blocking polytope; concave there, so each codebase settles on the vertex its own solver reaches.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.bas.mem</code></th><td>Maximum-entropy objective over the blocking polytope.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.bas.bethe</code></th><td>Tree-reweighted (Bethe) free entropy over the blocking polytope, the start-point-independent blocking answer.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a>, <a class="ref-link" href="bibliography.html#ref-WaiJW05">[117]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>qrf.rsrd</code></th><td>LP quadratic reduction under repetitive-service random-destination blocking.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td><td>3.0.4</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>mapamva.upper</code>, <code>mapamva.lower</code></th><td>MAP-AMVA LP bound for a closed network with MAP/MMPP2 service at one FCFS station; reads the correlation, not the mean alone.</td><td><a class="ref-link" href="bibliography.html#ref-CasSmi09">[27]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>spnlp2.upper</code>, <code>spnlp2.lower</code></th><td>Moment-relaxation LP for a stochastic Petri net: the uniformized evolution equation for the first two moments plus invariants, state equation and Chernoff enabling bounds. Phase-type firings are expanded into their phases and multi-server modes into single-server copies.</td><td><a class="ref-link" href="bibliography.html#ref-Liu98">[79]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="BA"><td><a href="solver-ba.html">BA</a></td><th scope="row"><code>spnlp1.upper</code>, <code>spnlp1.lower</code></th><td>Variant dropping the second-moment, covariance and Little law constraints.</td><td><a class="ref-link" href="bibliography.html#ref-Liu98">[79]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="CTMC"><td><a href="solver-ctmc.html">CTMC</a></td><th scope="row"><code>exact</code></th><td>Generate the explicit state space and solve the global balance equations of the full generator; the default.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="CTMC"><td><a href="solver-ctmc.html">CTMC</a></td><th scope="row"><code>mdd</code></th><td>Hold the reachable set in a multivalued decision diagram and solve K coupled level-CTMCs instead of the full generator; exact on product-form models, approximate otherwise.</td><td><a class="ref-link" href="bibliography.html#ref-MinC99">[89]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="LDES"><td><a href="solver-ldes.html">LDES</a></td><th scope="row"><code>default</code></th><td>One simulation run of the LDES engine (native <code>common/ldes</code>, falling back to <code>common/ldes.jar</code>).</td><td>-</td><td>3.0.4</td></tr>
+	<tr data-solver="LDES"><td><a href="solver-ldes.html">LDES</a></td><th scope="row"><code>para</code>, <code>parallel</code></th><td>Independent replications of the same run, averaged (<code>config.replications</code>, else 8); not a second engine.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>matrix</code></th><td>First-order mean-field ODE built from the linear generator, with the hard min() capacity term.</td><td><a class="ref-link" href="bibliography.html#ref-PerC17">[95]</a>, <a class="ref-link" href="bibliography.html#ref-RuuskanenBAC21">[107]</a></td><td>2.0.21</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>pnorm</code></th><td>The matrix drift with the hard min replaced by a p-norm smoothing (<code>config.pstar</code>, default 20).</td><td><a class="ref-link" href="bibliography.html#ref-RuuskanenBAC21">[107]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>softmin</code></th><td>The state-dependent drift with min() replaced by a Boltzmann softmin of parameter alpha (<code>config.alpha</code>, default 20).</td><td>-</td><td>2.0.24</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>statedep</code></th><td>Drift built in closed form from the phase-type parameters, allowing rates that are general functions of the state.</td><td><a class="ref-link" href="bibliography.html#ref-PerC17">[95]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>closing</code></th><td>Closing-method fluid iteration, the source of open classes is replaced by a saturated queue.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.21</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>minnormal</code></th><td>Min-normal moment closure: E[min(X,c)] evaluated for jointly normal populations, so mean and covariance are integrated together.</td><td><a class="ref-link" href="bibliography.html#ref-GuentherSB13">[58]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>refined</code></th><td>Model-aware alias: <code>ddpp</code> on a model without a Cache node, the cache-network refined mean-field decomposition (<code>rmf</code>) on one; the result is labelled with the method that answers.</td><td><a class="ref-link" href="bibliography.html#ref-GastH16">[53]</a>, <a class="ref-link" href="bibliography.html#ref-GastVH17">[54]</a>, <a class="ref-link" href="bibliography.html#ref-AllmeierG22">[2]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>rmf</code></th><td>Refined mean-field decomposition of a cache network, which the <code>refined</code> alias resolves to on a model with a Cache node.</td><td><a class="ref-link" href="bibliography.html#ref-GastH16">[53]</a>, <a class="ref-link" href="bibliography.html#ref-GastVH17">[54]</a>, <a class="ref-link" href="bibliography.html#ref-AllmeierG22">[2]</a></td><td>3.0.5</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>mnrefined</code></th><td>The min-normal closure plus the Gast-van Houdt O(1/N) correction taken about the mean-field fixed point (named <code>refined</code> before 3.0.10).</td><td><a class="ref-link" href="bibliography.html#ref-GuentherSB13">[58]</a>, <a class="ref-link" href="bibliography.html#ref-GastVH17">[54]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>ddpp</code></th><td>Refined mean-field approximation of a closed density-dependent population process: the O(1/N) correction of the steady-state matrix fluid fixed point from the drift Jacobian, its Hessian and the stationary jump-noise covariance; INF, PS and FCFS stations with renewal phase-type service.</td><td><a class="ref-link" href="bibliography.html#ref-GastVH17">[54]</a>, <a class="ref-link" href="bibliography.html#ref-AllmeierG22">[2]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>dae</code></th><td>Differential-algebraic system of equations; the main method for finite capacity regions and Petri nets.</td><td><a class="ref-link" href="bibliography.html#ref-GuentherSB13">[58]</a>, <a class="ref-link" href="bibliography.html#ref-HairerW96">[59]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>tbi</code></th><td>Trajectory-based iteration: the stations are partitioned into cells and the IVP of each cell is solved with the others frozen (waveform relaxation) until the trajectories agree.</td><td><a class="ref-link" href="bibliography.html#ref-SheldonTC">[110]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>diffusion</code></th><td>Euler-Maruyama on the flow drift, reflected at zero and projected back onto each class population; stochastic, closed multiclass only.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>kp</code></th><td>Diffusion limits for time-varying queueing networks of MAPt/Pht/∞ stations.</td><td><a class="ref-link" href="bibliography.html#ref-ko.pend17">[72]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>mfq</code></th><td>Markovian fluid-queue analyzer using BuTools for a Source-Queue-Sink shape, including the fluid priority queue; falls back to <code>matrix</code> off that shape.</td><td><a class="ref-link" href="bibliography.html#ref-HorT14">[62]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>mtginf</code></th><td>Exact Poisson law of the time-varying infinite-server queue: the mean E[lambda(t-Se)] and its time lag.</td><td><a class="ref-link" href="bibliography.html#ref-EicMW93">[49]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>mol</code></th><td>Modified offered load: the infinite-server offered load fed into the stationary Erlang formula, which carries the time lag.</td><td><a class="ref-link" href="bibliography.html#ref-MasW94">[85]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>ggisgi</code></th><td>Deterministic fluid limit of the overloaded multiserver queue with abandonment, including the queue boundary.</td><td><a class="ref-link" href="bibliography.html#ref-Whi06">[121]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>ggingi</code></th><td>Truncated-Gaussian refinement of that fluid limit, carrying a general service process.</td><td><a class="ref-link" href="bibliography.html#ref-LiuWY16">[78]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="FLD"><td><a href="solver-fld.html">FLD</a></td><th scope="row"><code>tvms</code></th><td>Time-varying many-server fluid queue solved forward on a grid at the staffing the model declares.</td><td><a class="ref-link" href="bibliography.html#ref-LiuW14">[77]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>dec.source</code></th><td>Queue-by-queue decomposition: each station is solved as a QBD fed by the departure process its upstream neighbours produce.</td><td>-</td><td>2.0.2</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>dec.poisson</code></th><td>The same decomposition with the arrival superposition capped at one phase, i.e. Poisson interstation traffic (<code>space_max = 1</code>).</td><td>-</td><td>2.0.2</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>dec.mmap</code></th><td>Decomposition in which the service process of each class scaled by its utilization is used as the departure process (marked traffic).</td><td><a class="ref-link" href="bibliography.html#ref-RisS07">[101]</a></td><td>2.0.2</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>dec.source.mmap</code></th><td>MMAP-based fork-join decomposition with <code>mmap_max</code> synchronization; the default on a general fork-join topology.</td><td>-</td><td>3.0.5</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>mna</code></th><td>Matrix-analytic network analysis: the open or closed MNA fixed point over INF/PS/FCFS stations.</td><td><a class="ref-link" href="bibliography.html#ref-ZhuC24">[75]</a></td><td>2.0.38</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>ldqbd</code></th><td>Rate matrices and stationary vector of a level-dependent QBD; one FCFS queue plus one delay (closed) or one Poisson source (open), single class.</td><td><a class="ref-link" href="bibliography.html#ref-PhungDuc10">[96]</a>, <a class="ref-link" href="bibliography.html#ref-AsmM01">[5]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>bgchain</code></th><td>Flow-equivalent aggregation of the untagged closed classes into the second class of a background modulating chain.</td><td><a class="ref-link" href="bibliography.html#ref-ChaHW75">[28]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>retrial</code></th><td>The BMAP/PH/N/N bufferless retrial analyzer and the MAP/M/s+G reneging analyzer, which <code>default</code> also resolves to on either shape.</td><td>-</td><td>3.0.2</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>sync.faster</code></th><td>Synchronous approximation of the M/G/c/K queue, "faster" variant: an arrival that finds a free server joins the running service batch; lower values of queue length, response time and loss. <code>config.sync_phases</code> selects the deterministic phase expansion.</td><td><a class="ref-link" href="bibliography.html#ref-German25">[56]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>sync.slower</code></th><td>Synchronous approximation of the M/G/c/K queue, "slower" variant: such an arrival restarts the batch; upper values of queue length, response time and loss. <code>config.sync_phases</code> selects the deterministic phase expansion.</td><td><a class="ref-link" href="bibliography.html#ref-German25">[56]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>ispn</code></th><td>Infinite-state stochastic Petri net with exactly one unbounded place, solved as a quasi-birth-death process by the matrix-geometric method; the <code>default</code> route for such a Place model.</td><td><a class="ref-link" href="bibliography.html#ref-Hav98">[61]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>censor</code></th><td>The CTMC of the network read as connected level-dependent QBDs in the job count of one station and solved by successive censoring, with the sets and their order found on the sparsity pattern.</td><td><a class="ref-link" href="bibliography.html#ref-BaeABO22">[6]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>finiteqbd</code></th><td>Exact finite level-dependent QBD of a LAL Composition: one level agent with nearest-neighbour moves, the other agents forming the phase.</td><td><a class="ref-link" href="bibliography.html#ref-Hor17">[63]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>reachableqbd</code></th><td>The finite LAL QBD with its blocks restricted to the states reachable from the initial law.</td><td><a class="ref-link" href="bibliography.html#ref-Hor17">[63]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>infiniteqbd</code></th><td>Matrix-geometric analysis of a LAL Composition with one stable unbounded QBD level.</td><td><a class="ref-link" href="bibliography.html#ref-Hor17">[63]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>jackson</code></th><td>Lossless lowering of an open exponential LAL queue network with Poisson sources to scalar QBD factors.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>parallelqbd</code></th><td>Exact marginal QBDs for LAL queues sharing an autonomous finite background, such as common marked sources, with no inter-queue routing.</td><td><a class="ref-link" href="bibliography.html#ref-Hor17">[63]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MAM"><td><a href="solver-mam.html">MAM</a></td><th scope="row"><code>marked.thinning</code></th><td>Marked-source decomposition of a recognized open LAL marked queue network, with explicit visit thinning of each mark.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mva</code></th><td>Exact mean value analysis, the Reiser-Lavenberg recursion over the population lattice.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a>, <a class="ref-link" href="bibliography.html#ref-AfBaBr84">[17]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>amva</code></th><td>Approximate MVA: the default AMVA fixed point over the arrival-instant queue lengths.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>sum</code></th><td>Summation method: closed models via <code>sum_closed</code>, open and mixed via the closing method <code>sum_closing</code>.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>esum</code></th><td>Extended summation: the same analyzer plus the SCV corrections at FCFS and SIRO stations.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>bs</code></th><td>Bard-Schweitzer proportional estimate of the arrival-instant queue length.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.16</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>lin</code></th><td>Chandy-Neuse Linearizer: Bard-Schweitzer plus the per-class Delta correction refreshed over three passes.</td><td><a class="ref-link" href="bibliography.html#ref-ChaN82">[30]</a></td><td>2.0.17</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gflin</code></th><td>Generalized fixed-point Linearizer, one uniform scaling exponent for all classes.</td><td>-</td><td>2.0.30</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>egflin</code></th><td>Extended generalized fixed-point Linearizer, a per-class scaling exponent; the AMVA default on single-server models.</td><td>-</td><td>2.0.30</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>dmlin</code></th><td>De Souza e Silva-Muntz Improved Linearizer: the aggregate rewriting of Linearizer, same answer at lower cost.</td><td><a class="ref-link" href="bibliography.html#ref-SilvaM90">[44]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qd</code></th><td>Queue-dependent AMVA: the arrival-instant estimate conditioned on the queue length of the station itself.</td><td><a class="ref-link" href="bibliography.html#ref-CasPW15">[26]</a></td><td>2.0.16</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qdlin</code></th><td>Queue-dependent Linearizer, the QD correction inside the Linearizer fixed point.</td><td>-</td><td>2.0.17</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>aql</code></th><td>Aggregate Queue Length: carries R+1 population points and removes the Schweitzer proportionality error. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-ZahES88">[124]</a></td><td>2.0.17</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qsa</code></th><td>Queue-shift approximation correcting the arrival-instant queue lengths. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-SchSB98">[109]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>tay</code></th><td>Tay arrival-instant approximation: throughput elasticities in place of the population shift. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-TaySur85">[116]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>scat</code></th><td>Neuse-Chandy SCAT, i.e. the generalized Linearizer at alpha = 1 with a single Delta refresh pass.</td><td><a class="ref-link" href="bibliography.html#ref-NeuC81">[93]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qli</code></th><td>Wang-Sevcik Queue Line approximation of the arrival-instant queue.</td><td><a class="ref-link" href="bibliography.html#ref-WangS00">[118]</a></td><td>2.0.16</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>fli</code></th><td>Wang-Sevcik Fraction Line approximation, the FL correction term.</td><td><a class="ref-link" href="bibliography.html#ref-WangS00">[118]</a></td><td>2.0.16</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>lcp</code></th><td>Bard large customer population estimate: Bard-Schweitzer with the (N-1)/N factor dropped.</td><td><a class="ref-link" href="bibliography.html#ref-Bar79">[9]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>chow</code></th><td>JMT-compatible Chow: the full-population aggregate-queue estimate used by LCP.</td><td><a class="ref-link" href="bibliography.html#ref-Cho83">[33]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>pamb</code></th><td>Proportional approximation PAM-B, noniterative: proportional seed of the queue lengths plus one final MVA step.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>pami</code></th><td>PAM-I: the proportional seed with throughputs capped at full centre utilization.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>pamt</code></th><td>PAM-T: the proportional seed plus the last two MVA steps.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>clust</code></th><td>Clustering: subnetworks solved exactly for their local classes, foreign classes carried as a per-centre utilization.</td><td><a class="ref-link" href="bibliography.html#ref-SilLM86">[42]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>ab</code></th><td>Akyildiz-Bolch AMVA, which handles multiserver stations directly instead of through the Seidmann surrogate delay.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>schmidt</code></th><td>Schmidt MVA for class-dependent FCFS multiserver stations.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>schmidt-ext</code></th><td>The extended Schmidt multiserver correction, built from the network with one class-r customer tagged.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>marie</code></th><td>Marie iterative aggregation-decomposition for closed networks with nonexponential (Coxian) FCFS service.</td><td><a class="ref-link" href="bibliography.html#ref-Marie78">[82]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>priomva</code></th><td>Chandy-Lakshmi preemptive-resume priority arm: the service of the tagged job itself is inflated by 1/(1-sigma) along with the queued work.</td><td><a class="ref-link" href="bibliography.html#ref-ChaL83">[29]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>sqni</code></th><td>Square-root noniterative closed form for one queueing station plus one delay.</td><td>-</td><td>2.0.27</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mvac</code></th><td>Exact mean value analysis by chain: recurs on chains rather than on the population vector, closed single-server product-form only.</td><td><a class="ref-link" href="bibliography.html#ref-CSL89">[36]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>sqd</code></th><td>Smith Queue Decomposition, the AMVA handler for Blocking-After-Service; runs on the single closed chain and disaggregates back to classes.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mvablo</code></th><td>Akyildiz MVABLO, approximate MVA for closed single-class networks of single-server FCFS exponential queues with Blocking-After-Service (BAS) buffers; requested by name only.</td><td><a class="ref-link" href="bibliography.html#ref-Aky88">[1]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>debemva</code></th><td>De Nitto Person&eacute;-Di Lonardo debeMVA: approximate MVA for closed single-class networks with finite Blocking-After-Service buffers, moving the arrival job function and the blocking time upstream of each full station; single-server FCFS exponential queues and delays of any distribution.</td><td><a class="ref-link" href="bibliography.html#ref-dNDL19">[40]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>oqnrc</code></th><td>Buitenhek-van Houtum-Zijm approximate MVA for open networks with restricted capacity: the stations share one finite capacity region with a global, per-class or partition cap, modelled by token pools and a load-dependent synchronization station, under a uniform WAITQ or DROP rule.</td><td><a class="ref-link" href="bibliography.html#ref-BvHZ97">[18]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>sjn.mva</code></th><td>Shortest-job-next: the conditional waiting-time equation stepped exactly over the population lattice.</td><td><a class="ref-link" href="bibliography.html#ref-Kant92">[66]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>sjn.amva</code></th><td>Shortest-job-next closed by a Schweitzer fixed point on the size-resolved queue length.</td><td><a class="ref-link" href="bibliography.html#ref-Kant92">[66]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>amva.mapqn</code></th><td>Horizontal-cut MVA for one exponential delay and one FCFS queue with MAP service: one linear solve per lattice point.</td><td><a class="ref-link" href="bibliography.html#ref-CasSmi09">[27]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qna</code></th><td>Whitt Queueing Network Analyzer: two-moment traffic decomposition of an open network into GI/G/1 queues.</td><td><a class="ref-link" href="bibliography.html#ref-Whi83a">[120]</a></td><td>2.0.22</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>rqna</code></th><td>Robust queueing network analyzer: index-of-dispersion decomposition and robust queueing bounds, the default for bursty (MAP/MMPP) open arrivals.</td><td><a class="ref-link" href="bibliography.html#ref-WhiY22">[122]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>rqt</code></th><td>Robust queueing theory: polyhedral uncertainty sets and the worst-case system time per node, with the robust Burke calculus for the network.</td><td><a class="ref-link" href="bibliography.html#ref-bandi2015rqt">[8]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mm1</code></th><td>M/M/1 exact response time.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mmk</code></th><td>M/M/k exact response time (Erlang C).</td><td>-</td><td>2.0.1</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gimc</code></th><td>Exact GI/M/c queue: the root of the chain embedded at arrival epochs, its boundary terms and the waiting-time law; renewal arrivals and exponential servers, the <code>default</code> choice for c &gt; 1 on that shape.</td><td><a class="ref-link" href="bibliography.html#ref-Tak62">[115]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mmckk</code></th><td>Exact finite-source M/M/c/K/K machine-repair queue with its waiting-time distribution: a delay and one FCFS queue, both exponential, one visit each.</td><td><a class="ref-link" href="bibliography.html#ref-Szt21">[113]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mg1kk</code></th><td>Exact finite-source M/G/1/K/K queue: a delay with exponential think time and one single-server FCFS queue with general renewal service, one visit each.</td><td><a class="ref-link" href="bibliography.html#ref-Tak62">[115]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>ddckk</code></th><td>Exact deterministic finite-source D/D/c/K/K queue, read from its periodic regime: a delay and one FCFS queue with deterministic think and service times.</td><td><a class="ref-link" href="bibliography.html#ref-Szt21">[113]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mg1</code></th><td>M/G/1 exact response time (Pollaczek-Khinchine).</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gm1</code></th><td>G/M/1 exact response time: the PH/M/1 sigma root when the arrival process is Markovian, an LST root otherwise.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.allen</code></th><td>G/G/1 Allen-Cunneen two-moment approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.kingman</code></th><td>Kingman heavy-traffic upper bound on the G/G/1 waiting time.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.heyman</code></th><td>Heyman G/G/1 approximation.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.gelenbe</code></th><td>Gelenbe diffusion approximation with instantaneous-return boundary.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.kimura</code></th><td>Kimura diffusion-interpolation G/G/1 approximation.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.kobayashi</code></th><td>Kobayashi diffusion G/G/1 approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.klb</code></th><td>Kraemer-Langenbach-Belz refinement of Allen-Cunneen; the <code>default</code> choice for G/G/1.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.marchal</code></th><td>Marchal G/G/1 approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gig1.extremal</code></th><td>Tight two-moment extremal upper bound on the G/G/1 queue.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gigk</code></th><td>G/G/k approximation with the rho-dependent alpha correction; the <code>default</code> choice for k &gt; 1.</td><td>-</td><td>2.0.1</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gigk.kingman_approx</code></th><td>G/G/k approximation scaling the M/M/k waiting time by (ca^2+cs^2)/2.</td><td>-</td><td>2.0.1</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gigk.whitt</code></th><td>Whitt (1993) G/G/k refinement.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>gigk.diffusion</code></th><td>G/GI/n/m diffusion approximation with asymptotic peakedness; carries a finite buffer.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>qed</code></th><td>Halfin-Whitt quality-and-efficiency-driven limit of the M/M/k queue.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>erlanga</code></th><td>Erlang A, the exact M/M/s/r+M chain with exponential abandonment; the <code>default</code> choice when the patience law is exponential.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="MVA"><td><a href="solver-mva.html">MVA</a></td><th scope="row"><code>mgisrgi</code></th><td>Whitt M/GI/s/r+GI engineering solution by state-dependent Markovian abandonment; the <code>default</code> choice for a nonexponential patience law.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>exact</code></th><td>Exact normalizing constant: convolution or RECAL at fixed rates, <code>pfqn_gld</code>/<code>comomld</code>/<code>clw</code> on a rate lattice, the OI convolution, the M/M/1/K closed form, the loss-network residue transform, the paired LCFS convolution.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>ca</code></th><td>Multiclass convolution algorithm: the Buzen single-chain recursion generalized to several closed chains.</td><td><a class="ref-link" href="bibliography.html#ref-Buz73">[19]</a>, <a class="ref-link" href="bibliography.html#ref-ReiK75">[98]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>comom</code></th><td>Class-oriented method of moments for the repairman model (a delay and at most one queueing station).</td><td><a class="ref-link" href="bibliography.html#ref-Cas09">[20]</a></td><td>2.0.8</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>comomld</code></th><td>Load-dependent CoMoM, same shape restriction.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td><td>2.0.27</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>mom</code></th><td>Method of Moments: exact normalizing constant, throughputs and queue lengths of a closed network of load-independent queues and a delay, in rational arithmetic. Selected only by name.</td><td>Casale, Perform. Eval. 68(6), 2011</td><td>3.0.12</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>rgf</code></th><td>Recursion by generating functions, single class by construction; multiclass input falls back to the exact convolution.</td><td>-</td><td>2.0.9</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>ger</code></th><td>Exact closed form by iterated residues of the rational generating function, one class per elimination.</td><td><a class="ref-link" href="bibliography.html#ref-Ger95">[55]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>divdiff</code></th><td>Divided-difference closed form of the multiclass constant: the Gordon partial fraction at distinct induced demands, the general expansion at repeated ones.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>rec</code></th><td>Normalizing constant by one memoised walk of a decision diagram over the reachable set; the only method admissible on a Petri net.</td><td><a class="ref-link" href="bibliography.html#ref-BalMS20">[7]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>mmint2</code></th><td>McKenna-Mitra integral by Gauss-Legendre quadrature; a delay plus a single queueing station.</td><td><a class="ref-link" href="bibliography.html#ref-McKM84">[87]</a></td><td>2.0.8</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>gleint</code></th><td>The same integral and the same shape, second quadrature variant.</td><td><a class="ref-link" href="bibliography.html#ref-McKM84">[87]</a></td><td>2.0.27</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>cub</code></th><td>Grundmann-Moeller cubature on the simplex, exact for the polynomial integrand at order ceil((N-1)/2).</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td><td>2.0.23</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>le</code></th><td>Logistic expansion: the Laplace saddle point of the integral after the logistic transform.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>ble</code></th><td>The logistic expansion with an empirical per-direction correction, better on lG than <code>le</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>aghq</code></th><td>Adaptive Gauss-Hermite quadrature of the simplex factor, q nodes per direction; q = 1 reproduces <code>le</code>.</td><td><a class="ref-link" href="bibliography.html#ref-LiuP94">[76]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>kt</code></th><td>Knessl-Tier asymptotic expansion of the normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td><td>2.0.8</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>bkt</code></th><td>Knessl-Tier minus the exact Stirling remainder that steepest descent drops in each Laplaced class direction.</td><td><a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>lekt</code></th><td>Whichever of <code>ble</code> and <code>bkt</code> is cheaper: the R-dimensional saddle point when R &lt;= M, the M-dimensional logistic mode otherwise.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a>, <a class="ref-link" href="bibliography.html#ref-KneT92">[71]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>bk</code></th><td>Birman-Kogan saddle-point expansion of the multichain partition function.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>bkue</code></th><td>Van der Waerden uniform expansion, dominant pole and saddle point in one erfc formula; multichain models fall back to <code>bk</code>.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>lc</code></th><td>Birman-Kogan Algorithm 2: load concealment, reducing a multichain network to single-chain problems.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>lc.ue</code></th><td>Algorithm 2 with the uniform expansion as its single-chain solver.</td><td><a class="ref-link" href="bibliography.html#ref-BirK92">[15]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>pana</code></th><td>PANACEA normal-usage asymptotic expansion of the constant, load-independent.</td><td><a class="ref-link" href="bibliography.html#ref-McKM82">[86]</a>, <a class="ref-link" href="bibliography.html#ref-Rob00">[102]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>panald</code></th><td>Load-dependent PANACEA expansion and its pseudonetwork coefficients.</td><td><a class="ref-link" href="bibliography.html#ref-MitM86">[90]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>mci</code></th><td>Monte Carlo integration of the constant; on a loss network the Ross-Wang importance-sampling summation.</td><td><a class="ref-link" href="bibliography.html#ref-RosWan92">[106]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>imci</code></th><td>Improved (tilted) Monte Carlo integration of the same integral.</td><td><a class="ref-link" href="bibliography.html#ref-WangCS16">[119]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>ls</code></th><td>Logistic sampling: Monte Carlo on the logistic-transformed integral.</td><td><a class="ref-link" href="bibliography.html#ref-Cas17">[21]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>is</code></th><td>Sample-an-ordering importance sampling, with load-dependent, OI and pass-and-swap variants; closed populations only.</td><td><a class="ref-link" href="bibliography.html#ref-ComD21">[34]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>sampling</code></th><td>Shape-selected sampler: <code>pfqn_mmsample2</code> for one queue, tilted MCI when stations outnumber classes, otherwise <code>pfqn_ls</code>; the OI importance sampler on a pass-and-swap model.</td><td>-</td><td>2.0.8</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>mcmc</code></th><td>Markov-chain Monte Carlo estimate of the normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-CheO98">[31]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>cftp</code></th><td>Monotone coupling-from-the-past perfect sampler of the closed single-class product-form stationary distribution: iid states are drawn from the balance function, so neither the state space nor <em>G</em> is computed.</td><td><a class="ref-link" href="bibliography.html#ref-KijM05">[70]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>cftp.approx</code></th><td>The rapidly-mixing approximate sampler of the same construction, instead of the exact CFTP coupling.</td><td><a class="ref-link" href="bibliography.html#ref-KijM05">[70]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>propfair</code></th><td>Proportionally fair allocation approximation (Walton).</td><td>-</td><td>2.0.8</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>clw</code></th><td>Numerical inversion of the generating function; the Bertozzi-McKenna transform kernel on a rate lattice.</td><td><a class="ref-link" href="bibliography.html#ref-ChoLW95">[32]</a>, <a class="ref-link" href="bibliography.html#ref-BerM93">[12]</a></td><td>3.0.6</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>rd</code></th><td>Reduction heuristic for the load-dependent normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td><td>2.0.12</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>nrp</code></th><td>Norlund-Rice probit approximation of the load-dependent constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td><td>2.0.12</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>nrl</code></th><td>Norlund-Rice logit approximation of the load-dependent constant.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a></td><td>2.0.12</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>nre</code></th><td>Norlund-Rice integral by Daniels steepest descent with the Barndorff-Nielsen-Cox second-order correction.</td><td><a class="ref-link" href="bibliography.html#ref-CasHH21">[24]</a>, <a class="ref-link" href="bibliography.html#ref-Dan54">[39]</a>, <a class="ref-link" href="bibliography.html#ref-BarC79">[10]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>mem</code></th><td>Kouvatsos maximum entropy (GE/GE/1, GE/GE/c, GE/GE/inf blocks), including finite-buffer open queues. The separate M/M/1/K loss-system route is available under <code>exact</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Kou94">[73]</a>, <a class="ref-link" href="bibliography.html#ref-TahMB99">[114]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>morrison</code></th><td>Two-term heavy-usage asymptotic expansion of the generating function for a closed think+DPS network; non-product-form, so it reports no lG.</td><td><a class="ref-link" href="bibliography.html#ref-Mor91">[91]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>sdr</code></th><td>State-dependent routing: the Krzesinski product-form joint distribution and routing probabilities for an entry centre.</td><td><a class="ref-link" href="bibliography.html#ref-Krz87">[74]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>sdr.mva</code></th><td>Mean value analysis and convolution of the same state-dependent-routing product form, single-centre branches.</td><td><a class="ref-link" href="bibliography.html#ref-Krz87">[74]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>ms</code></th><td>Manjunath-Sikdar transform of the loss-network analyzer; loss networks only.</td><td><a class="ref-link" href="bibliography.html#ref-ManSik07">[81]</a></td><td>3.0.7</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>erlangfp</code></th><td>Erlang fixed-point (reduced-load) approximation of the loss network.</td><td><a class="ref-link" href="bibliography.html#ref-Kelly91">[68]</a>, <a class="ref-link" href="bibliography.html#ref-Kaufman81">[67]</a>, <a class="ref-link" href="bibliography.html#ref-Roberts81">[103]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>asy</code></th><td>Large-capacity (Kelly) limit of a loss network: link blocking from the convex dual of the fluid limit, with no state summation; loss networks only.</td><td><a class="ref-link" href="bibliography.html#ref-Kelly91">[68]</a></td><td>3.0.10</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>rayint</code></th><td>On a Source-Cache-Sink model an alias of <code>spm</code>; on an open delayed-hit retrieval cache the ray/WKB expansion, infinite-server fetch only.</td><td>-</td><td>2.0.38</td></tr>
+	<tr data-solver="NC"><td><a href="solver-nc.html">NC</a></td><th scope="row"><code>spm</code></th><td>Saddle-point miss-ratio expansion of an isolated cache, size-tilted once items carry storage costs.</td><td>-</td><td>3.0.1</td></tr>
+	<tr data-solver="SSA"><td><a href="solver-ssa.html">SSA</a></td><th scope="row"><code>serial</code></th><td>One Gillespie trajectory over the event set of the model, sampled event by event.</td><td><a class="ref-link" href="bibliography.html#ref-Gill77">[57]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="SSA"><td><a href="solver-ssa.html">SSA</a></td><th scope="row"><code>para</code>, <code>pana</code>, <code>parallel</code></th><td><code>config.nreplicas</code> independent replications of the <code>serial</code> method, averaged; each replication gets <code>ceil(samples/nreplicas)</code> events and seed <code>seed+r-1</code>.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="SSA"><td><a href="solver-ssa.html">SSA</a></td><th scope="row"><code>nrm</code></th><td>Gibson-Bruck next reaction method: an indexed priority queue over reaction-form events with a dependency graph, asked for by name.</td><td><a class="ref-link" href="bibliography.html#ref-And07">[3]</a></td><td>2.0.40</td></tr>
+	<tr data-solver="SSA"><td><a href="solver-ssa.html">SSA</a></td><th scope="row"><code>mlmc</code></th><td>Exact-corrected multilevel Monte Carlo for finite-horizon expected rewards through the native <code>getTranReward</code> API.</td><td><a class="ref-link" href="bibliography.html#ref-AndH11">[127]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="SSA"><td><a href="solver-ssa.html">SSA</a></td><th scope="row"><code>tstep</code></th><td>Fixed-increment time-stepped approximate simulation with per-step binomial departures and multinomial routing; steady-state averages only.</td><td>-</td><td>3.0.10</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>heur</code></th><td>Rank every candidate approximate analytical method by accuracy.</td><td>-</td><td>2.0.27</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>exact</code></th><td>Restrict the candidates to exact solvers.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>sim</code></th><td>Restrict the candidates to simulation solvers.</td><td>-</td><td>3.0.2</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>fast</code></th><td>Rank for speed.</td><td>-</td><td>3.0.2</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>accurate</code></th><td>Rank for accuracy.</td><td>-</td><td>3.0.2</td></tr>
+	<tr data-solver="AUTO"><td><a href="solver-auto.html">AUTO</a></td><th scope="row"><code>bound</code></th><td>Return a bounding method for throughput and queue-lengths.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>meanfield</code></th><td>Mean-field coupling of the stages via the blending method.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>meancov</code></th><td>The meanfield method extended to carry covariances, seeding the next stage through <code>config.init_qlen</code>/<code>init_qcov</code>.</td><td>-</td><td>3.0.8</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>statevec</code></th><td>Coupling of the stages via the blending method based on the full joint state distribution vector.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>statedep</code></th><td>Extension of the meanfield method in which the environment transition depends on the state it leaves.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>smp</code></th><td>The mean-field coupling with the stage probabilities recomputed from the embedded jump chain of the transition CDFs and the mean holding times. Transitions must still be Markovian (phase-type).</td><td>-</td><td>3.0.2</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>avg</code></th><td>Fast-environment limit: the stages are averaged instead of iterated.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>dec</code></th><td>Slow-environment limit: the stages are decoupled and solved separately.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="ENV"><td><a href="solver-env.html">ENV</a></td><th scope="row"><code>occupation</code></th><td>Stages solved in steady state, as in <code>dec</code>, and weighted by the time the environment is expected to spend in each over the horizon or until absorption, so the environment may be absorbing.</td><td><a class="ref-link" href="bibliography.html#ref-Mey80">[88]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>srvn.ph</code></th><td>One submodel per server, each activity graph reduced by exact series-parallel reduction into one phase-type entry service process.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>srvn.cs</code></th><td>One submodel per server with the activity graph encoded as class routing (a class per task, entry, activity and call); serves every layered feature.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>flat.cs</code></th><td>Squashed layering, i.e., every processor and task appears in a single submodel.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>flat.ph</code></th><td>The same single submodel with each activity graph reduced to a phase-type entry service process.</td><td>-</td><td>3.0.7</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>moment3</code></th><td>The <code>srvn.cs</code> method with propagation of three response time moments across the layers.</td><td>-</td><td>2.0.13</td></tr>
+	<tr data-solver="LN"><td><a href="solver-ln.html">LN</a></td><th scope="row"><code>nlp</code></th><td>The whole layered model as one QD-AMVA nonlinear program, the layer composition written as linear constraints and the residuals rooted by least-squares Newton; builds no layers.</td><td><a class="ref-link" href="bibliography.html#ref-CasPW15">[26]</a>, <a class="ref-link" href="bibliography.html#ref-RolS95">[105]</a></td><td>3.0.9</td></tr>
+	<tr data-solver="UQ"><td><a href="solver-uq.html">UQ</a></td><th scope="row"><code>dd</code></th><td>Discrete design over the support of the prior distribution.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="UQ"><td><a href="solver-uq.html">UQ</a></td><th scope="row"><code>quad</code></th><td>Gaussian quadrature discretization of the continuous priors into a weighted design.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="UQ"><td><a href="solver-uq.html">UQ</a></td><th scope="row"><code>mc</code></th><td>Monte Carlo sampling of the priors.</td><td>-</td><td>3.0.6</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jsim</code></th><td>JSIMengine discrete-event simulation of the model.</td><td><a class="ref-link" href="bibliography.html#ref-BerCS07">[11]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>default</code></th><td>Resolves to <code>jsim</code>; on a finite <code>timespan</code> it averages <code>config.replications</code> (default 10) independent JSIM runs into transient means.</td><td><a class="ref-link" href="bibliography.html#ref-BerCS07">[11]</a></td><td>3.0.2</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva</code></th><td>The JMVA analytical engine, algorithm left to JMVA.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.mva</code></th><td>Exact MVA inside JMVA.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.amva</code></th><td>The JMVA approximate MVA.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.recal</code></th><td>RECAL, the recursion by chain for the normalizing constant.</td><td><a class="ref-link" href="bibliography.html#ref-ConG86">[37]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.comom</code></th><td>Class-oriented method of moments; single-chain models only, because the JMVA multiclass CoMoM perturbs a singular system and reports the result as exact.</td><td><a class="ref-link" href="bibliography.html#ref-Cas09">[20]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.chow</code></th><td>Chow approximate MVA.</td><td><a class="ref-link" href="bibliography.html#ref-Cho83">[33]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.bs</code></th><td>Bard-Schweitzer inside JMVA.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.aql</code></th><td>Aggregate Queue Length inside JMVA.</td><td><a class="ref-link" href="bibliography.html#ref-ZahES88">[124]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.lin</code></th><td>Linearizer inside JMVA.</td><td><a class="ref-link" href="bibliography.html#ref-ChaN82">[30]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="JMT"><td><a href="solver-jmt.html">JMT</a></td><th scope="row"><code>jmva.dmlin</code></th><td>De Souza-Muntz Improved Linearizer inside JMVA.</td><td><a class="ref-link" href="bibliography.html#ref-SilvaM90">[44]</a></td><td>2.0.0</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>lqns</code></th><td>Run <code>lqns</code> with <code>-Pstop-on-message-loss=false</code>.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>srvn</code></th><td><code>lqns -Playering=srvn</code>: the SRVN layering strategy.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>exactmva</code></th><td><code>lqns -Pmva=exact</code>: exact MVA inside the layer solves.</td><td>-</td><td>2.0.26</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>srvn.exactmva</code></th><td>Both of the above: SRVN layering with exact MVA.</td><td>-</td><td>2.0.26</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>lqsim</code></th><td><code>lqsim</code>, the LQN discrete-event simulator, at <code>options.samples</code> run length.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html">LQNS</a></td><th scope="row"><code>lqns.default</code></th><td>Plain <code>lqns</code> with no LINE pragmas at all, i.e. the defaults of the tool itself.</td><td>-</td><td>2.0.0</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns</code></th><td>On a Network: <code>qnsolver</code> with the <code>rolia</code> multiserver approximation (also the Network <code>default</code>).</td><td>-</td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.conway</code></th><td>On a Network: Conway multiserver approximation for chain-dependent FCFS queues, built on the multinomial all-servers-busy probability of de Souza e Silva and Muntz.</td><td><a class="ref-link" href="bibliography.html#ref-Con89">[35]</a>, <a class="ref-link" href="bibliography.html#ref-SouM87">[43]</a></td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.rolia</code></th><td>On a Network: Rolia multiserver approximation, in the per-class Rolia-Franks form that LQNS implements.</td><td><a class="ref-link" href="bibliography.html#ref-Rol92">[104]</a>, <a class="ref-link" href="bibliography.html#ref-RolS95">[105]</a>, <a class="ref-link" href="bibliography.html#ref-Franks1996">[51]</a></td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.zhou</code></th><td>On a Network: Zhou arrival-theorem binomial (AB) multiserver approximation, with class merging for multiple classes.</td><td><a class="ref-link" href="bibliography.html#ref-ZhoS21">[125]</a>, <a class="ref-link" href="bibliography.html#ref-Woo22">[126]</a></td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.suri</code></th><td>On a Network: Suri-Sahu-Vernon multiserver approximation; refused where a multiserver station is present, since <code>qnsolver -m</code> does not know it.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.reiser</code></th><td>On a Network: Reiser-Lavenberg MVA with load-dependent marginal probabilities, exact for a product-form multiserver station.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a>, <a class="ref-link" href="bibliography.html#ref-Rei81">[97]</a></td><td>2.0.25</td></tr>
+	<tr data-solver="LQNS"><td><a href="solver-lqns.html#qnsolver">LQNS</a></td><th scope="row"><code>qns.schmidt</code></th><td>On a Network: Schmidt multiserver approximation for class-dependent exponential servers; same restriction as <code>qns.suri</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Sch97">[108]</a></td><td>2.0.25</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers Overview</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+
+</body>
+</html>

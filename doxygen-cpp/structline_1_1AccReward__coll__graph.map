@@ -1,0 +1,20 @@
+<map id="line::AccReward" name="line::AccReward">
+<area shape="rect" id="Node000001" title="getAccReward(name): the reward accumulated over [t0, t], one row per reward." alt="" coords="1120,89,1247,114"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="543,18,729,43"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="743,39,1096,84,1120,88,1119,93,1096,89,743,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="283,14,369,39"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="383,25,543,27,543,32,383,30"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,7,144,47"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="158,24,282,24,282,29,158,29"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="261,121,391,146"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="378,114,596,41,597,46,379,119"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="553,115,719,141"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="404,131,519,129,553,128,553,134,519,135,404,136"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="847,149,1021,189"/>
+<area shape="poly" id="edge10_Node000008_Node000005" title=" " alt="" coords="391,147,463,162,543,173,636,177,729,173,847,170,847,175,729,179,636,182,542,179,463,167,390,152"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="55,121,94,146"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="108,131,261,131,261,136,108,136"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="732,119,753,117,1120,101,1120,106,753,123,733,124"/>
+<area shape="poly" id="edge9_Node000008_Node000007" title=" " alt="" coords="732,139,847,155,846,160,732,144"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="1035,171,1066,168,1095,160,1136,138,1168,112,1171,116,1139,142,1097,165,1067,173,1035,177"/>
+</map>

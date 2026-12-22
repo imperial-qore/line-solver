@@ -1,0 +1,9 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$structline_1_1ssa_1_1SsaOptions.html" title="Controls, defaulting to SolverOptions(&#39;SSA&#39;) in the reference." alt="" coords="5,31,163,56"/>
+<area shape="rect" id="Node000001" href="$structline_1_1ssa_1_1SsaNrmSpaceOptions.html" title="The knobs the space variant reads." alt="" coords="211,5,435,31"/>
+<area shape="poly" id="edge52_Node000000_Node000001" title=" " alt="" coords="176,31,210,27,211,33,177,36"/>
+<area shape="rect" id="Node000002" href="$structline_1_1ssa_1_1SsaSerialOptions.html" title="The serial engine&#39;s knobs: SsaOptions plus the three the serial path reads and the NRM has no use for..." alt="" coords="225,55,420,80"/>
+<area shape="poly" id="edge53_Node000000_Node000002" title=" " alt="" coords="177,50,225,55,225,60,177,55"/>
+<area shape="rect" id="Node000003" href="$structline_1_1ssa_1_1SsaParallelOptions.html" title="The replicated engine&#39;s knobs: the serial engine&#39;s, plus the two the reference reads from options...." alt="" coords="483,55,688,80"/>
+<area shape="poly" id="edge54_Node000002_Node000003" title=" " alt="" coords="434,65,483,65,483,70,434,70"/>
+</map>

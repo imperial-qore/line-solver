@@ -1,0 +1,21 @@
+<map id="line::ctmc::NetworkStruct&lt; T &gt;::Region" name="line::ctmc::NetworkStruct&lt; T &gt;::Region">
+<area shape="rect" id="Node000001" title="FINITE CAPACITY REGIONS, MATLAB&#39;s refreshRegions output." alt="" coords="1012,159,1199,199"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="788,23,875,49"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="874,52,989,110,1072,156,1069,161,987,114,871,57"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="329,5,468,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="482,25,788,32,788,38,482,30"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="744,92,919,132"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="928,133,1023,156,1022,161,926,138"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="316,166,481,191"/>
+<area shape="poly" id="edge7_Node000001_Node000005" title=" " alt="" coords="495,176,1012,176,1012,181,495,181"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="494,163,720,131,743,127,744,132,720,136,495,168"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,191,135,217"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="103,182,158,157,240,134,312,118,375,109,435,104,560,105,720,108,744,108,744,114,720,113,560,110,435,109,376,114,313,123,242,139,160,163,105,187"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="149,195,316,182,316,188,149,201"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="542,234,691,259"/>
+<area shape="poly" id="edge9_Node000008_Node000006" title=" " alt="" coords="130,217,159,223,263,234,367,241,542,245,542,250,366,246,262,240,158,228,129,222"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="513,291,720,317"/>
+<area shape="poly" id="edge11_Node000009_Node000006" title=" " alt="" coords="96,224,125,247,160,266,250,291,344,305,434,310,513,309,513,314,434,315,343,310,249,296,158,270,122,252,93,229"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="705,244,808,240,918,228,984,214,1044,196,1046,201,985,219,919,233,808,246,705,250"/>
+<area shape="poly" id="edge10_Node000001_Node000009" title=" " alt="" coords="733,300,825,292,918,272,962,256,1004,236,1073,196,1075,201,1006,241,964,261,919,277,825,297,734,306"/>
+</map>

@@ -1,0 +1,26 @@
+<map id="line::fluid::petri::PetriConstraints" name="line::fluid::petri::PetriConstraints">
+<area shape="rect" id="Node000001" title="Every finite place capacity as a linear row A x &lt;= b, and the two bounds of every fluid place." alt="" coords="889,151,1024,191"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="617,22,788,47"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="748,50,805,76,867,108,929,148,926,153,864,113,803,81,746,55"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="261,11,396,37"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="410,24,617,30,617,35,410,29"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="620,163,785,189"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="799,171,889,169,889,175,799,177"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="264,198,393,223"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="406,201,620,181,620,186,407,206"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="609,105,796,130"/>
+<area shape="poly" id="edge9_Node000007_Node000005" title=" " alt="" coords="358,188,387,172,419,157,612,127,613,133,421,163,389,176,361,193"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="615,215,790,255"/>
+<area shape="poly" id="edge11_Node000010_Node000005" title=" " alt="" coords="380,225,420,233,521,240,615,239,615,244,521,246,420,239,379,230"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="628,282,777,307"/>
+<area shape="poly" id="edge13_Node000011_Node000005" title=" " alt="" coords="356,230,386,251,421,268,473,282,528,291,628,296,627,301,527,296,472,288,419,273,383,256,353,234"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="55,198,94,223"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="108,208,264,208,264,213,108,213"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="795,130,866,144,890,150,889,155,865,149,794,135"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="285,65,372,90"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="386,81,610,105,609,110,385,86"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="5,57,144,97"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="158,75,285,75,285,80,158,80"/>
+<area shape="poly" id="edge10_Node000001_Node000010" title=" " alt="" coords="803,214,865,199,899,188,901,193,866,204,804,219"/>
+<area shape="poly" id="edge12_Node000001_Node000011" title=" " alt="" coords="790,283,828,273,864,258,887,243,907,225,939,189,943,192,911,229,890,247,867,262,830,278,791,288"/>
+</map>

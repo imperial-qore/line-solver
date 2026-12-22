@@ -1,0 +1,7 @@
+gen
+===
+
+.. mat:automodule:: gen
+   :members:
+   :undoc-members:
+   :show-inheritance:

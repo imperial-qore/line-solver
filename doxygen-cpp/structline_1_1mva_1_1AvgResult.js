@@ -1,0 +1,26 @@
+var structline_1_1mva_1_1AvgResult =
+[
+    [ "actualmethod", "structline_1_1mva_1_1AvgResult.html#a8bd300d840341a7bc2d84222ce24e1b1", null ],
+    [ "AN", "structline_1_1mva_1_1AvgResult.html#af0f5e8b2c590122cc269ef4bb2d491e2", null ],
+    [ "cache", "structline_1_1mva_1_1AvgResult.html#adb4a555f7a35be8c40cc1b77bec060c8", null ],
+    [ "CN", "structline_1_1mva_1_1AvgResult.html#ad1592e8b704402a11c2df132bf4deafc", null ],
+    [ "converged", "structline_1_1mva_1_1AvgResult.html#a5b54a1b46a8986328bfe01ca301e396f", null ],
+    [ "DropRateNfcr", "structline_1_1mva_1_1AvgResult.html#aade4caa1c9107864e80eb0d8ebbac6b9", null ],
+    [ "fj", "structline_1_1mva_1_1AvgResult.html#a3e1830a960a02196a3f7d3f0f893dc43", null ],
+    [ "iter", "structline_1_1mva_1_1AvgResult.html#a7c779a914904d75ebc963d76e0b1be88", null ],
+    [ "listcost", "structline_1_1mva_1_1AvgResult.html#a4251093ab2630fbef5e91fdc46640cb7", null ],
+    [ "lognormconst", "structline_1_1mva_1_1AvgResult.html#a583c6d45868b0a39f003cf4c462dcafa", null ],
+    [ "lossn", "structline_1_1mva_1_1AvgResult.html#a196a2166822e1a546aee19eb1a18c218", null ],
+    [ "method", "structline_1_1mva_1_1AvgResult.html#a86ccfbf4858b952c20ad2c8610e76f9c", null ],
+    [ "QN", "structline_1_1mva_1_1AvgResult.html#ab960d6d2c785e5ff5f8851a166ac015b", null ],
+    [ "QNfcr", "structline_1_1mva_1_1AvgResult.html#aecff63ffc9cd8b1fb31f31e44b08c79d", null ],
+    [ "refreshed_struct", "structline_1_1mva_1_1AvgResult.html#a1139777f3bef417a16e854dec9a8a972", null ],
+    [ "RN", "structline_1_1mva_1_1AvgResult.html#a250d7a03669e2a24b56c23d0ffce09c1", null ],
+    [ "RNfcr", "structline_1_1mva_1_1AvgResult.html#a2d0d375a024f10f2284dbe48555acb44", null ],
+    [ "TN", "structline_1_1mva_1_1AvgResult.html#a11b71d29223edb0845c324129ef3ab46", null ],
+    [ "TNfcr", "structline_1_1mva_1_1AvgResult.html#a81f48a45a7bc2252b78dac76daff5ed2", null ],
+    [ "UN", "structline_1_1mva_1_1AvgResult.html#a2fbf8f53878613e0716ddc636719a928", null ],
+    [ "warning", "structline_1_1mva_1_1AvgResult.html#a2e90db83f06ca2b091e6e2f38da1eb17", null ],
+    [ "WN", "structline_1_1mva_1_1AvgResult.html#a86812a31815fd391eeebac2a838aaa40", null ],
+    [ "XN", "structline_1_1mva_1_1AvgResult.html#adac916f8fe8eb3fb613381313a74ab7a", null ]
+];

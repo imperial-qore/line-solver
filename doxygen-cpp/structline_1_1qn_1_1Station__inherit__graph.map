@@ -1,0 +1,5 @@
+<map id="line::qn::Station&lt; T &gt;" name="line::qn::Station&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One station of the network." alt="" coords="5,5,168,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1qn_1_1Station.html" title=" " alt="" coords="19,101,154,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,45,89,101,84,101,84,45"/>
+</map>

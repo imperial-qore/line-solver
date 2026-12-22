@@ -1,0 +1,14 @@
+<map id="line::sim::QuestResult&lt; T &gt;" name="line::sim::QuestResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Point estimate and interval delivered by the QUEST procedures." alt="" coords="5,428,208,453"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="103,13,142,38"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="121,52,107,166,105,237,107,308,109,428,104,428,101,308,100,237,101,165,116,51"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="123,116,253,141"/>
+<area shape="poly" id="edge6_Node000006_Node000002" title=" " alt="" coords="140,48,183,114,178,117,135,51"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="123,332,309,357"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="194,368,122,430,118,426,190,364"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="279,116,366,141"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="328,155,329,188,326,229,316,271,295,310,280,324,261,334,259,330,277,320,291,306,311,269,321,228,324,188,323,155"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="253,5,392,45"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="325,59,325,116,320,116,320,59"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="186,155,180,225,183,267,192,307,206,330,202,333,187,309,178,268,175,225,181,155"/>
+</map>

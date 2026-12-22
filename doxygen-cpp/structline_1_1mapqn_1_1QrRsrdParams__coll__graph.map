@@ -1,0 +1,17 @@
+<map id="line::mapqn::QrRsrdParams&lt; T &gt;" name="line::mapqn::QrRsrdParams&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Parameters of the RS&#45;RD bound, mirroring the reference&#39;s params." alt="" coords="757,97,995,122"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="507,95,646,121"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="660,106,757,106,757,111,660,111"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,95,291,121"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="304,105,507,105,507,111,304,111"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="507,16,646,56"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="283,89,314,81,506,44,507,50,315,87,284,94"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="489,145,664,185"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="275,122,315,133,405,148,489,157,489,163,404,154,314,139,274,128"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,95,44,121"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,105,161,105,161,111,58,111"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="52,85,67,78,174,40,219,31,261,26,351,24,465,28,507,30,507,35,465,33,351,30,262,31,220,36,175,46,69,82,54,90"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="58,119,106,138,162,153,248,166,336,171,489,169,489,174,335,176,248,171,161,159,104,143,56,124"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="660,47,734,63,839,94,837,99,733,68,659,52"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="677,145,733,135,811,119,812,125,734,140,678,150"/>
+</map>

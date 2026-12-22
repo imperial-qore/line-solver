@@ -1,0 +1,13 @@
+<map id="line::spn::SpnOptions" name="line::spn::SpnOptions">
+<area shape="rect" id="Node000001" title="Options of the translation." alt="" coords="83,328,242,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,212,171,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,247,157,326,153,329,101,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="18,109,147,134"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="87,147,90,212,85,212,81,148"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="63,5,102,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="85,45,85,109,80,109,80,45"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="197,212,283,237"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="229,251,194,306,175,330,171,326,190,302,225,248"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="172,101,311,141"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="244,156,243,212,237,212,238,155"/>
+</map>

@@ -1,0 +1,9 @@
+<map id="line::wf::ComplexityReport&lt; T &gt;" name="line::wf::ComplexityReport&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The complexity report, one band per pattern family plus the overall score." alt="" coords="41,265,275,291"/>
+<area shape="rect" id="Node000002" href="$structline_1_1wf_1_1PatternComplexityEntry.html" title="Per&#45;pattern&#45;family complexity, one entry of the report&#39;s patternComplexity." alt="" coords="5,95,204,135"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="112,148,122,193,138,240,151,263,147,266,133,242,117,194,107,149"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="228,102,315,127"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="267,141,248,191,233,218,215,243,184,267,180,263,211,239,228,215,243,189,262,139"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="202,5,341,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="274,59,274,102,269,102,269,59"/>
+</map>

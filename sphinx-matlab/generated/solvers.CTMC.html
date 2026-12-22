@@ -1,0 +1,1166 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.CTMC &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.ENV" href="solvers.ENV.html" />
+    <link rel="prev" title="solvers.BA" href="solvers.BA.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.CTMC</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.CTMC.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.BA.html" class="btn btn-neutral float-left" title="solvers.BA" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.ENV.html" class="btn btn-neutral float-right" title="solvers.ENV" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-ctmc">
+<h1>solvers.CTMC<a class="headerlink" href="#solvers-ctmc" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.CTMC">
+<dt class="sig sig-object mat" id="solver_ctmc_attempts">
+<span class="sig-name descname"><span class="pre">solver_ctmc_attempts</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_attempts" title="Link to this definition"></a></dt>
+<dd><p>[SN, FOUND] = SOLVER_CTMC_ATTEMPTS(SN)</p>
+<p>Prepare SolverCTMC’s own struct copy for the retrial stations with a finite
+number of attempts (Queue.setRetrial(jobclass, delay, maxAttempts),
+maxAttempts &gt; 0). MATLAB twin of ctmc_retrial_attempts in the Python
+state/retrial_attempts.py.</p>
+<p>LDES semantics: an arriving job that finds every server busy joins the
+orbit with no attempts made; each retry that finds every server busy counts
+one more, and a job that has failed maxAttempts retries is lost. The orbit
+stays where the unlimited retrial keeps it (class tokens in the buffer); the
+station row ends with maxAttempts counters, n(a) = orbiting jobs that have
+failed a-1 retries, which sum to the orbit size, declared in the shared
+controller column 2R+1 of sn.nvars. The lattice generator enumerates every
+composition of each row’s orbit size (State.fromMarginal); an initial orbit
+is placed at level 1. Under the LINEAR policy level a retries at rate
+n(a)*retrialMu (State.afterEventExt).</p>
+<p>solver_ctmc_state_supports admits it only for an OPEN class under the
+LINEAR policy, with persistent customers and no orbital search; another
+controller block on the station is refused here.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_parallelism">
+<span class="sig-name descname"><span class="pre">solver_ctmc_parallelism</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_parallelism" title="Link to this definition"></a></dt>
+<dd><p>[SN, FOUND] = SOLVER_CTMC_PARALLELISM(SN)</p>
+<p>Record the stations of SolverCTMC’s own struct copy where a job seizes
+several servers (Queue.setServerParallelism). MATLAB twin of
+ctmc_parallelism in the Python state/server_parallelism.py.</p>
+<p>A class-r job seizes n_r of the station’s c servers when it starts and
+holds them for its whole service. Served at FCFS, strictly: a departure
+hands its freed servers to the head-of-line jobs, in order, for as long as
+the head fits (State.afterEventExt), and an arrival enters service only when
+nobody waits and its n_r servers are free (State.ctmcServerBound). Rows are
+the ordinary FCFS rows; the caller generates the state space by
+reachability, since a station can hold waiting jobs next to idle servers.
+The utilization of class k is T*E[S]*n_k/c (solver_ctmc_analyzer).</p>
+<p>Refused by name (LINE:unsupported:ServerParallelism): a non-FCFS station,
+an infinite server count, a degree above the server count, and setup and
+delay-off at the same station.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_setup">
+<span class="sig-name descname"><span class="pre">solver_ctmc_setup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_setup" title="Link to this definition"></a></dt>
+<dd><p>[SN, FOUND] = SOLVER_CTMC_SETUP(SN)</p>
+<p>Prepare SolverCTMC’s own copy of the struct for the stations that declare
+server setup and delay-off (Queue.setDelayOff). MATLAB twin of
+ctmc_setup in the Python state/setup_delayoff.py.</p>
+<p>Semantics (LDES): every server is ACTIVE, OFF, in SETUP or in DELAYOFF. An
+arrival takes an idle ACTIVE server; failing that a server in DELAYOFF,
+whose timer is cancelled and which serves the job at once (chosen uniformly
+among the DELAYOFF servers); failing that an OFF server starts its setup
+under the ARRIVING class’s law and the job waits; failing that the job
+waits. A departure that leaves the buffer empty starts the freed server’s
+delay-off under the DEPARTING class’s law. A completed setup makes the
+server ACTIVE and hands it the head-of-line job; an expired delay-off turns
+it OFF. All servers start ACTIVE.</p>
+<p>The station row ends with a block of server counts [off, setup(r,k)…,
+delayoff(r,k)…] (ACTIVE is the remainder of the server count), declared
+in the shared controller column 2R+1 of sn.nvars and appended (all zero) to
+the initial row. The layout goes to sn.ctmcstate{ind}.setup, read by
+State.afterEventExt and State.ctmcServerBound, and one local SETUP and one
+DELAYOFF sync action per class are appended to sn.sync. The caller
+generates the state space by reachability: a station may hold waiting jobs
+while its servers set up, which the population lattice does not enumerate.</p>
+<p>Served only at FCFS, with Markovian laws, a law pair for every served
+class, and not together with breakdowns, true BAS blocking, server pools,
+retrials, a MAP service or another controller block: each is refused by
+name (LINE:unsupported:SetupDelayOff).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_bmap_batches">
+<span class="sig-name descname"><span class="pre">solver_ctmc_bmap_batches</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">sync</span></em>, <em class="sig-param"><span class="pre">stateSpaceHashed</span></em>, <em class="sig-param"><span class="pre">DfiltAux</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_bmap_batches" title="Link to this definition"></a></dt>
+<dd><p>[SKIPA, GROUPS, DFILTAUX] = SOLVER_CTMC_BMAP_BATCHES(SN, SYNC, SSH, DFILTAUX)</p>
+<p>Generator arcs of the Source emissions of the classes that arrive by a BMAP.
+MATLAB twin of _bmap_source_groups / _batch_arrival_arcs in the Python CTMC
+handler (and of line_solver.api.state.batch_source).</p>
+<p>A BMAP stream is the sn.proc cell {D0, D1, D_1, …, D_B} (D1 = sum_b D_b):
+from modulating phase k the Source emits a batch of b jobs and moves to
+phase j at rate D_b(k,j). The ordinary Source departure of afterEventStation
+reads the aggregate D1 and so emits ONE job per epoch, and one (active,
+passive) sync pair cannot express a batch whose jobs are routed
+independently. The departure actions of those classes are therefore left
+out of the per-action loop of solver_ctmc (SKIPA) and expanded here: from
+each state, every emission (b, j) is split over the multinomial allocations
+of its b jobs to the Source’s routing destinations (each job routed
+independently with the sync passive probabilities), and the arrivals are
+applied ONE AT A TIME. A job its destination refuses (no successor in the
+enumerated space, e.g. a full queue or the cutoff) is lost, while the
+emission and its phase move still happen, as for a single arrival lost at a
+full station.</p>
+<p>GROUPS has one entry per (Source class, batch size, accepted and lost
+counts per destination), with fields</p>
+<blockquote>
+<div><p>arcs       sparse (state x state) rates of the group
+active     the Source DEP Event of the class
+isf_src    stateful index of the Source, class_src the class
+b          batch size
+accepted   rows [isf_dest, class_dest, count] of the accepted arrivals
+passives   one record per job for the LAL collect: the destination’s sync</p>
+<blockquote>
+<div><p>passive when accepted, a parked ctmc_region_arrival when lost</p>
+</div></blockquote>
+</div></blockquote>
+<p>The caller adds every group’s arcs to Q once, counts b*rate as departures
+at the Source and count*rate as arrivals at each destination. DFILTAUX gets
+the START/PREEMPT tags of every accepted arrival, at the arc’s rate.</p>
+<p>State-dependent routing out of a BMAP Source is refused
+(LINE:unsupported:Routing): its weights are drawn per departure from the
+pre-event state, which a batch of several jobs leaving at once does not
+define.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_matching_tput">
+<span class="sig-name descname"><span class="pre">solver_ctmc_matching_tput</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">space</span></em>, <em class="sig-param"><span class="pre">prob</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_matching_tput" title="Link to this definition"></a></dt>
+<dd><p>[X, ACC, RENEG] = SOLVER_CTMC_MATCHING_TPUT(SN, IST, SPACE, PROB)</p>
+<p>Per-class rates at Matching (FCFM) station IST from the stationary
+probabilities PROB of the local states SPACE (one row per state, the
+[c_1 k_1 … c_W k_W] word of State.matchingSpace):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>X     rate at which class-r jobs leave matched, both as the arrival and</dt><dd><p>as the waiting partner;</p>
+</dd>
+</dl>
+<p>ACC   rate of accepted class-r arrivals (matched at once or queued);
+RENEG rate at which waiting class-r jobs renege.</p>
+</div></blockquote>
+<p>The class-r arrival rate is the Source rate, the only feeder of the node.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_mdd_solve">
+<span class="sig-name descname"><span class="pre">lal_mdd_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">snapshot</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_mdd_solve" title="Link to this definition"></a></dt>
+<dd><p>[STATETABLE, INFO] = LAL_MDD_SOLVE(SNAPSHOT, ‘maxStates’, N)</p>
+<p>MDD aggregation for a finite LAL active/passive composition (MATLAB port of
+line_solver.lal.mdd.solve_mdd). Builds a local-event descriptor, the exact
+reachable set in a decision diagram (mdd_reachset) and the Miner-Ciardo-
+Donatelli level marginals (mdd_mcd). The explicit-frontier reachability and
+the irreducibility check store states and edges, but never a global
+generator or probability vector. MCD aggregation is approximate unless its
+structural certificate (INFO.noAggregation) says otherwise. Reducible chains
+are refused, because the MCD initialization does not implement the
+absorption weights of an initial distribution.</p>
+<p>STATETABLE has columns Agent, State, Probability; INFO is the mdd_mcd output.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lal_ctmc_solve">
+<span class="sig-name descname"><span class="pre">lal_ctmc_solve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">comp</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lal_ctmc_solve" title="Link to this definition"></a></dt>
+<dd><p>RESULT = LAL_CTMC_SOLVE(COMP, ‘maxStates’, N, ‘maxDenseBytes’, B, ‘snapshot’, MODEL)</p>
+<p>Exact finite CTMC analysis of a LAL Composition (MATLAB port of
+line_solver.lal.ctmc.solve_composition). This explicitly enumerated method
+is not an RCAT or product-form solution. The reachable state space is
+decomposed into closed classes, weighted by the absorption probabilities
+from the initial distribution.</p>
+<p>RESULT fields: states, probabilities (1xS), stateTable (Agent, State,
+Probability), actionTable (Action, Throughput), compiled, method (‘ctmc’).
+A resource limit raises LINE:unsupported:StateSpace (‘LAL CTMC: …’).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_region_arrival">
+<span class="sig-name descname"><span class="pre">ctmc_region_arrival</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">parked</span></em>, <em class="sig-param"><span class="pre">released</span></em>, <em class="sig-param"><span class="pre">prob</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_region_arrival" title="Link to this definition"></a></dt>
+<dd><p>REC = CTMC_REGION_ARRIVAL(NODE, CLASS, PARKED, RELEASED, PROB)</p>
+<p>An arrival record of an arc that the LAL embedding reads (options.lal_collect
+in solver_ctmc). MATLAB twin of RegionArrival in the Python CTMC handler.</p>
+<p>The finite capacity region generator (solver_ctmc_fcr_waitq) settles each
+sync action into one of several outcomes, and LAL labels each arc with the
+events that actually happened on it: the action’s passive arrival is
+admitted into the region (the sync’s own passive Event), or the job is
+PARKED in the region’s waiting queue (WAITQ) or destroyed (DROP) and arrives
+nowhere; and a transition that frees capacity RELEASED the head-of-line jobs
+it let in, each an arrival at its destination. A BMAP batch arc uses the same
+records: a batch member that its destination refuses is parked (lost,
+arriving nowhere). The fields mirror a sync Event’s passive part (node,
+event, class, prob), so EmbeddedNetwork reads the key the same way.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_spn_breaks_conservation">
+<span class="sig-name descname"><span class="pre">ctmc_spn_breaks_conservation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_spn_breaks_conservation" title="Link to this definition"></a></dt>
+<dd><p>TF = CTMC_SPN_BREAKS_CONSERVATION(SN)</p>
+<p>True when a closed Petri net has a mode that changes the token count of a
+chain.</p>
+<p>The population lattice of ctmc_ssg holds only the states whose closed chains
+sum to their populations. A Transition mode whose firing emits a different
+number of tokens of a chain than it consumes (a fork transition, 1 in and 2
+out) leaves that set at its first firing: on a fork-join net every successor
+of the initial marking fell outside it, the initial state was absorbing and
+every throughput came out 0. Such a net needs the reachability generator,
+exactly as fork-join does. The check is restricted to models whose classes
+are all closed, since the reachability generator has no cutoff for an open
+class.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>sn - NetworkStruct</strong></p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>tf - logical, true when some Transition mode is not chain-conservative</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_trigger_syncs">
+<span class="sig-name descname"><span class="pre">ctmc_trigger_syncs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">sync</span></em>, <em class="sig-param"><span class="pre">nstates</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_trigger_syncs" title="Link to this definition"></a></dt>
+<dd><p>[TRIGSYNC, TRIGARVD] = CTMC_TRIGGER_SYNCS(SN, SYNC, NSTATES)</p>
+<p>Flags the syncs that carry a TRIGGER signal (triggered customer movement)
+into a station with a nonzero row of SN.SIGNALTRIGGER, and allocates the
+sparse accumulators TRIGARVD{isf,r} (NSTATES x NSTATES) for the arrivals of
+moved class-r jobs at stateful node isf. Accumulators are allocated only for
+destination stations, all other cells stay empty. See ctmc_trigger_split.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_trigger_split">
+<span class="sig-name descname"><span class="pre">ctmc_trigger_split</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">node_p</span></em>, <em class="sig-param"><span class="pre">class_p</span></em>, <em class="sig-param"><span class="pre">state</span></em>, <em class="sig-param"><span class="pre">new_state</span></em>, <em class="sig-param"><span class="pre">stateSpaceHashed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_trigger_split" title="Link to this definition"></a></dt>
+<dd><p>[KEEPFRAC, MOVES] = CTMC_TRIGGER_SPLIT(SN, NODE_P, CLASS_P, STATE, NEW_STATE, STATESPACEHASHED)</p>
+<p>Third leg of a TRIGGER signal (Gelenbe’s triggered customer movement) for
+one arc of the CTMC generator loop in solver_ctmc.</p>
+<p>The loop builds the two-party arc STATE -&gt; NEW_STATE: the signal leaves its
+source and arrives at station i = NODE_P, where State.afterEventStationSignal
+removes one job as a NEGATIVE signal would. For a TRIGGER signal that job is
+not destroyed: with probability SN.SIGNALTRIGGER{CLASS_P}(i,k) it joins
+station k with its class c unchanged, and with the row deficit it leaves the
+network. This function returns how to split the arc:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>KEEPFRAC  fraction of the arc weight that stays on STATE -&gt; NEW_STATE</dt><dd><p>(job destroyed); 1 when the signal found station i empty</p>
+</dd>
+<dt>MOVES     struct array, one entry per reachable outcome of the arrival</dt><dd><p>at k: ns (target row of STATESPACEHASHED), frac (fraction of the
+arc weight), node/isf (receiving node and its stateful index),
+class (c), start/preempt (1 x K START/PREEMPT tags of the
+arrival at k, for the derived filtrations).</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>KEEPFRAC + sum([MOVES.frac]) = 1 except for arrivals that fall outside the
+truncated state space: those are losses (the job leaves), the same rule the
+rest of the CTMC applies to an arrival at a full station, so their share is
+kept on the original arc.</p>
+<p>STATE and NEW_STATE are rows of hashed local states (one per stateful node).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_state_supports">
+<span class="sig-name descname"><span class="pre">solver_ctmc_state_supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_state_supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON] = SOLVER_CTMC_STATE_SUPPORTS(SN, SOLVERNAME)</p>
+<dl class="simple">
+<dt>&#64;brief Can the State machinery (lang/+State) serve the impatience laws</dt><dd><p>this model declares?</p>
+</dd>
+</dl>
+<p>The rules of State.afterEventStation that a feature name cannot state,
+asked as a predicate rather than raised. The explicit-generator methods of
+SolverCTMC and BOTH engines of SolverSSA drive the same afterEvent code
+(the serial engine directly, the NRM through its own propensities, which
+read sn.retrialMu as a memoryless rate), so each solver used to carry a
+copy of these tests at the top of its analyzer (solver_ctmc.m,
+solver_ssa.m) and nothing above them asked: model.help offered
+ctmc.default and every ssa.* row on a model with a phase-type patience,
+and each then raised. ONE BODY, FOUR CALLERS: the two analyzers, which
+raise, and the two supportsModelMethod gates, which answer.</p>
+<p>What it refuses, and why the registry cannot: Reneging, Balking and Retrial
+are DECLARED by both solvers, and the rules are about the LAW behind them,
+i.e. reneging with a non-exponential patience, balking outside
+QUEUE_LENGTH, a non-exponential retrial delay, a finite maxAttempts, an
+abandonment from the orbit (no afterEvent has one), a
+retrial station serving more than one class.</p>
+<p>The multi-server DPS/GPS station afterEventStation also refuses is NOT a
+rule here: Queue.setNumServers refuses it at construction, so no built
+model carries one and the analyzer’s own raise is the only guard it needs.</p>
+<p>&#64;param sn NetworkStruct of the model
+&#64;param solverName ‘SolverCTMC’ or ‘SolverSSA’, named in the refusal
+&#64;return bool true when the model may run
+&#64;return reason the refusal, or ‘’ when BOOL is true</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_reward">
+<span class="sig-name descname"><span class="pre">solver_ctmc_reward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_reward" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_CTMC_REWARD Compute steady-state and transient rewards</p>
+<p>[STEADYSTATE, NAMES, STATESPACE, PI, V, T] = SOLVER_CTMC_REWARD(SN, OPTIONS)</p>
+<dl>
+<dt>Computes both steady-state expected rewards using the stationary distribution:</dt><dd><p>E[r] = sum_s pi(s) * r(s)</p>
+</dd>
+<dt>and transient value functions using uniformization with value iteration:</dt><dd><p>V^{k+1}(s) = r(s) + sum_{s’} P(s,s’) * V^k(s’)</p>
+</dd>
+<dt>INPUTS:</dt><dd><p>sn      - NetworkStruct with .reward field populated
+options - Solver options with:</p>
+<blockquote>
+<div><p>.rewardIterations - Number of iterations for transient (default 1000)</p>
+</div></blockquote>
+</dd>
+<dt>OUTPUTS:</dt><dd><p>steadyStateRewards - Vector of steady-state expected rewards [nRewards x 1]
+rewardNames        - Cell array of reward names
+stateSpace         - State space matrix [nStates x nDims]
+pi                 - Stationary distribution [1 x nStates]
+V                  - Cell array of value functions {nRewards x 1}</p>
+<blockquote>
+<div><p>Each V{r} is [Tmax+1 x nStates] matrix</p>
+</div></blockquote>
+<p>t                  - Time vector (scaled by uniformization rate)</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_ratecomplement">
+<span class="sig-name descname"><span class="pre">solver_ctmc_ratecomplement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D</span></em>, <em class="sig-param"><span class="pre">nonimm</span></em>, <em class="sig-param"><span class="pre">imm</span></em>, <em class="sig-param"><span class="pre">Q12</span></em>, <em class="sig-param"><span class="pre">Q22</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_ratecomplement" title="Link to this definition"></a></dt>
+<dd><p>R = SOLVER_CTMC_RATECOMPLEMENT(D, NONIMM, IMM, Q12, Q22)</p>
+<p>Long-run rate of an action, as seen from each tangible (non-vanishing) state,
+given the action’s rate filter D over the full state space.</p>
+<p>Vanishing states are removed from the generator by stochastic complementation,
+so an action that fires only in vanishing states (a fork firing, a join
+departure, or the firing of an immediate SPN mode) would be lost if its rate
+were read off the tangible rows alone. The rate observed from tangible state s
+is the direct exit rate via the action plus the expected number of firings
+along the vanishing chain entered from s:</p>
+<blockquote>
+<div><p>r = D(nonimm,:)*1 + Q12*(-Q22)^(-1)*(D(imm,:)*1)</p>
+</div></blockquote>
+<p>where Q12 and Q22 are the tangible-to-vanishing and vanishing-to-vanishing
+blocks returned by ctmc_stochcomp.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_pools">
+<span class="sig-name descname"><span class="pre">solver_ctmc_pools</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_pools" title="Link to this definition"></a></dt>
+<dd><p>SN = SOLVER_CTMC_POOLS(SN)</p>
+<p>Rewrite every heterogeneous-server station (Queue.addServerType) into the
+form the CTMC state space enumerates exactly, following the LDES semantics.</p>
+<p>A class-r job in service at a pooled station occupies one server of ONE
+compatible pool t, and is served by that pool’s law (setHeteroService), or by
+the station’s own law for r when the pool declares none. The per-class
+service process is therefore replaced by a block-diagonal phase-type law with
+one block per compatible pool, taken in ascending pool order: a phase of the
+class-r server block identifies both the pool and the service phase. The
+pool bookkeeping, which the event handler State.afterEventStationPool and the
+enumerator State.fromMarginalPool read, is stored in
+sn.nodeparam{ind}.ctmcpool:</p>
+<blockquote>
+<div><p>ntypes, count(t), compat(t,r)     pools, their sizes, class compatibility
+policy                            HeteroSchedPolicy of the station
+pools{r}                          compatible pools of r, ascending
+off{r}(k), len{r}(k)              offset and length of block k of class r
+alpha{r}{k}, exit{r}{k}, D0{r}{k} entry vector, exit rates, D0 of block k
+fsfrate(t,r)                      1/mean of the law of r at pool t (FSF)
+alfsorder                         pools by ascending number of classes (ALFS)
+rotate, perms, varpos             ALIS/FAIRNESS pool order, see below</p>
+</div></blockquote>
+<p>ALIS and FAIRNESS keep a global pool order: a job picks the first pool of
+that order among those with a free compatible server and that pool moves to
+the back, but only when it had more than one candidate. When some class has
+two or more compatible pools the order is part of the state: it is the index
+into ctmcpool.perms held in the shared trailing local variable (nvars column
+2*R+1), at position ctmcpool.varpos of the local-variable block.</p>
+<p>The rewrite is idempotent (a station already carrying ctmcpool is skipped),
+so a struct returned by solver_ctmc can be handed back to it. It also adds
+the PHASE synchronizations a pool law with more than one phase needs, and
+rebuilds sn.state for the pooled stations in the new layout.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_mdd_supports">
+<span class="sig-name descname"><span class="pre">solver_ctmc_mdd_supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_mdd_supports" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON, P, KIND] = SOLVER_CTMC_MDD_SUPPORTS(SN, OPTIONS)</p>
+<p>&#64;brief Can the mdd decision-diagram method be asked for this model?</p>
+<p>The model-shape gate of the mdd method, asked as a predicate rather than
+raised. SOLVER_CTMC_MDD_ANALYZER calls it before it builds anything, and
+SolverCTMC.supportsModelMethod calls it so that a CALLER (model.help,
+findSolver, SolverAUTO) sees the same verdict without paying for a run.
+One predicate with two callers is what stops the report and the analyzer
+from disagreeing about which models the method serves.</p>
+<p>A STOCHASTIC PETRI NET IS EXEMPT from the shape rules: a Place model is
+read through SPN_MDD, which builds the reachable set and the Kronecker
+descriptor from the marking rather than from the (station,class) encoding,
+so neither the single-class rule nor the closed-population rule applies to
+it. The transient rule binds it all the same.</p>
+<p>THE TWO DEEPER RULES ARE HERE TOO, and the analyzer reads their products
+off this predicate rather than recomputing them: P is the station-to-station
+routing chain of the single class, which must be stochastic (a completion
+must move the job to another station, so a Router or a leak refuses), and
+KIND is the local-state encoding the disciplines and service laws admit,
+‘np’ (count, or count plus one non-preemptive phase) or ‘ps’ (per-phase
+counts, shared servers only). Both are decided from sn alone, so a caller
+is told about them at the same price as the class count. On a net, or on a
+refusal, P and KIND are empty.</p>
+<p>&#64;param sn NetworkStruct of the model
+&#64;param options solver options (read for timespan); optional
+&#64;return bool true when the mdd method may run
+&#64;return reason the refusal, or ‘’ when BOOL is true
+&#64;return P station-to-station routing matrix of the single class
+&#64;return kind ‘np’ or ‘ps’, the local-state encoding to build</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_transient_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ctmc_transient_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_transient_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[T,PIT,QNT,UNT,RNT,TNT,CNT,XNT,INFGEN,STATESPACE,STATESPACEAGGR,EVENTFILTRATION,RUNTIME,FNAME] = SOLVER_CTMC_TRANSIENT_ANALYZER(QN, OPTIONS)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_margaggr">
+<span class="sig-name descname"><span class="pre">solver_ctmc_margaggr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_margaggr" title="Link to this definition"></a></dt>
+<dd><p>[PNIR,PI,RUNTIME,FNAME] = SOLVER_CTMC_MARGAGGR(QN, OPTIONS)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_marg">
+<span class="sig-name descname"><span class="pre">solver_ctmc_marg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_marg" title="Link to this definition"></a></dt>
+<dd><p>[PNIR,RUNTIME,FNAME] = SOLVER_CTMC_MARG(QN, OPTIONS)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_mapc">
+<span class="sig-name descname"><span class="pre">solver_ctmc_mapc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_mapc" title="Link to this definition"></a></dt>
+<dd><p>SN = SOLVER_CTMC_MAPC(SN)</p>
+<p>Rewrite the MAP (and MMPP2) service of every multiserver FCFS station into
+the pair form the CTMC needs to follow the law JMT and both LDES engines
+sample: ONE station-level sampler per (station, class), whose every draw
+starts in the phase the previous draw ENDED in, draws chained in service-start
+order and idle periods included.</p>
+<p>With c &gt; 1 servers the next start can happen while earlier draws are still in
+progress, so the landing phase of a draw must be known when it starts. With
+V = (-D0)D1, a draw started in h ends in j with probability V(h,j). A busy
+server is therefore a PAIR (i,j): current phase i and predetermined landing j,
+which moves i-&gt;k at D0(i,k)V(k,j)/V(i,j) and completes at D1(i,j)/V(i,j) (the
+Doob transform of D0 conditioned on ending in j). The per-class memory local
+variable keeps its meaning of carried phase h in 1..p, but it is now the
+landing phase of the most recently STARTED draw: a start from h enters pair
+(h,j) with probability V(h,j) and sets h := j, while phase moves and
+completions leave it alone. For a renewal MAP (V(i,j) = alpha(j)) the chain
+reduces in law to PH/c; with c = 1 the station is left untouched.</p>
+<p>The pair law is stored as the lifted MAP D0p (conditioned moves) and
+D1p((i,j),(j,j’)) = D1(i,j)/V(i,j)*V(j,j’), which is equivalent in law to the
+original MAP. The bookkeeping that State.afterEventStation and
+State.fromMarginal read is sn.ctmcmapc{ist,r}: p, pairs (T x 2), V and done.
+The rewrite is idempotent and rebuilds sn.state of the rewritten stations.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_jointaggr">
+<span class="sig-name descname"><span class="pre">solver_ctmc_jointaggr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_jointaggr" title="Link to this definition"></a></dt>
+<dd><p>[PNIR,RUNTIME,FNAME] = SOLVER_CTMC_JOINTAGGR(QN, OPTIONS)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_joint">
+<span class="sig-name descname"><span class="pre">solver_ctmc_joint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_joint" title="Link to this definition"></a></dt>
+<dd><p>[PNIR,RUNTIME,FNAME] = SOLVER_CTMC_JOINT(QN, OPTIONS)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_gdfactor">
+<span class="sig-name descname"><span class="pre">solver_ctmc_gdfactor</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">stateSpaceAggr</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_gdfactor" title="Link to this definition"></a></dt>
+<dd><p>GDFACTOR = SOLVER_CTMC_GDFACTOR(SN, STATESPACEAGGR, OPTIONS)</p>
+<p>Tabulates the globally state-dependent rate scaling phi(n) declared through
+setGlobalDependence, one evaluation per CTMC state. Returns an
+(nstates x nstations*nclasses) matrix whose (s, i + (r-1)*M) entry is the
+scaling of class r at station i in state s, i.e. the column-major flattening
+of the (nstations x nclasses) matrix phi returns.</p>
+<p>The handle is evaluated ONCE per state and never per transition: phi may be
+expensive (a bandwidth-sharing allocation solves a convex program per call),
+and within a state it is a constant that multiplies every rate at that state.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_fcr_waitq">
+<span class="sig-name descname"><span class="pre">solver_ctmc_fcr_waitq</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_fcr_waitq" title="Link to this definition"></a></dt>
+<dd><p>[SS,SSA,SSH,DFILT,SN,BASBLOCKQ,DFILTAUX,LALEVENTS]=SOLVER_CTMC_FCR_WAITQ(SN,OPTIONS)</p>
+<p>LALEVENTS is filled only when the LAL embedding asks for the arcs
+(options.lal_collect, see solver_ctmc): one event per (action, outcome),
+where each settled arc is tagged with whether the action’s passive arrival
+was ADMITTED (false when the region parked the job under WAITQ or destroyed
+it under DROP) and with the (destination, class) of every head-of-line job
+the release cascade let in. The event’s passives are then the sync’s own
+passive when admitted, else a parked record, plus one released arrival
+record per released job (ctmc_region_arrival); the true-BAS become-blocked
+arcs (sentinel action 0) are an event with no records. Otherwise empty.</p>
+<p>DFILTAUX carries the derived START/PREEMPT filtrations, as in solver_ctmc.
+Here a single transition can start several services: the FIFO release
+cascade admits blocked jobs one after another, and each admission may take a
+server. The tags therefore accumulate along the cascade path and are written
+once, at the settled state, weighted by the same rate as the transition.
+Reachability-based state space and per-action rate filters for models with
+a finite capacity region (FCR) whose drop rule is WAITQ (waiting queue).</p>
+<p>JMT WAITQ semantics (reference, mirrored by LDES): a job refused entry to a
+full region leaves the upstream station and waits in a per-region FIFO of
+(class, destination) tokens outside the region; after every transition that
+frees region capacity, tokens are released strictly in FIFO order (head-of-
+line: a stuck head blocks the queue) as long as the admission constraints
+(global cap, per-class caps, memory budget, linear constraints A*x&lt;=b)
+permit; a fresh arrival that satisfies the constraints is admitted even if
+the FIFO is non-empty (it overtakes a head stuck on a different constraint).
+Blocked jobs are counted neither in the region occupancy nor in any station
+state, so station QLen excludes them, matching the JMT report convention.</p>
+<p>True-BAS blocking between two stations is orthogonal to the region rule and
+is handled here as it is in the default generator: when a service completion
+at a BAS blocking station finds its destination unable to admit the job, the
+job is HELD AT THE SERVER (blocked marker set) rather than the departure
+being voided. Voiding it instead frees the server to re-serve the same job,
+which for exponential service is NOT equivalent to BAS: on release the held
+job enters the destination immediately, whereas a re-serving server must
+first draw a fresh completion, and throughput is understated. Those
+become-blocked arcs change the chain but are not departures, so they are
+accumulated separately in BASBLOCKQ and never enter DFILT.</p>
+<p>The CTMC state is augmented as [h(1:nstateful), buf_1, …, buf_F] where h
+are the per-node hashed states and buf_f is the token FIFO of region f,
+padded with zeros to its maximum length. Classes whose region rule is DROP
+keep the transition-censoring behavior of the default generator (exact for
+memoryless sources, cross-validated against JMT).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_mdd_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ctmc_mdd_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_mdd_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,INFO] = SOLVER_CTMC_MDD_ANALYZER(SN, OPTIONS)
+[QN,UN,RN,TN,CN,XN,INFO] = SOLVER_CTMC_MDD_ANALYZER(SN, OPTIONS, MODEL)
+Stationary analysis of a closed single-class network, or of a stochastic
+Petri net, whose CTMC state space is held in a decision diagram and solved by
+level aggregation, after
+A.S. Miner, G. Ciardo, S. Donatelli, “Using the exact state space of a Markov
+model to compute approximate stationary measures”, SIGMETRICS 2000.</p>
+<p>This is the ‘mdd’ method of SolverCTMC. It never forms the <a href="#id1"><span class="problematic" id="id2">|S|</span></a>-state
+generator: the reachable set is stored in an MDD and K coupled level-CTMCs
+are iterated to a fixed point, so the memory cost is O(sum_k <a href="#id3"><span class="problematic" id="id4">|M_k|</span></a>) rather
+than O(<a href="#id5"><span class="problematic" id="id6">|S|</span></a>). The saving grows with the number of stations, and is negative
+at K=3, where the diagram compresses nothing.</p>
+<p>– Exactness
+The single approximation is Pr{i_k | alpha} = Pr{i_k | p}. It is EXACT on
+product-form networks (paper Sec. 5), which covers exponential service under
+any work-conserving discipline and general service at PS or IS stations
+(BCMP types 2 and 3). It is an approximation otherwise, notably phase-type
+service at FCFS or LCFS, where errors of a fraction of a percent on the mean
+queue lengths have been observed.</p>
+<p>– Petri nets
+Passing MODEL routes a net holding Places and Transitions through SPN_MDD
+instead of MDD_DESCRIPTOR: the levels are then (place, class) pairs plus one
+phase level per phase-type mode, and the measures come back per place. The
+approximation is the same Eq. 5 as for a queueing network, and it is exact on
+a product-form net, which SolverNC’s ‘rec’ method (SOLVER_NC_SPN_ANALYZER)
+solves exactly and far more cheaply – the aggregation earns its place on the
+nets that have NO product form.</p>
+<p>A net carries no per-station service rate, so MDD_MCD returns only the level
+marginals. The token throughput is then assembled here from the mode rates
+and those marginals, under the SAME independence across levels that the
+aggregation already assumes: it is the method’s own approximation applied
+once more, not a second one layered on top.</p>
+<p>– Output
+QN,UN,RN,TN : per station, mean queue length, utilization, response time and</p>
+<blockquote>
+<div><p>throughput</p>
+</div></blockquote>
+<p>CN,XN       : per class, system response time and throughput
+INFO        : struct with the diagram, the descriptor, the level sizes and</p>
+<blockquote>
+<div><p>the iteration count</p>
+</div></blockquote>
+<p>See also: <a class="reference internal" href="api.mdd.html#mdd_mcd" title="mdd_mcd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_mcd()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_descriptor" title="mdd_descriptor"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_descriptor()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_ps" title="mdd_ps"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_ps()</span></code></a>, <a class="reference internal" href="api.mdd.html#mdd_reachset" title="mdd_reachset"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">mdd_reachset()</span></code></a>, <a class="reference internal" href="api.spn.html#spn_mdd" title="spn_mdd"><code class="xref mat mat-func docutils literal notranslate"><span class="pre">spn_mdd()</span></code></a>, <code class="xref mat mat-class docutils literal notranslate"><span class="pre">SolverCTMC</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_chain">
+<span class="sig-name descname"><span class="pre">solver_ctmc_chain</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">chain</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_chain" title="Link to this definition"></a></dt>
+<dd><p>[PI, INFGEN, STATESPACE, RUNTIME] = SOLVER_CTMC_CHAIN(CHAIN, OPTIONS)</p>
+<p>Steady-state analysis of a user-supplied Markov chain, i.e. a MarkovProcess
+(CTMC, generator Q) or a MarkovChain (DTMC, transition matrix P). INFGEN is
+Q for a CTMC and the uniformized generator P-I for a DTMC, which carries the
+same stationary vector. STATESPACE is the state space attached to the chain,
+or the state indices when the chain carries none.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_avg_from_pi">
+<span class="sig-name descname"><span class="pre">solver_ctmc_avg_from_pi</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">pivec</span></em>, <em class="sig-param"><span class="pre">StateSpace</span></em>, <em class="sig-param"><span class="pre">StateSpaceAggr</span></em>, <em class="sig-param"><span class="pre">arvRates</span></em>, <em class="sig-param"><span class="pre">depRates</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_avg_from_pi" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_CTMC_AVG_FROM_PI  Map a state distribution to mean performance metrics.</p>
+<dl class="simple">
+<dt>[QN,UN,RN,TN,CN,XN] = SOLVER_CTMC_AVG_FROM_PI(SN, PIVEC, STATESPACE,</dt><dd><p>STATESPACEAGGR, ARVRATES, DEPRATES)</p>
+</dd>
+</dl>
+<p>Given an arbitrary probability vector PIVEC over the enumerated CTMC state
+space of SN (rows of STATESPACE / STATESPACEAGGR), returns the per-(station,
+class) mean queue length QN, utilization UN, response time RN, throughput TN,
+system response time CN and system throughput XN. The discipline-aware mapping
+is identical to the steady-state reduction performed by solver_ctmc_analyzer;
+it is factored here so that callers holding their own distribution (e.g. the
+SolverENV state-vector analyzer, which time-averages a transient distribution)
+can reuse it without re-solving for the stationary vector.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_auxrates">
+<span class="sig-name descname"><span class="pre">solver_ctmc_auxrates</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">DfiltAux</span></em>, <em class="sig-param"><span class="pre">probSysState</span></em>, <em class="sig-param"><span class="pre">wset</span></em>, <em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">K</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_auxrates" title="Link to this definition"></a></dt>
+<dd><p>[STARTN, PREEMPTN] = SOLVER_CTMC_AUXRATES(DFILTAUX, PROBSYSSTATE, WSET, M, K)</p>
+<p>Reduce the derived START/PREEMPT filtrations to (station x class) rates:
+StartN(i,r) = pi * F_start{i,r} * e, the long-run number of class-r service
+starts per unit time at station i, and likewise for preemptions. Summing the
+row of the filtration and weighting by the stationary probability is the
+same reduction the departure rates use, so the two are directly comparable:
+StartN == TN + PreemptN at a lossless station.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_auxfilt_init">
+<span class="sig-name descname"><span class="pre">solver_ctmc_auxfilt_init</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">Q</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_auxfilt_init" title="Link to this definition"></a></dt>
+<dd><p>DFILTAUX = SOLVER_CTMC_AUXFILT_INIT(SN, Q)</p>
+<p>Allocate the derived START/PREEMPT filtrations: one all-zero sparse matrix
+of the shape of Q per (station, class). DFILTAUX.start{i,r}(s,ns) will hold
+the rate at which the transition s -&gt; ns starts a class-r service at station
+i, and DFILTAUX.preempt{i,r}(s,ns) the rate at which it pushes a class-r job
+in service back into the buffer there.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_chain_transient">
+<span class="sig-name descname"><span class="pre">solver_ctmc_chain_transient</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">chain</span></em>, <em class="sig-param"><span class="pre">pi0</span></em>, <em class="sig-param"><span class="pre">timespan</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_chain_transient" title="Link to this definition"></a></dt>
+<dd><p>[PI_T, T] = SOLVER_CTMC_CHAIN_TRANSIENT(CHAIN, PI0, TIMESPAN)</p>
+<p>Transient distribution of a user-supplied Markov chain over TIMESPAN =
+[t0,t1]. For a MarkovProcess the Kolmogorov forward equations are integrated
+from PI0; for a MarkovChain the distribution is advanced one step per unit
+of time, so the returned T holds the integer steps within TIMESPAN.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ctmc_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">stationaryFcn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,CN,XN,INFGEN,STATESPACE,STATESPACEAGGR,EVENTFILTRATION,RUNTIME,FNAME,sn,AUXFILTRATION,STARTN,PREEMPTN] = SOLVER_CTMC_ANALYZER(sn, OPTIONS)</p>
+<p>AUXFILTRATION carries the derived START/PREEMPT filtrations (see
+solver_ctmc); STARTN and PREEMPTN are the corresponding (station x class)
+rates pi*F*e: how often per unit time a class-r service starts at station i,
+and how often a class-r job in service is pushed back into the buffer there.
+For a lossless station with no in-service abandonment they satisfy
+STARTN == TN + PREEMPTN, which is the identity the tags exist to expose.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc">
+<span class="sig-name descname"><span class="pre">solver_ctmc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc" title="Link to this definition"></a></dt>
+<dd><p>[Q,SS,SSQ,DFILT,ARVRATES,DEPRATES,QN,DFILTAUX]=SOLVER_CTMC(QN,OPTIONS)</p>
+<p>DFILTAUX carries the two DERIVED event filtrations, DFILTAUX.start{i,r} and
+DFILTAUX.preempt{i,r}: the (state x state) rate at which a class-r job
+begins holding a server at station i, and the rate at which one is pushed
+back into the buffer there. They are deliberately NOT appended to DFILT: a
+START rides on the SAME arc as the ARV or DEP that causes it, so adding it
+to the eventFilt cell would double-count D1 in &#64;SolverCTMC/sample.m
+(D0 = infGen - sum(eventFilt)) and break the pairing with sn.sync that
+getGenerator.m asserts. See _kb/06-solver-catalog.md.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_stationary">
+<span class="sig-name descname"><span class="pre">ctmc_stationary</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">StateSpace</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">pi0seed</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_stationary" title="Link to this definition"></a></dt>
+<dd><p>PI = CTMC_STATIONARY(Q, STATESPACE, SN, OPTIONS, PI0SEED)</p>
+<p>Single entry point for the stationary distribution of a CTMC generated from a
+NetworkStruct.</p>
+<p>All the stationary mass of a reducible chain lives in its bottom strongly
+connected components, each weighted by the probability of being absorbed in it
+from the declared initial state; every other state is transient and carries
+zero. The block decomposition handles the irreducible case as the degenerate
+one BSCC / no transient states, so every CTMC solve goes through it and no
+dispatch can disagree with the algorithm about whether a chain is reducible.</p>
+<p>PI0SEED (optional) is the first-entry distribution solver_ctmc carries for
+a VANISHING initial state (DfiltAux.pi0): stochastic complementation removed
+the declared state, so it is the distribution the chain actually starts
+from, and it seeds the absorption when the point-mass lookup misses.</p>
+<p>See _kb/11-conventions-and-gotchas.md.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_signal_lossy">
+<span class="sig-name descname"><span class="pre">ctmc_signal_lossy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">arvRates</span></em>, <em class="sig-param"><span class="pre">probSysState</span></em>, <em class="sig-param"><span class="pre">wset</span></em>, <em class="sig-param"><span class="pre">isf</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_signal_lossy" title="Link to this definition"></a></dt>
+<dd><p>LOSSY = CTMC_SIGNAL_LOSSY(SN, ARVRATES, PROBSYSSTATE, WSET, ISF)</p>
+<p>Classes whose jobs can be annihilated by a G-network signal at the stateful
+node ISF, as a 1 x nclasses logical row. Such a job leaves the station
+without a service completion, so the arrival-based utilization estimator
+(offered load) is invalid there and only the departure-based (carried load)
+estimator UN = T * E[S] / c is meaningful.</p>
+<p>A signal class R is active at ISF when its stationary arrival rate there is
+positive. A targeted signal (SN.SIGNALTARGET(R) &gt;= 1) only removes that
+class; an untargeted one is class-agnostic and removes any non-signal class,
+matching State.afterEventStationSignal, MAM and LDES.</p>
+<p>Copyright (c) 2012-2025, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_signal_busy">
+<span class="sig-name descname"><span class="pre">ctmc_signal_busy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">ind</span></em>, <em class="sig-param"><span class="pre">ist</span></em>, <em class="sig-param"><span class="pre">schedIst</span></em>, <em class="sig-param"><span class="pre">SIst</span></em>, <em class="sig-param"><span class="pre">StateSpace</span></em>, <em class="sig-param"><span class="pre">istSpaceShift</span></em>, <em class="sig-param"><span class="pre">wset</span></em>, <em class="sig-param"><span class="pre">probSysState</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_signal_busy" title="Link to this definition"></a></dt>
+<dd><dl class="simple">
+<dt>UNB = CTMC_SIGNAL_BUSY(SN, IND, IST, SCHEDIST, SIST, STATESPACE,</dt><dd><p>ISTSPACESHIFT, WSET, PROBSYSSTATE)</p>
+</dd>
+</dl>
+<p>Exact per-class busy-server fraction at station IST, read off the enumerated
+state space as a 1 x nclasses row.</p>
+<p>For a class that a G-network signal can annihilate, the departure-based
+estimator T*E[S]/c is exact only under exponential service: a job destroyed
+mid-service leaves behind busy time with no completion, so with phase-type
+service T*E[S]/c under-counts (M/Er2/1 with lambda+=0.5, lambda-=0.4 gives
+0.34941 against a true 0.37696). The in-service occupancy below is exact for
+any service process.</p>
+<p>PS-like disciplines share the servers among all resident jobs, so class k
+gets the weighted share n_k w_k / sum_j n_j w_j of the busy servers; the
+remaining disciplines expose the in-service indicator directly through
+State.toMarginal.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ctmc_refuse_nonmarkov">
+<span class="sig-name descname"><span class="pre">ctmc_refuse_nonmarkov</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ctmc_refuse_nonmarkov" title="Link to this definition"></a></dt>
+<dd><p>CTMC_REFUSE_NONMARKOV(SN) refuse a law that config.nonmkv=’none’ left without
+a phase-type representation.</p>
+<p>sn_nonmarkov_toph returns early under ‘none’, so a Gamma, Weibull, Det, …
+reaches the CTMC as its raw parameters. The generator has no phases to
+enumerate for it, so the law is refused by its FeatureSet name
+(LINE:unsupported:Gamma, …) instead of being solved as something else.
+The same rule holds in the JAR, python and C++ CTMC.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="cache_delayed_hit_rate">
+<span class="sig-name descname"><span class="pre">cache_delayed_hit_rate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">isf</span></em>, <em class="sig-param"><span class="pre">InfGen</span></em>, <em class="sig-param"><span class="pre">StateSpace</span></em>, <em class="sig-param"><span class="pre">probSysState</span></em><span class="sig-paren">)</span><a class="headerlink" href="#cache_delayed_hit_rate" title="Link to this definition"></a></dt>
+<dd><p>CACHE_DELAYED_HIT_RATE Exact delayed-hit rate of a retrieval-aware cache.</p>
+<p>&#64;brief Delayed-hit completion rate per originating class, as a transition
+reward over a solved CTMC.</p>
+<p>A fetch of item i completes on exactly the transitions that clear block A bit
+i, and each such transition releases the block-B counts of item i as delayed
+hits. The rate is therefore a TRANSITION reward over the generator, not a
+state reward: the alternative arrival-rate identity lambda_i*phi_i is only
+PASTA-exact. Shared by the CTMC analyzer and by the environment blend, which
+solves the same generators one stage at a time.</p>
+<p>&#64;param sn NetworkStruct whose state space STATESPACE enumerates.
+&#64;param isf Stateful index of the cache node.
+&#64;param InfGen Infinitesimal generator of the stage, rows matching STATESPACE.
+&#64;param StateSpace Enumerated state space, one row per state.
+&#64;param probSysState Stationary probability of each row of STATESPACE.
+&#64;return delayedRate (1 x nclasses) delayed-hit rate per originating class;</p>
+<blockquote>
+<div><p>all zeros when the cache has no retrieval sub-system.</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ctmc_auxfilt_add">
+<span class="sig-name descname"><span class="pre">solver_ctmc_auxfilt_add</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">DfiltAux</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">ns</span></em>, <em class="sig-param"><span class="pre">w</span></em>, <em class="sig-param"><span class="pre">starttag</span></em>, <em class="sig-param"><span class="pre">preempttag</span></em>, <em class="sig-param"><span class="pre">irow</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ctmc_auxfilt_add" title="Link to this definition"></a></dt>
+<dd><p>DFILTAUX = SOLVER_CTMC_AUXFILT_ADD(DFILTAUX, SN, NODE, S, NS, W, STARTTAG, PREEMPTTAG, IROW)</p>
+<p>Accumulate the START/PREEMPT annotation of one successor row into the
+derived filtrations of the station behind NODE. W is the same weight the
+caller added to Dfilt{a}(S,NS), so the filtration integrates rate * count
+and pi*F*e is a rate of starts (or of preemptions) per unit time.</p>
+<p>IROW selects the annotated successor row; a node that is not a station, or
+an event that tagged nothing, contributes nothing.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.BA.html" class="btn btn-neutral float-left" title="solvers.BA" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.ENV.html" class="btn btn-neutral float-right" title="solvers.ENV" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

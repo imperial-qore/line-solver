@@ -1,0 +1,20 @@
+<map id="line::lal::ExtSync" name="line::lal::ExtSync">
+<area shape="rect" id="Node000001" title="Hand passives that join every event of an embedded part carrying a key matching pattern." alt="" coords="96,363,227,388"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,143,118,169"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="59,181,43,205,30,233,25,263,26,277,32,291,50,315,74,334,126,360,124,365,71,339,46,319,27,293,21,278,19,263,25,231,38,202,54,178"/>
+<area shape="rect" id="Node000004" href="$structline_1_1lal_1_1NodeEvent.html" title="Key of an embedded node action: (node, EventType, class | mode)." alt="" coords="87,267,236,292"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="93,178,155,265,151,268,89,181"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,59,77,143,72,143,72,59"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="164,306,164,362,159,362,159,306"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="260,267,439,292"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="316,300,186,365,183,360,313,296"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="194,136,353,176"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="280,189,288,216,301,241,313,254,328,264,325,269,310,258,296,244,283,218,275,190"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="201,13,346,38"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="276,52,276,136,271,136,271,52"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="377,143,506,169"/>
+<area shape="poly" id="edge8_Node000005_Node000010" title=" " alt="" coords="426,181,360,268,356,265,422,178"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="422,13,461,38"/>
+<area shape="poly" id="edge9_Node000010_Node000011" title=" " alt="" coords="444,52,444,143,439,143,439,52"/>
+</map>

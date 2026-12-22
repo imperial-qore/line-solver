@@ -1,0 +1,23 @@
+<map id="line::qsys::Mg1SetupResult&lt; T &gt;" name="line::qsys::Mg1SetupResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="MATLAB&#39;s [W, Wq, U, Q, res] outputs." alt="" coords="1359,119,1595,145"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,135,44,161"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="56,130,133,101,181,90,229,85,1185,85,1250,88,1315,96,1424,117,1423,122,1314,101,1250,94,1185,91,229,91,182,95,135,106,58,135"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="529,163,684,218"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="58,144,248,145,376,151,506,164,530,168,529,173,505,169,376,156,248,150,58,150"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="166,198,295,223"/>
+<area shape="poly" id="edge6_Node000005_Node000002" title=" " alt="" coords="46,169,69,187,117,203,166,209,165,214,116,208,67,192,42,173"/>
+<area shape="rect" id="Node000003" href="$structline_1_1qsys_1_1QsysResT.html" title=" " alt="" coords="1087,209,1281,234"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="1239,202,1433,142,1435,147,1241,207"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="698,190,867,196,1063,207,1087,209,1086,214,1062,212,867,201,698,195"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="309,211,403,212,505,207,529,204,529,209,506,212,403,217,309,217"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="529,246,684,301"/>
+<area shape="poly" id="edge11_Node000009_Node000005" title=" " alt="" coords="261,229,291,247,325,261,377,273,430,278,529,278,529,283,430,283,376,278,323,267,288,252,258,234"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="563,327,650,353"/>
+<area shape="poly" id="edge7_Node000003_Node000006" title=" " alt="" coords="663,336,813,326,903,314,991,296,1083,265,1156,232,1159,237,1085,270,993,301,903,319,813,331,664,342"/>
+<area shape="rect" id="Node000008" href="$structline_1_1qsys_1_1QsysResT.html" title="MATLAB&#39;s res struct: named measures in insertion order, plus res.analyzer." alt="" coords="797,239,992,265"/>
+<area shape="poly" id="edge12_Node000008_Node000006" title=" " alt="" coords="663,323,773,292,859,262,860,267,774,297,664,329"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="161,320,300,360"/>
+<area shape="poly" id="edge8_Node000006_Node000007" title=" " alt="" coords="314,337,563,337,563,343,314,343"/>
+<area shape="poly" id="edge9_Node000003_Node000008" title=" " alt="" coords="1005,238,1086,229,1086,234,1006,243"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="698,264,797,257,797,262,698,269"/>
+</map>

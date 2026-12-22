@@ -1,0 +1,13 @@
+<map id="line::env::EnvCompressOptions" name="line::env::EnvCompressOptions">
+<area shape="rect" id="Node000001" title="The knobs applyCompression reads out of options.config." alt="" coords="41,343,265,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="33,239,119,265"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="95,274,147,341,142,344,91,277"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="78,155,79,239,73,239,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="145,232,319,272"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="211,285,164,344,160,341,206,282"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="169,109,298,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="236,148,235,232,230,232,230,147"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="214,5,253,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="236,45,236,109,231,109,231,45"/>
+</map>

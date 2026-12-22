@@ -1,0 +1,7 @@
+api.npfqn
+=========
+
+.. mat:automodule:: api.npfqn
+   :members:
+   :undoc-members:
+   :show-inheritance:

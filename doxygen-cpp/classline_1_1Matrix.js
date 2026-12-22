@@ -1,0 +1,25 @@
+var classline_1_1Matrix =
+[
+    [ "Matrix", "classline_1_1Matrix.html#aa0dedbf94e516c8536f7185afafab502", null ],
+    [ "Matrix", "classline_1_1Matrix.html#a00ce41ceb929b2b902fd895088b05454", null ],
+    [ "Matrix", "classline_1_1Matrix.html#affd3f3f0c644f25e9903b0ee47ed2458", null ],
+    [ "Matrix", "classline_1_1Matrix.html#abaddfb5c045f36761b9978ca635baeb4", null ],
+    [ "col", "classline_1_1Matrix.html#ae569003b49226f05360cb5dd6f307c38", null ],
+    [ "cols", "classline_1_1Matrix.html#a984296e6291e13f79eace80b0dacbdde", null ],
+    [ "data", "classline_1_1Matrix.html#a90e4614fe1c9c70d9648c666956fc4e1", null ],
+    [ "data", "classline_1_1Matrix.html#a7a533931e9081bb24ec4dbccc90dd12a", null ],
+    [ "empty", "classline_1_1Matrix.html#ae357f6ecfdd3284f5fe02002916f347b", null ],
+    [ "fill", "classline_1_1Matrix.html#a430c85e01c97978e98eaf0be571308bc", null ],
+    [ "operator MatrixView< const T >", "classline_1_1Matrix.html#a4adb8b640ea5656fed061ad2245f71dc", null ],
+    [ "operator()", "classline_1_1Matrix.html#a922db4bac5ae61a1eaad0bb56abf5030", null ],
+    [ "operator()", "classline_1_1Matrix.html#a893508b4f92d85f178ac36c4d19353a0", null ],
+    [ "operator[]", "classline_1_1Matrix.html#a04b237517167f5647f7584a8ac6e9725", null ],
+    [ "operator[]", "classline_1_1Matrix.html#a187da46d4fd2a3e21317ab27e5c4606a", null ],
+    [ "row", "classline_1_1Matrix.html#afc6e88349a4ac4148e2edd822d66e40f", null ],
+    [ "rows", "classline_1_1Matrix.html#ad0e5a6f0d21b4d52390a986aca8ca4fa", null ],
+    [ "size", "classline_1_1Matrix.html#a8823650dd09f0e8a37e6f27acd12d7ec", null ],
+    [ "sum", "classline_1_1Matrix.html#a595ee942de8ff6eb051b5315e8178898", null ],
+    [ "transpose", "classline_1_1Matrix.html#afef490179a21fd634f84cfe9d0fbe4f9", null ],
+    [ "view", "classline_1_1Matrix.html#a1879bea714e894f124035739bae76a71", null ],
+    [ "view", "classline_1_1Matrix.html#a18bb2c06dbfdda5315517972fa307147", null ]
+];

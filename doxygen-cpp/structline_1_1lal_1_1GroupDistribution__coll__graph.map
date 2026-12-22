@@ -1,0 +1,19 @@
+<map id="line::lal::GroupDistribution" name="line::lal::GroupDistribution">
+<area shape="rect" id="Node000001" title="One group&#39;s joint distribution (diagnostics[&#39;group_distributions&#39;])." alt="" coords="891,135,1084,161"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="567,66,753,91"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="741,91,867,117,934,133,933,138,866,123,740,97"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="283,13,369,38"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="383,29,543,52,601,63,600,69,542,57,383,34"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="158,23,282,23,282,28,158,28"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="261,139,391,165"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="358,130,414,105,491,88,566,80,566,85,492,94,415,111,361,135"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="573,128,747,168"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="404,149,543,148,572,147,573,153,543,153,404,155"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="577,193,743,218"/>
+<area shape="poly" id="edge9_Node000008_Node000005" title=" " alt="" coords="377,166,415,176,499,189,578,198,577,203,498,195,414,181,376,171"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="55,139,94,165"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="108,149,261,149,261,155,108,155"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="761,145,890,145,890,151,761,151"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="756,191,866,173,936,158,937,163,867,179,757,196"/>
+</map>

@@ -1,0 +1,26 @@
+<map id="line::lqn::srvn_detail::Task" name="line::lqn::srvn_detail::Task">
+<area shape="rect" id="Node000001" title=" " alt="" coords="1417,285,1572,325"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="193,205,280,230"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="257,193,290,160,337,125,392,97,422,88,453,85,1224,85,1270,92,1314,109,1353,134,1389,165,1447,230,1484,284,1479,287,1443,233,1385,168,1350,138,1311,114,1269,97,1224,91,453,91,423,94,394,102,340,130,294,164,260,196"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="1129,179,1316,205"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="293,210,572,190,944,171,1025,168,1106,171,1154,177,1154,182,1105,176,1025,173,944,176,573,195,294,215"/>
+<area shape="rect" id="Node000007" href="$structline_1_1lqn_1_1srvn__detail_1_1Val.html" title="A number as written: its source spelling and its value." alt="" coords="363,406,545,431"/>
+<area shape="poly" id="edge8_Node000007_Node000002" title=" " alt="" coords="264,238,441,404,437,408,260,242"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="761,495,920,550"/>
+<area shape="poly" id="edge11_Node000009_Node000002" title=" " alt="" coords="240,243,245,313,262,405,277,452,299,498,328,539,364,572,415,599,470,613,528,616,586,610,643,599,696,583,784,548,786,553,698,588,644,604,587,616,528,621,469,618,413,604,361,577,324,542,294,501,272,454,257,406,240,313,235,244"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,197,144,237"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="157,215,193,215,193,220,157,220"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="1268,208,1446,283,1444,288,1266,213"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="776,231,905,257"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="906,226,944,219,1129,196,1129,202,944,224,907,231"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="1141,457,1304,511"/>
+<area shape="poly" id="edge14_Node000008_Node000005" title=" " alt="" coords="879,260,945,287,990,294,1028,293,1064,295,1085,301,1107,312,1144,344,1174,382,1197,422,1213,455,1208,458,1193,424,1170,385,1140,348,1104,317,1083,306,1064,300,1028,298,990,299,943,292,877,265"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="435,231,473,257"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="487,241,776,241,776,247,487,247"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="560,421,853,428,999,427,1105,420,1200,401,1293,375,1443,323,1444,328,1295,380,1201,406,1106,425,999,433,853,434,559,426"/>
+<area shape="poly" id="edge12_Node000009_Node000007" title=" " alt="" coords="500,434,570,457,617,468,654,473,738,488,762,494,760,500,737,493,653,479,616,473,569,463,498,439"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="1318,496,1356,491,1392,478,1412,463,1429,445,1457,403,1475,360,1486,325,1491,326,1480,362,1461,405,1433,448,1415,467,1395,482,1358,497,1318,501"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="933,511,1140,490,1141,495,934,516"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="381,514,527,539"/>
+<area shape="poly" id="edge13_Node000009_Node000010" title=" " alt="" coords="541,530,569,531,653,533,737,531,761,529,761,534,737,536,653,538,569,536,541,535"/>
+</map>

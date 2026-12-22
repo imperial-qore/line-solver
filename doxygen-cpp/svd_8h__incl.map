@@ -1,0 +1,43 @@
+<map id="include/line/util/svd.h" name="include/line/util/svd.h">
+<area shape="rect" id="Node000001" title="Singular value decomposition WITH the singular vectors, and the Moore&#45;Penrose pseudo&#45;inverse built fr..." alt="" coords="231,5,392,31"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="192,299,263,324"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="248,33,187,51,155,65,126,81,82,112,52,141,30,176,11,226,9,249,18,267,35,281,59,292,119,304,179,308,178,313,119,309,58,297,33,285,14,270,4,250,6,225,25,174,48,138,79,107,123,76,153,60,185,46,247,28"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="21,225,84,251"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="274,33,229,50,176,76,123,110,100,131,79,154,64,182,57,212,52,211,59,180,74,150,96,127,120,106,173,71,227,45,272,28"/>
+<area shape="rect" id="Node000004" href="$eig_8h.html" title="Eigenvalues and singular values, backed by LAPACK." alt="" coords="258,79,365,104"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="314,31,314,65,309,65,309,31"/>
+<area shape="rect" id="Node000008" href="$error_8h.html" title="The exception types the port throws." alt="" coords="654,225,771,251"/>
+<area shape="poly" id="edge25_Node000001_Node000008" title=" " alt="" coords="391,28,495,46,609,73,663,89,710,108,748,128,774,151,779,169,773,187,760,204,743,219,740,215,756,201,769,185,774,169,769,153,745,132,708,112,661,94,608,78,494,52,391,33"/>
+<area shape="rect" id="Node000012" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="423,152,554,177"/>
+<area shape="poly" id="edge26_Node000001_Node000012" title=" " alt="" coords="327,29,466,141,462,145,324,33"/>
+<area shape="poly" id="edge7_Node000004_Node000002" title=" " alt="" coords="258,99,229,105,199,116,171,131,149,154,142,170,140,188,144,207,153,225,178,260,205,288,201,292,174,263,148,228,139,208,135,189,136,169,145,150,168,127,197,111,227,100,257,94"/>
+<area shape="poly" id="edge8_Node000004_Node000003" title=" " alt="" coords="258,100,221,106,181,116,141,132,105,154,80,182,64,214,59,211,76,179,102,150,139,127,180,111,220,101,257,94"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="159,152,245,177"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="295,106,233,147,230,142,292,102"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="429,299,492,324"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="313,104,310,152,310,182,313,205,322,226,340,249,377,277,417,295,415,300,374,281,336,253,317,229,308,207,304,182,305,152,308,104"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="320,152,399,177"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="321,103,346,139,342,142,317,106"/>
+<area shape="poly" id="edge9_Node000004_Node000008" title=" " alt="" coords="365,98,461,117,514,131,567,150,621,178,684,216,681,220,618,182,565,154,513,137,459,122,364,103"/>
+<area shape="poly" id="edge14_Node000004_Node000012" title=" " alt="" coords="341,102,448,144,446,149,339,106"/>
+<area shape="rect" id="Node000019" href="$lapack_8h.html" title="The five LAPACK routines the port calls, behind one indirection." alt="" coords="629,152,759,177"/>
+<area shape="poly" id="edge22_Node000004_Node000019" title=" " alt="" coords="365,100,619,147,619,152,364,105"/>
+<area shape="poly" id="edge10_Node000008_Node000002" title=" " alt="" coords="654,252,642,253,277,306,276,301,642,248,653,246"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="572,299,659,324"/>
+<area shape="poly" id="edge11_Node000008_Node000009" title=" " alt="" coords="699,253,644,292,641,288,695,249"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="683,299,742,324"/>
+<area shape="poly" id="edge12_Node000008_Node000010" title=" " alt="" coords="715,251,715,285,710,285,710,251"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="767,299,827,324"/>
+<area shape="poly" id="edge13_Node000008_Node000011" title=" " alt="" coords="728,249,774,287,771,292,724,253"/>
+<area shape="poly" id="edge15_Node000012_Node000002" title=" " alt="" coords="452,180,398,200,339,228,291,260,252,292,248,287,288,255,337,223,396,195,451,175"/>
+<area shape="poly" id="edge17_Node000012_Node000003" title=" " alt="" coords="423,179,98,232,97,227,422,174"/>
+<area shape="poly" id="edge21_Node000012_Node000008" title=" " alt="" coords="525,175,664,219,663,224,524,180"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="351,225,461,251"/>
+<area shape="poly" id="edge16_Node000012_Node000013" title=" " alt="" coords="477,179,432,218,428,214,474,175"/>
+<area shape="rect" id="Node000014" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="486,225,630,251"/>
+<area shape="poly" id="edge18_Node000012_Node000014" title=" " alt="" coords="502,176,539,214,535,217,498,180"/>
+<area shape="poly" id="edge19_Node000014_Node000006" title=" " alt="" coords="544,253,489,292,486,288,541,249"/>
+<area shape="poly" id="edge20_Node000014_Node000010" title=" " alt="" coords="584,248,676,290,674,295,582,253"/>
+<area shape="poly" id="edge24_Node000019_Node000008" title=" " alt="" coords="700,177,709,212,704,213,694,178"/>
+<area shape="poly" id="edge23_Node000019_Node000010" title=" " alt="" coords="726,175,759,194,774,208,786,224,789,244,781,263,766,280,748,293,745,289,762,276,777,260,784,244,781,226,770,211,756,198,723,180"/>
+</map>

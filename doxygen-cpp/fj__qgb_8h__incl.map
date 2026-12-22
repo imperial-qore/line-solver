@@ -1,0 +1,30 @@
+<map id="include/line/api/fj/fj_qgb.h" name="include/line/api/fj/fj_qgb.h">
+<area shape="rect" id="Node000001" title="Geometric bound on the queue length of a fork&#45;join subnetwork." alt="" coords="231,5,365,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,313,76,339"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="262,48,211,78,151,121,93,176,69,207,48,241,40,270,40,299,35,299,35,270,44,239,64,204,89,172,148,117,208,74,259,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="524,93,587,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="360,43,512,89,510,94,359,48"/>
+<area shape="rect" id="Node000004" href="$fj__harmonic_8h.html" title="Harmonic number H_K = sum_{k=1..K} 1/k." alt="" coords="273,93,449,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="315,44,345,81,341,84,311,47"/>
+<area shape="rect" id="Node000005" href="$fj__types_8h.html" title="Shared return types and arithmetic helpers for the templated fork&#45;join port." alt="" coords="219,167,369,192"/>
+<area shape="poly" id="edge16_Node000001_Node000005" title=" " alt="" coords="286,47,273,69,263,94,262,110,265,125,279,154,274,156,260,127,257,110,258,93,268,66,282,44"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="433,240,577,265"/>
+<area shape="poly" id="edge17_Node000001_Node000009" title=" " alt="" coords="367,37,417,57,442,73,463,92,484,124,497,160,504,196,507,226,502,226,499,197,492,162,479,126,459,95,438,77,415,62,365,42"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="78,240,195,265"/>
+<area shape="poly" id="edge18_Node000001_Node000014" title=" " alt="" coords="287,47,155,230,151,227,282,44"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="352,121,316,158,312,155,348,117"/>
+<area shape="poly" id="edge15_Node000004_Node000009" title=" " alt="" coords="374,117,485,228,481,232,371,121"/>
+<area shape="poly" id="edge6_Node000005_Node000002" title=" " alt="" coords="219,185,180,190,140,201,101,218,68,242,58,255,51,269,44,300,39,299,46,268,53,252,64,238,99,213,138,196,179,185,218,179"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="419,313,481,339"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="312,190,372,238,433,301,429,305,368,242,309,194"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="271,240,357,265"/>
+<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="300,192,310,226,305,228,295,193"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="203,313,262,339"/>
+<area shape="poly" id="edge8_Node000005_Node000008" title=" " alt="" coords="288,193,260,241,241,300,236,299,256,239,284,191"/>
+<area shape="poly" id="edge9_Node000005_Node000009" title=" " alt="" coords="329,189,459,233,457,238,327,195"/>
+<area shape="poly" id="edge12_Node000005_Node000014" title=" " alt="" coords="270,194,176,237,174,232,268,190"/>
+<area shape="poly" id="edge10_Node000009_Node000006" title=" " alt="" coords="498,267,469,304,465,301,494,264"/>
+<area shape="poly" id="edge11_Node000009_Node000008" title=" " alt="" coords="462,268,276,316,275,311,460,263"/>
+<area shape="poly" id="edge13_Node000014_Node000002" title=" " alt="" coords="123,268,69,307,66,303,120,263"/>
+<area shape="poly" id="edge14_Node000014_Node000008" title=" " alt="" coords="154,263,207,303,204,307,151,268"/>
+</map>

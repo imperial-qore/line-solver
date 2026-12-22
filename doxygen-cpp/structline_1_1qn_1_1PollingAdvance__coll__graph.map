@@ -1,0 +1,16 @@
+<map id="line::qn::PollingAdvance&lt; T &gt;" name="line::qn::PollingAdvance&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The outcomes of State.pollingAdvance: full controller rows with weights." alt="" coords="250,311,466,336"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="125,200,300,240"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="252,246,343,308,340,313,249,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="193,101,342,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="225,136,210,152,205,175,208,199,203,200,199,175,205,149,221,132"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="265,5,395,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="252,31,184,43,114,58,54,78,32,90,18,103,9,119,10,134,18,147,32,160,75,182,126,198,124,203,73,187,29,164,14,151,5,135,4,118,13,100,29,86,52,74,112,53,183,37,251,26"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="300,41,286,56,275,79,271,102,266,101,270,78,281,53,297,37"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="289,151,427,176"/>
+<area shape="poly" id="edge6_Node000006_Node000004" title=" " alt="" coords="348,42,353,54,361,107,362,150,356,150,356,108,348,55,343,44"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="434,151,621,176"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="380,33,418,52,450,76,479,103,520,149,516,152,475,107,447,81,415,57,378,38"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="361,190,361,310,355,310,355,190"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="506,188,372,312,369,309,503,184"/>
+</map>

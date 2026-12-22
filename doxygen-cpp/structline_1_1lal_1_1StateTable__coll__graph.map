@@ -1,0 +1,16 @@
+<map id="line::lal::StateTable" name="line::lal::StateTable">
+<area shape="rect" id="Node000001" title=" " alt="" coords="47,331,194,356"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="139,220,278,260"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="185,273,133,332,129,329,181,269"/>
+<area shape="rect" id="Node000003" href="$structline_1_1lal_1_1StateRow.html" title="One row of a state table: Agent, State, Probability." alt="" coords="115,121,255,147"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="193,159,207,219,202,220,188,160"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="83,5,169,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="141,42,181,120,176,122,136,44"/>
+<area shape="rect" id="Node000008" href="$structline_1_1lal_1_1TableAttrs.html" title="The attrs of a LAL result table." alt="" coords="5,171,148,196"/>
+<area shape="poly" id="edge7_Node000008_Node000004" title=" " alt="" coords="97,41,84,56,75,86,72,118,77,170,71,171,66,118,69,85,80,53,92,37"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="279,121,408,147"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="323,158,276,198,241,222,238,218,272,194,319,154"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="324,5,363,31"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="346,45,346,121,341,121,341,45"/>
+<area shape="poly" id="edge6_Node000001_Node000008" title=" " alt="" coords="82,209,91,259,118,330,113,332,86,261,77,210"/>
+</map>

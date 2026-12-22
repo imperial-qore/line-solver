@@ -1,0 +1,21 @@
+<map id="line::sym::Passage" name="line::sym::Passage">
+<area shape="rect" id="Node000001" title="First passage time transform and moments." alt="" coords="1199,147,1341,173"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="283,70,369,95"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="383,75,510,67,687,63,888,71,991,81,1091,96,1173,119,1241,145,1239,150,1172,124,1090,101,990,86,888,76,687,69,511,72,383,80"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="543,127,729,153"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="383,90,567,125,566,130,382,96"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,63,144,103"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="158,80,282,80,282,85,158,85"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="743,140,1175,153,1198,154,1198,160,1175,159,743,145"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="916,185,1091,225"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="683,155,754,176,837,190,916,198,915,203,836,195,753,181,681,160"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="261,211,391,237"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="386,205,587,150,589,155,388,210"/>
+<area shape="poly" id="edge9_Node000007_Node000005" title=" " alt="" coords="404,219,916,205,916,210,404,225"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="753,269,892,294"/>
+<area shape="poly" id="edge11_Node000008_Node000005" title=" " alt="" coords="361,241,387,253,415,263,505,279,597,286,682,287,753,284,753,290,682,292,597,291,505,284,414,268,385,258,359,246"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="55,211,94,237"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="108,221,261,221,261,227,108,227"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="1104,188,1174,176,1206,170,1207,175,1175,181,1105,193"/>
+<area shape="poly" id="edge10_Node000001_Node000008" title=" " alt="" coords="906,281,996,276,1043,269,1090,257,1137,239,1182,215,1250,171,1253,175,1185,220,1140,244,1091,263,1045,274,996,281,906,286"/>
+</map>

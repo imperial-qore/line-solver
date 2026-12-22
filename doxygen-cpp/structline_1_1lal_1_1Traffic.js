@@ -1,0 +1,28 @@
+var structline_1_1lal_1_1Traffic =
+[
+    [ "blocking", "structline_1_1lal_1_1Traffic.html#af06fa93011407c2ef6805af06ed76307", null ],
+    [ "compression", "structline_1_1lal_1_1Traffic.html#a2a37398c7e1d096186ca69759f40e8a6", null ],
+    [ "count_covariance_error", "structline_1_1lal_1_1Traffic.html#aee8f1c2c3e678e04b0405cfc71473060", null ],
+    [ "exact", "structline_1_1lal_1_1Traffic.html#a764ac283394ac2ffdd4325e4831e3878", null ],
+    [ "extra", "structline_1_1lal_1_1Traffic.html#a49f81ae15425794d5cb4a734e5d054d6", null ],
+    [ "fallback_reason", "structline_1_1lal_1_1Traffic.html#abba68a55f57dc4cea73a80381b32c555", null ],
+    [ "feasible", "structline_1_1lal_1_1Traffic.html#afbcb2b303781cbddd76d8110eb6c6dfc", null ],
+    [ "fit_time", "structline_1_1lal_1_1Traffic.html#aeaf8f4f55d1e6bbfb6158243c2cf6136", null ],
+    [ "fit_tolerance", "structline_1_1lal_1_1Traffic.html#a3c1ee8a68a84949a16e4524cb8464918", null ],
+    [ "fitted_count_covariance", "structline_1_1lal_1_1Traffic.html#a67aee2bf048c313fa1158acb30fbe27b", null ],
+    [ "fitted_matrices", "structline_1_1lal_1_1Traffic.html#a29eacd47474306b90af4c4889663f32f", null ],
+    [ "fitted_rates", "structline_1_1lal_1_1Traffic.html#aa4962192a05a092a78768b5d2022b4e4", null ],
+    [ "kind", "structline_1_1lal_1_1Traffic.html#a3995000466646814505e91a08e9e3fef", null ],
+    [ "marks", "structline_1_1lal_1_1Traffic.html#a82ab7fcc3f53ba5dd82d7af0b334745e", null ],
+    [ "matrices", "structline_1_1lal_1_1Traffic.html#ad4ba8b0647dda9b3b86157c780367cd2", null ],
+    [ "method", "structline_1_1lal_1_1Traffic.html#a0b2ff7d86d1e57fed105043dbfdb104b", null ],
+    [ "original_count_covariance", "structline_1_1lal_1_1Traffic.html#a5c40630f9faf40dd8f3c78b93e0cb8a3", null ],
+    [ "original_matrices", "structline_1_1lal_1_1Traffic.html#ae257dc16c1ba0a6ebabf5a9b331033a1", null ],
+    [ "original_rates", "structline_1_1lal_1_1Traffic.html#af10b650c20c22253870d2c77af117864", null ],
+    [ "original_streams", "structline_1_1lal_1_1Traffic.html#a9c0019a9190f6a7f46c5d78b35c272e9", null ],
+    [ "rate_error", "structline_1_1lal_1_1Traffic.html#ad5986d0660dddc5975e98581f0e98916", null ],
+    [ "sources", "structline_1_1lal_1_1Traffic.html#ae126bf43f73220325ef35f45e151a672", null ],
+    [ "streams", "structline_1_1lal_1_1Traffic.html#af2abec0f2e4fca47234489d47c03736d", null ],
+    [ "targets", "structline_1_1lal_1_1Traffic.html#adca41a9c0aade2b3210b238e4b206a44", null ],
+    [ "unavailable", "structline_1_1lal_1_1Traffic.html#aeaa68f3f4e31aba7b06d6d5ef75f2a9f", null ]
+];

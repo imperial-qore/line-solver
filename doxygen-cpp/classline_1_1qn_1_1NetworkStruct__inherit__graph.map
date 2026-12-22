@@ -1,0 +1,7 @@
+<map id="line::qn::NetworkStruct&lt; T &gt;" name="line::qn::NetworkStruct&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A network plus its refreshed NetworkStruct." alt="" coords="69,5,278,31"/>
+<area shape="rect" id="Node000002" href="$classline_1_1qn_1_1Layer.html" title="A layer network: everything a NetworkStruct holds, plus the LQN back&#45;mapping." alt="" coords="5,109,157,134"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="155,43,94,110,90,107,151,39"/>
+<area shape="rect" id="Node000003" href="$classline_1_1qn_1_1NetworkStruct.html" title=" " alt="" coords="181,101,352,141"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="195,39,251,99,247,103,191,43"/>
+</map>

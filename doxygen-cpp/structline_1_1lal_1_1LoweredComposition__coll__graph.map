@@ -1,0 +1,20 @@
+<map id="line::lal::LoweredComposition" name="line::lal::LoweredComposition">
+<area shape="rect" id="Node000001" title="A composition lowered for SolverMAM, with the map of lowered action labels to node&#45;event labels." alt="" coords="149,427,364,452"/>
+<area shape="rect" id="Node000002" href="$classline_1_1lal_1_1Composition.html" title="A collection of agents and embedded LINE models with atomic synchronisations (Composition)." alt="" coords="101,331,261,356"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="199,365,227,401,248,425,244,428,223,404,195,368"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="39,217,226,243"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="127,256,124,281,130,305,140,318,154,328,151,333,137,322,125,308,119,282,122,256"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,101,92,127"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="55,140,62,166,76,192,90,205,107,215,104,220,87,209,72,195,57,168,50,141"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="116,101,245,127"/>
+<area shape="poly" id="edge4_Node000003_Node000006" title=" " alt="" coords="173,141,140,218,135,216,168,138"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="211,5,249,31"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="201,37,184,56,179,79,181,101,175,101,174,79,180,53,197,34"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="291,101,425,127"/>
+<area shape="poly" id="edge9_Node000009_Node000007" title=" " alt="" coords="252,39,293,75,334,99,331,103,290,79,248,43"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="277,267,439,307"/>
+<area shape="poly" id="edge6_Node000001_Node000008" title=" " alt="" coords="354,321,340,363,316,404,301,418,284,429,281,424,298,414,312,401,336,361,349,319"/>
+<area shape="poly" id="edge7_Node000008_Node000009" title=" " alt="" coords="361,141,361,267,355,267,355,141"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="361,5,400,31"/>
+<area shape="poly" id="edge8_Node000009_Node000010" title=" " alt="" coords="377,45,363,102,358,100,372,43"/>
+</map>

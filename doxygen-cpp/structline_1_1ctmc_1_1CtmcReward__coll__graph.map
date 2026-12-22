@@ -1,0 +1,17 @@
+<map id="line::ctmc::CtmcReward&lt; T &gt;" name="line::ctmc::CtmcReward&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What the reward analyzer produces, per declared reward." alt="" coords="133,323,347,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="55,219,241,245"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="170,253,232,321,228,324,166,257"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="73,155,73,171,78,187,95,204,116,217,113,222,91,209,74,189,68,172,67,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="245,116,374,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="240,148,200,168,174,194,156,221,152,218,170,191,197,163,237,143"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="265,212,404,252"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="310,155,313,187,324,211,319,213,308,189,305,155"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="415,13,454,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="412,49,325,118,322,114,408,45"/>
+<area shape="poly" id="edge7_Node000007_Node000006" title=" " alt="" coords="451,49,464,79,475,116,477,154,473,172,463,190,437,213,405,226,403,221,434,208,459,186,468,171,472,153,470,116,459,81,446,51"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="309,264,253,324,249,321,306,260"/>
+</map>

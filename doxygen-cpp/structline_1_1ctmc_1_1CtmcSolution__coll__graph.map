@@ -1,0 +1,22 @@
+<map id="line::ctmc::CtmcSolution&lt; T &gt;" name="line::ctmc::CtmcSolution&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Everything one CTMC solve produces." alt="" coords="893,122,1112,147"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="546,15,721,55"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="735,36,802,45,870,61,934,90,984,119,981,124,932,94,868,67,801,50,734,42"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="175,59,305,85"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="318,62,546,40,546,46,319,67"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="540,82,727,107"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="319,81,343,84,445,90,540,92,540,98,445,95,342,89,318,87"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,119,44,145"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="56,115,67,111,174,82,176,87,69,116,57,120"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="546,134,721,189"/>
+<area shape="poly" id="edge9_Node000008_Node000004" title=" " alt="" coords="58,130,251,135,516,148,546,150,546,156,516,153,251,141,58,135"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="161,181,319,206"/>
+<area shape="poly" id="edge11_Node000009_Node000004" title=" " alt="" coords="46,153,69,171,114,186,161,192,161,198,113,191,67,176,42,157"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="740,104,893,120,893,125,740,109"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="590,234,677,259"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="690,242,776,233,823,224,868,211,902,196,934,179,983,145,986,150,936,183,904,201,870,216,824,229,777,238,691,248"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="171,231,309,271"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="323,247,590,244,590,250,323,252"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="735,162,801,162,869,157,947,145,947,150,870,163,801,167,735,167"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="333,197,422,198,516,191,545,185,546,190,516,196,422,203,333,202"/>
+</map>

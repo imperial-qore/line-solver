@@ -1,0 +1,10 @@
+<map id="line::mam::MultiRegimeResult" name="line::mam::MultiRegimeResult">
+<area shape="rect" id="Node000001" title="Return value of mfq_multiregime: one row of N per&#45;state values per point." alt="" coords="21,368,241,393"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="44,197,219,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="134,251,134,368,129,368,129,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="254,101,419,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="303,135,171,200,169,195,300,130"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,135,31"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="65,44,58,84,59,105,63,126,85,165,112,195,108,199,80,168,58,128,53,106,53,83,60,43"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="116,33,305,99,303,104,115,38"/>
+</map>

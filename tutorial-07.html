@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 7: Delayed-hit caches with a retrieval system" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, delayed-hit cache, retrieval system, hit ratio, latency" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 7: Delayed-hit caches with a retrieval system - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html" selected="selected">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-06.html">&larr; Prev: Tutorial 06</a></span><span class="nav-next"><a href="tutorial-08.html">Next: Tutorial 08 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-07" class="tutorial-section">
+	<h2>Tutorial 7: Delayed-hit caches with a retrieval system</h2>
+	<p class="tutorial-subtitle">In a delayed-hit cache a miss does not complete instantaneously: the requested item must be fetched through a retrieval system, a small network of queues that models the cost of retrieving the item. While an item is being fetched, further requests for the same item become delayed hits: they wait for the in-flight fetch to complete rather than triggering a new retrieval.</p>
+
+	<p>LINE represents the retrieval system with <code>setRetrievalSystem</code> and analyses it exactly with NC (a product-form recurrence) and approximately, including the expected latency, with MVA (a fixed-point heuristic). This example uses n=7 items, a single cache list of capacity m=6 under random replacement (RR), and a single processor-sharing (PS) retrieval station of unit service rate. Requests arrive in a Poisson stream and read items with the popularity vector (49,49,49,49,7,1,1)/205. On a miss, the read request switches to a retrieval class routed through the retrieval queue and back to the cache; <code>setRetrievalSystem</code> installs the cache to queue to cache routing automatically.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut07_dhcache_network.png" alt="Delayed-hit Cache Network Diagram" style="max-width: 420px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">accessProb   = [49, 49, 49, 49, 7, 1, 1] / 205;   % item popularities
+serviceRates = ones(1, 7);                         % per-item fetch rates (mu=1)
+n = numel(serviceRates);
+
+model     = Network('Retrieval');
+source    = Source(model, 'Source');
+cacheNode = Cache(model, 'Cache', n, [6], ReplacementStrategy.RR);
+queue     = Queue(model, 'Queue', SchedStrategy.PS);   % retrieval station
+sink      = Sink(model, 'Sink');
+
+jobClass  = OpenClass(model, 'InitClass', 0);
+hitClass  = OpenClass(model, 'HitClass', 0);
+missClass = OpenClass(model, 'MissClass', 0);
+
+source.setArrival(jobClass, Exp(1));
+cacheNode.setRead(jobClass, DiscreteSampler(accessProb));
+cacheNode.setHitClass(jobClass, hitClass);
+cacheNode.setMissClass(jobClass, missClass);
+queue.setService(jobClass, Exp(1));   % retrieval service is taken from the read class
+cacheNode.setRetrievalSystem(jobClass, missClass, queue);
+
+P = model.initRoutingMatrix();
+P{jobClass, jobClass}(source, cacheNode) = 1;
+P{hitClass, hitClass}(cacheNode, sink)   = 1;
+P{missClass, missClass}(cacheNode, sink) = 1;
+model.link(P);
+
+% Exact analysis (NC): product-form recurrence
+NC(model).getAvgTable;
+hit  = cacheNode.getHitRatio;     % 0.982722  (exact)
+miss = cacheNode.getMissRatio;    % 0.015118  (delayed = 1 - hit - miss = 0.002160)
+
+% Approximate analysis (MVA): fixed-point heuristic, returns latency
+MVA(model).getAvgTable;
+hit    = cacheNode.getHitRatio;   % 0.975727  (FPI)
+residt = cacheNode.getResidT;     % 1.015496</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">double s = 205;
+double[] accessProb = {49/s, 49/s, 49/s, 49/s, 7/s, 1/s, 1/s}; // item popularities
+double[] serviceRates = {1, 1, 1, 1, 1, 1, 1};                 // per-item fetch rates
+int n = serviceRates.length;
+
+Network model    = new Network("Retrieval");
+Source source    = new Source(model, "Source");
+Cache cacheNode  = new Cache(model, "Cache", n, new Matrix(new double[][]{{6}}), ReplacementStrategy.RR);
+Queue queue      = new Queue(model, "Queue", SchedStrategy.PS);   // retrieval station
+Sink sink        = new Sink(model, "Sink");
+
+OpenClass jobClass  = new OpenClass(model, "InitClass", 0);
+OpenClass hitClass  = new OpenClass(model, "HitClass", 0);
+OpenClass missClass = new OpenClass(model, "MissClass", 0);
+
+source.setArrival(jobClass, new Exp(1));
+cacheNode.setRead(jobClass, new DiscreteSampler(new Matrix(new double[][]{accessProb})));
+cacheNode.setHitClass(jobClass, hitClass);
+cacheNode.setMissClass(jobClass, missClass);
+queue.setService(jobClass, new Exp(1)); // retrieval service is taken from the read class
+cacheNode.setRetrievalSystem(jobClass, missClass, queue);
+
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(jobClass, jobClass, source, cacheNode, 1.0);
+P.set(hitClass, hitClass, cacheNode, sink, 1.0);
+P.set(missClass, missClass, cacheNode, sink, 1.0);
+model.link(P);
+
+// Exact analysis (NC)
+new NC(model).getAvgTable();
+Matrix hit  = cacheNode.getHitRatio();    // 0.982722  (exact)
+Matrix miss = cacheNode.getMissRatio();   // 0.015118
+
+// Approximate analysis (MVA): returns latency
+new MVA(model).getAvgTable();
+Matrix hitFpi  = cacheNode.getHitRatio(); // 0.975727  (FPI)
+Matrix residt  = cacheNode.getResidT();   // 1.015496</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+import numpy as np
+
+access_prob   = list(np.array([49, 49, 49, 49, 7, 1, 1]) / 205)  # item popularities
+service_rates = [1.0] * 7                                         # per-item fetch rates
+n = len(service_rates)
+
+model      = Network('Retrieval')
+source     = Source(model, 'Source')
+cache_node = Cache(model, 'Cache', n, [6], ReplacementStrategy.RR)
+queue      = Queue(model, 'Queue', SchedStrategy.PS)   # retrieval station
+sink       = Sink(model, 'Sink')
+
+job_class  = OpenClass(model, 'InitClass', 0)
+hit_class  = OpenClass(model, 'HitClass', 0)
+miss_class = OpenClass(model, 'MissClass', 0)
+
+source.set_arrival(job_class, Exp(1))
+cache_node.set_read(job_class, DiscreteSampler(access_prob))
+cache_node.set_hit_class(job_class, hit_class)
+cache_node.set_miss_class(job_class, miss_class)
+queue.set_service(job_class, Exp(1))  # retrieval service is taken from the read class
+cache_node.set_retrieval_system(job_class, miss_class, queue)
+
+P = model.init_routing_matrix()
+P.set(job_class, job_class, source, cache_node, 1.0)
+P.set(hit_class, hit_class, cache_node, sink, 1.0)
+P.set(miss_class, miss_class, cache_node, sink, 1.0)
+model.link(P)
+
+# Exact analysis (NC)
+NC(model).get_avg_table()
+hit  = cache_node.get_hit_ratio()     # 0.982722  (exact)
+miss = cache_node.get_miss_ratio()    # 0.015118
+
+# Approximate analysis (MVA): returns latency
+MVA(model).get_avg_table()
+hit    = cache_node.get_hit_ratio()   # 0.975727  (FPI)
+residt = cache_node.get_residt()      # 1.015496</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/mva/solver_mva_retrieval.h"
+#include "line/solvers/nc/solver_nc_retrieval.h"
+using namespace line;
+using namespace lang;
+
+std::vector&lt;double&gt; accessProb{49, 49, 49, 49, 7, 1, 1};
+for (double&amp; p : accessProb) p /= 205.0;
+Network model("Retrieval");
+Source source(model, "Source");
+qn::CacheParam&lt;double&gt; par;
+par.nitems = accessProb.size();
+par.itemcap = std::vector&lt;int&gt;{6};
+par.replacestrat = ReplacementStrategy::RR;
+Cache cacheNode(model, "Cache", par);
+Queue queue(model, "Queue", SchedStrategy::PS);
+Sink sink(model, "Sink");
+
+OpenClass jobClass(model, "InitClass");
+OpenClass hitClass(model, "HitClass");
+OpenClass missClass(model, "MissClass");
+source.set_arrival(jobClass, Exp(1.0));
+cacheNode.set_read(jobClass, accessProb);
+cacheNode.set_hit_class(jobClass, hitClass);
+cacheNode.set_miss_class(jobClass, missClass);
+queue.set_service(jobClass, Exp(1.0));
+model.set_retrieval_system(cacheNode, jobClass, missClass,
+                           std::vector&lt;std::size_t&gt;{queue});
+
+Routing P;
+P.set(jobClass, jobClass, source, cacheNode, 1.0);
+P.set(jobClass, jobClass, cacheNode, queue, 1.0);
+P.set(jobClass, jobClass, queue, cacheNode, 1.0);
+P.set(hitClass, hitClass, cacheNode, sink, 1.0);
+P.set(missClass, missClass, cacheNode, sink, 1.0);
+model.link(P);
+
+const qn::NetworkStruct&lt;double&gt;&amp; sn = model.get_struct();
+const std::size_t r = static_cast&lt;std::size_t&gt;(jobClass) - 1;  // 0-based read class
+
+// Exact analysis (NC): hit and miss probabilities, one entry per class
+const nc::NcRetrievalSolution&lt;double&gt; exact =
+    nc::solver_nc_retrieval_analyzer(sn, nc::NcSolverOptions());
+std::printf("NC  (exact): hit = %f   miss = %f\n", exact.hitprob[r], exact.missprob[r]);
+
+// Approximate analysis (MVA): also returns the retrieval latency
+mva::MvaRetrievalCacheOutputs&lt;double&gt; approx;
+(void)mva::solver_mva_retrieval_analyzer(sn, mva::MvaOptions(), &amp;approx);
+std::printf("MVA (FPI):   hit = %f   latency = %f\n", approx.hitprob[r], approx.latency[r]);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<p>NC detects the retrieval system and applies the exact product-form recurrence, returning the hit and miss probabilities of the read class; the delayed-hit probability is the residual 1 - hit - miss. MVA uses the fixed-point heuristic and additionally returns the expected retrieval latency Z (the mean delay incurred by misses and delayed hits), which the exact (NC) and simulation (CTMC, SSA) solvers leave unset (NaN).</p>
+		<div class="code-block">
+		<pre><code class="language-none">NC  (exact):  hit = 0.982722   miss = 0.015118   delayed = 0.002160
+MVA (FPI):    hit = 0.975727   residT = 1.015496  (retrieval latency)</code></pre>
+		</div>
+		<p>The retrieval system may contain infinite-server (IS) stations and single-server stations with PS, SIRO, FCFS or LCFS-PR scheduling. The discrete-event simulator LDES also simulates delayed-hit caches and measures the retrieval latency directly, providing a cross-check for the analytical solvers.</p>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html" selected="selected">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-06.html">&larr; Prev: Tutorial 06</a></span><span class="nav-next"><a href="tutorial-08.html">Next: Tutorial 08 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

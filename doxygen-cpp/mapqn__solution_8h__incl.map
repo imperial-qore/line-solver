@@ -1,0 +1,20 @@
+<map id="include/line/api/mapqn/mapqn_solution.h" name="include/line/api/mapqn/mapqn_solution.h">
+<area shape="rect" id="Node000001" title="The result of a MAPQN linear or nonlinear bound program." alt="" coords="8,5,179,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,56,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="80,47,51,84,47,81,76,44"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="9,174,68,199"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="92,46,71,120,53,163,48,161,65,118,86,45"/>
+<area shape="rect" id="Node000004" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="185,93,329,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="134,43,222,85,220,90,131,48"/>
+<area shape="poly" id="edge5_Node000004_Node000003" title=" " alt="" coords="220,121,81,169,76,171,74,166,79,164,219,116"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="93,174,155,199"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="239,121,157,169,154,165,236,117"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="180,167,335,207"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="260,119,260,153,255,153,255,119"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="359,167,513,207"/>
+<area shape="poly" id="edge7_Node000004_Node000007" title=" " alt="" coords="284,116,382,159,379,164,282,121"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="538,167,737,207"/>
+<area shape="poly" id="edge8_Node000004_Node000008" title=" " alt="" coords="313,116,534,161,533,167,312,121"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="760,167,909,207"/>
+<area shape="poly" id="edge9_Node000004_Node000009" title=" " alt="" coords="330,111,515,131,747,164,746,169,514,136,329,116"/>
+</map>

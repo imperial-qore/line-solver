@@ -1,0 +1,9 @@
+<map id="line::reg::NumFromDecimal&lt; T &gt;" name="line::reg::NumFromDecimal&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,77,244,102"/>
+<area shape="rect" id="Node000002" href="$structline_1_1reg_1_1NumFromDecimal_3_01Rational_01_4.html" title=" " alt="" coords="400,5,601,45"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="200,71,268,59,399,37,400,43,268,64,201,77"/>
+<area shape="rect" id="Node000003" href="$structline_1_1reg_1_1NumFromDecimal_3_01Real_3_01D_01_4_01_4.html" title=" " alt="" coords="400,69,601,109"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="258,87,400,87,400,92,258,92"/>
+<area shape="rect" id="Node000004" href="$structline_1_1reg_1_1NumFromDecimal_3_01double_01_4.html" title=" " alt="" coords="400,133,601,173"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="201,102,268,115,400,136,399,141,268,120,200,107"/>
+</map>

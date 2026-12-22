@@ -1,0 +1,10 @@
+<map id="line::api::SnRtOrig&lt; T &gt;" name="line::api::SnRtOrig&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What sn_rtnodes_to_rtorig returns: the flat matrix and its per&#45;class&#45;pair blocks." alt="" coords="6,328,183,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,184,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,271,97,328,92,328,92,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="75,5,114,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="94,45,89,101,90,165,95,217,90,218,85,165,84,101,89,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="167,101,297,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="124,36,217,99,214,103,121,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="211,138,118,219,114,215,207,134"/>
+</map>

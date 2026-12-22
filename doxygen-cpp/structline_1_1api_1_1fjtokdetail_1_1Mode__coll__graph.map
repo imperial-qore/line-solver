@@ -1,0 +1,13 @@
+<map id="line::api::fjtokdetail::Mode" name="line::api::fjtokdetail::Mode">
+<area shape="rect" id="Node000001" title=" " alt="" coords="83,363,233,403"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="79,232,237,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="161,286,161,362,155,362,155,286"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="6,101,150,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="96,152,127,207,144,230,140,233,122,209,91,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,151,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="81,45,81,101,75,101,75,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="175,109,304,134"/>
+<area shape="poly" id="edge4_Node000002_Node000007" title=" " alt="" coords="231,148,196,209,177,233,173,230,192,207,226,145"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="220,5,259,31"/>
+<area shape="poly" id="edge5_Node000007_Node000008" title=" " alt="" coords="242,45,242,109,237,109,237,45"/>
+</map>

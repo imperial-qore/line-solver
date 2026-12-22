@@ -1,0 +1,16 @@
+<map id="line::SymbolicGenerator" name="line::SymbolicGenerator">
+<area shape="rect" id="Node000001" title="getSymbolicGenerator: the infinitesimal generator as expression strings." alt="" coords="928,91,1107,117"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="687,84,861,124"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="875,101,928,101,928,107,875,107"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="287,25,473,50"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="488,37,682,47,794,58,904,73,972,89,971,94,904,79,793,63,682,52,487,42"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="427,52,498,73,595,89,687,97,686,103,594,94,497,79,425,57"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="27,11,113,37"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="127,24,287,31,287,36,127,29"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,109,135,134"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="148,117,686,103,686,109,148,122"/>
+<area shape="poly" id="edge4_Node000003_Node000006" title=" " alt="" coords="130,102,331,48,333,53,132,108"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="497,163,663,189"/>
+<area shape="poly" id="edge8_Node000008_Node000006" title=" " alt="" coords="105,138,131,151,159,160,248,176,339,183,424,183,497,180,497,186,424,189,339,188,248,181,158,165,129,156,103,143"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="676,174,766,169,861,156,929,137,987,114,989,119,931,142,862,161,767,174,677,179"/>
+</map>

@@ -1,0 +1,13 @@
+<map id="line::pfqn::MarieCdScaling&lt; T &gt;" name="line::pfqn::MarieCdScaling&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Class&#45;dependent scaling of one station, tabulated on the integer population box." alt="" coords="49,328,279,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,205,144,230"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="93,240,158,326,153,330,89,243"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="97,101,226,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="97,135,78,152,73,164,71,178,74,204,69,205,66,178,68,163,74,149,94,131"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="169,197,343,237"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="159,140,159,157,165,172,176,185,191,195,188,199,173,189,160,175,154,158,154,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="225,5,263,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="227,43,174,103,170,99,223,39"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="277,37,290,53,303,78,308,100,311,150,313,162,310,174,290,199,286,195,306,172,307,162,305,151,302,101,298,80,286,56,272,41"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="236,250,175,329,171,326,231,247"/>
+</map>

@@ -1,0 +1,19 @@
+<map id="line::fes::FesOptions" name="line::fes::FesOptions">
+<area shape="rect" id="Node000001" title="options of the reference." alt="" coords="243,421,397,447"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,261,144,287"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="99,294,168,348,237,389,296,419,294,424,234,394,165,353,96,298"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="99,101,229,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="111,135,91,152,78,180,73,210,75,261,70,261,68,210,73,178,87,149,107,131"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="233,311,407,351"/>
+<area shape="poly" id="edge9_Node000007_Node000003" title=" " alt="" coords="163,140,163,187,168,213,178,236,197,259,220,279,271,308,268,313,217,284,193,263,174,239,163,214,158,188,158,140"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="369,205,535,230"/>
+<area shape="poly" id="edge8_Node000008_Node000003" title=" " alt="" coords="210,129,420,202,418,207,208,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="145,5,183,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="167,45,167,101,161,101,161,45"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="537,318,623,343"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="547,352,440,400,365,424,363,419,438,395,545,347"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="559,197,697,237"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="617,251,588,319,583,317,612,249"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="323,365,323,421,317,421,317,365"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="429,241,344,312,341,308,426,237"/>
+</map>

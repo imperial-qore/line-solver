@@ -1,0 +1,42 @@
+<map id="include/line/api/mc/ctmc_fau.h" name="include/line/api/mc/ctmc_fau.h">
+<area shape="rect" id="Node000001" title="Transient distribution of a CTMC by fast adaptive uniformization." alt="" coords="717,5,862,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="93,167,179,192"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="717,36,553,57,457,74,362,96,260,129,175,164,173,159,258,124,361,91,456,69,552,52,716,31"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="181,387,243,412"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="717,33,416,54,258,72,194,84,146,96,95,109,50,120,33,128,20,139,11,155,8,178,8,254,12,281,24,304,42,325,65,342,118,369,168,386,167,391,116,374,62,347,39,329,20,307,7,282,3,254,3,178,6,154,15,136,30,123,49,115,94,104,145,91,193,78,258,67,415,49,716,28"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="545,387,615,412"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="853,43,899,63,943,92,961,110,976,130,986,153,989,178,989,254,987,275,980,291,969,303,955,312,880,341,814,365,746,382,683,392,629,398,629,393,682,387,745,377,813,360,878,336,952,307,965,299,975,288,982,273,984,254,984,178,981,154,971,133,957,113,939,96,896,68,851,48"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="1025,93,1095,119"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="855,43,1012,88,1011,93,853,48"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="803,313,866,339"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="820,44,843,65,861,92,870,120,874,149,872,207,861,260,847,301,842,299,855,259,866,207,869,149,865,121,856,94,839,68,816,47"/>
+<area shape="rect" id="Node000007" href="$ctmc__foxglynn_8h.html" title="Transient distribution of a CTMC by uniformization with Fox&#45;Glynn Poisson weights." alt="" coords="374,93,581,119"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="717,47,537,93,536,87,716,42"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="195,313,339,339"/>
+<area shape="poly" id="edge27_Node000001_Node000009" title=" " alt="" coords="717,32,558,41,462,51,364,64,271,82,189,105,124,134,100,150,84,168,74,190,77,211,89,231,109,250,163,282,219,306,217,311,161,287,106,254,85,234,72,213,69,190,79,165,97,146,121,129,187,100,270,77,363,59,461,46,557,36,716,26"/>
+<area shape="rect" id="Node000015" href="$error_8h.html" title="The exception types the port throws." alt="" coords="521,313,639,339"/>
+<area shape="poly" id="edge28_Node000001_Node000015" title=" " alt="" coords="796,45,801,89,801,148,798,179,790,210,778,240,761,267,738,288,711,304,682,314,653,321,652,316,680,309,709,299,735,284,757,264,773,238,785,209,792,178,796,147,796,89,790,46"/>
+<area shape="rect" id="Node000018" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="616,240,747,265"/>
+<area shape="poly" id="edge29_Node000001_Node000018" title=" " alt="" coords="783,47,695,229,690,226,778,44"/>
+<area shape="poly" id="edge7_Node000007_Node000002" title=" " alt="" coords="423,121,193,169,192,164,422,116"/>
+<area shape="poly" id="edge8_Node000007_Node000003" title=" " alt="" coords="395,121,336,139,307,152,280,169,242,201,218,231,201,266,185,314,183,329,186,345,198,374,193,376,181,347,178,330,180,313,196,264,213,228,239,197,277,165,304,147,334,134,393,116"/>
+<area shape="poly" id="edge9_Node000007_Node000004" title=" " alt="" coords="422,121,389,132,361,147,344,167,342,178,345,191,362,224,385,255,438,308,495,349,545,378,542,383,492,354,435,312,381,258,358,227,340,193,337,178,339,165,357,143,387,127,420,116"/>
+<area shape="poly" id="edge10_Node000007_Node000006" title=" " alt="" coords="548,116,607,131,673,156,738,191,768,213,794,238,815,269,829,299,824,301,810,271,790,242,764,217,735,195,671,160,606,136,546,121"/>
+<area shape="rect" id="Node000008" href="$ctmc__uniformization_8h.html" title="Transient distribution of a CTMC by uniformization (Jensen&#39;s method), and the time&#45;averaged distribut..." alt="" coords="355,167,599,192"/>
+<area shape="poly" id="edge11_Node000007_Node000008" title=" " alt="" coords="480,119,480,153,475,153,475,119"/>
+<area shape="poly" id="edge24_Node000007_Node000009" title=" " alt="" coords="387,121,340,139,319,152,301,168,282,199,271,235,267,270,267,299,262,299,262,269,266,233,277,197,297,165,316,148,337,134,385,116"/>
+<area shape="poly" id="edge25_Node000007_Node000015" title=" " alt="" coords="540,116,581,134,599,148,614,166,615,186,609,222,590,301,584,299,604,221,610,186,610,168,596,152,578,139,538,121"/>
+<area shape="poly" id="edge26_Node000007_Node000018" title=" " alt="" coords="565,116,614,134,637,148,658,165,675,195,683,226,677,227,670,197,654,168,634,152,612,139,563,121"/>
+<area shape="poly" id="edge12_Node000008_Node000003" title=" " alt="" coords="473,194,428,261,393,303,352,341,305,369,257,388,255,383,303,364,349,337,389,300,424,258,469,191"/>
+<area shape="poly" id="edge13_Node000008_Node000004" title=" " alt="" coords="480,192,485,257,495,298,512,337,529,359,550,377,547,381,525,363,507,340,490,300,480,258,474,193"/>
+<area shape="poly" id="edge14_Node000008_Node000006" title=" " alt="" coords="600,187,681,205,722,219,760,238,796,267,822,300,818,303,792,271,757,242,720,224,680,210,599,192"/>
+<area shape="poly" id="edge15_Node000008_Node000009" title=" " alt="" coords="462,194,297,307,294,303,459,190"/>
+<area shape="poly" id="edge17_Node000008_Node000015" title=" " alt="" coords="488,191,566,301,562,304,484,194"/>
+<area shape="poly" id="edge19_Node000008_Node000018" title=" " alt="" coords="511,190,636,233,635,238,509,195"/>
+<area shape="poly" id="edge16_Node000009_Node000003" title=" " alt="" coords="260,341,231,377,227,374,256,337"/>
+<area shape="poly" id="edge18_Node000015_Node000004" title=" " alt="" coords="583,339,583,373,577,373,577,339"/>
+<area shape="poly" id="edge20_Node000018_Node000004" title=" " alt="" coords="682,267,672,301,653,340,633,362,611,381,608,377,630,359,648,337,667,299,677,265"/>
+<area shape="poly" id="edge21_Node000018_Node000006" title=" " alt="" coords="707,263,798,305,796,310,705,268"/>
+<area shape="poly" id="edge22_Node000018_Node000009" title=" " alt="" coords="616,268,347,314,346,308,615,263"/>
+<area shape="poly" id="edge23_Node000018_Node000015" title=" " alt="" coords="667,268,609,307,606,303,664,263"/>
+</map>

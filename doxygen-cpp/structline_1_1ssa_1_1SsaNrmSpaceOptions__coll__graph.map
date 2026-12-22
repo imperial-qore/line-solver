@@ -1,0 +1,9 @@
+<map id="line::ssa::SsaNrmSpaceOptions" name="line::ssa::SsaNrmSpaceOptions">
+<area shape="rect" id="Node000001" title="The knobs the space variant reads." alt="" coords="5,285,229,311"/>
+<area shape="rect" id="Node000002" href="$structline_1_1ssa_1_1SsaOptions.html" title="Controls, defaulting to SolverOptions(&#39;SSA&#39;) in the reference." alt="" coords="39,211,196,236"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="120,250,120,285,115,285,115,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="74,95,161,120"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="120,134,120,210,115,210,115,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="48,5,187,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="120,59,120,94,115,94,115,59"/>
+</map>

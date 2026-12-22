@@ -1,0 +1,9 @@
+<map id="line::qn::matching::Tput" name="line::qn::matching::Tput">
+<area shape="rect" id="Node000001" title="Per&#45;class rates at a Matching station: matched, accepted and reneging." alt="" coords="19,333,157,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,197,171,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="91,236,91,333,85,333,85,236"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="23,101,153,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="91,141,91,197,85,197,85,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="69,5,107,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="91,45,91,101,85,101,85,45"/>
+</map>

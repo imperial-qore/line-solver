@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 18: Bound Analysis" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, bound analysis, asymptotic bounds, balanced job bounds, SolverBA" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 18: Bound Analysis - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html" selected="selected">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-17.html">&larr; Prev: Tutorial 17</a></span></div>
+	</div>
+
+	<div id="tutorial-18" class="tutorial-section">
+	<h2>Tutorial 18: Bound Analysis</h2>
+	<p class="tutorial-subtitle">A bounding solver answers a different question from <a href="solver-mva.html">SolverMVA</a>. Instead of a single point estimate it returns one guaranteed side of an interval, and the <code>.lower</code>/<code>.upper</code> pair of a family brackets the exact solution. Bounds need only the service demands and the population, never the service distributions, so they are cheap enough to sit inside an optimization loop where a full solve would be too slow. This tutorial uses <a href="solver-ba.html">SolverBA</a>.</p>
+
+	<p>The example ships with every codebase as <code>tut15_bound_analysis</code>: <code>matlab/examples/gettingstarted/tut15_bound_analysis.m</code>, <code>python/examples/gettingstarted/tut15_bound_analysis.py</code>, <code>GettingStarted.tut15_bound_analysis()</code> in the Java examples (<code>jline.examples.java.GettingStarted</code>) and <code>tut15_bound_analysis</code> in <code>cpp/examples/gettingstarted/gettingstarted.cpp</code>. It shares the number 15 with the loss-network example of <a href="tutorial-15.html">Tutorial 15</a>.</p>
+
+	<h3>Block 1: The model and its exact reference</h3>
+	<p>The model is a closed network with N&nbsp;=&nbsp;5 jobs, a think Delay (Z&nbsp;=&nbsp;2) and two processor-sharing queues of unequal speed (demands 1.0 and 1.5), so that the bottleneck is well defined. Exact MVA gives the system throughput that every bound below brackets.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">N = 5;                                  % number of jobs in the closed chain
+model = Network('BoundsDemo');
+delay = Delay(model, 'Think');
+q1 = Queue(model, 'Q1', SchedStrategy.PS);
+q2 = Queue(model, 'Q2', SchedStrategy.PS);
+jobs = ClosedClass(model, 'C', N, delay);
+delay.setService(jobs, Exp(1/2));       % think time  Z = 2
+q1.setService(jobs, Exp(1/1.0));        % demand D1 = 1.0
+q2.setService(jobs, Exp(1/1.5));        % demand D2 = 1.5  (bottleneck)
+model.link(Network.serialRouting(delay, q1, q2));
+
+% The exact reference: the system throughput that every bound brackets
+Xexact = MVA(model, 'method', 'exact').getAvgTable().Tput(1);</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.api.pfqn.mva.Pfqn_scb;
+import jline.lang.*;
+import jline.lang.constant.SchedStrategy;
+import jline.lang.nodes.*;
+import jline.lang.processes.Exp;
+import jline.solvers.ba.SolverBA;
+import jline.solvers.mva.MVA;
+import jline.util.matrix.Matrix;
+
+int N = 5;                                   // number of jobs in the closed chain
+Network model = new Network("BoundsDemo");
+Delay delay = new Delay(model, "Think");
+Queue q1 = new Queue(model, "Q1", SchedStrategy.PS);
+Queue q2 = new Queue(model, "Q2", SchedStrategy.PS);
+ClosedClass jobs = new ClosedClass(model, "C", N, delay);
+delay.setService(jobs, new Exp(1.0 / 2));     // think time  Z = 2
+q1.setService(jobs, new Exp(1.0 / 1.0));      // demand D1 = 1.0
+q2.setService(jobs, new Exp(1.0 / 1.5));      // demand D2 = 1.5  (bottleneck)
+model.link(Network.serialRouting(delay, q1, q2));
+
+// The exact reference: the system throughput that every bound brackets
+double Xexact = new MVA(model, "method", "exact").getAvgTable().getTput().get(0);</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">import numpy as np
+from line_solver import *
+
+def first(x):
+    """First entry of a bound field, which may be a scalar or an array."""
+    return float(np.asarray(x).ravel()[0])
+
+N = 5                                    # number of jobs in the closed chain
+model = Network('BoundsDemo')
+delay = Delay(model, 'Think')
+q1 = Queue(model, 'Q1', SchedStrategy.PS)
+q2 = Queue(model, 'Q2', SchedStrategy.PS)
+jobs = ClosedClass(model, 'C', N, delay)
+delay.set_service(jobs, Exp(1 / 2))      # think time  Z = 2
+q1.set_service(jobs, Exp(1 / 1.0))       # demand D1 = 1.0
+q2.set_service(jobs, Exp(1 / 1.5))       # demand D2 = 1.5  (bottleneck)
+model.link(Network.serial_routing(delay, q1, q2))
+
+# The exact reference: the system throughput that every bound brackets
+Xexact = float(MVA(model, 'exact').avg_table().Tput[0])</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include &lt;string&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+#include "line/solvers/ba/solver_ba_runner.h"
+#include "line/api/pfqn/pfqn_scb.h"
+using namespace line;
+using namespace lang;
+
+const int N = 5;  // number of jobs in the closed chain
+Network model("BoundsDemo");
+Delay delay(model, "Think");
+Queue q1(model, "Q1", SchedStrategy::PS);
+Queue q2(model, "Q2", SchedStrategy::PS);
+ClosedClass jobs(model, "C", N, delay, 0);
+delay.set_service(jobs, Exp::fit_mean(2.0));  // think time  Z = 2
+q1.set_service(jobs, Exp::fit_mean(1.0));     // demand D1 = 1.0
+q2.set_service(jobs, Exp::fit_mean(1.5));     // demand D2 = 1.5  (bottleneck)
+model.link(model.serial_routing({delay, q1, q2}));
+
+// The exact reference: the system throughput that every bound brackets
+const double Xexact = SolverMVA(model, "exact").avg_table().get("Tput", "Think", "C");</code></pre>
+		</div>
+	</div>
+
+	</div>
+
+	<h3>Block 2: The bounds table and a comparison of families</h3>
+	<p>The bounds table is the counterpart of the average table: it reports the bracket per station and class, with columns <code>Qlower</code>/<code>Qupper</code> and <code>Tlower</code>/<code>Tupper</code>, and a single call evaluates both sides of the family of the selected method. The raw bracket is also available programmatically. The asymptotic bounds <code>aba</code> use only the bottleneck demand and the total demand and are the crudest; balanced job bounds <code>bjb</code> and the geometric bounds <code>gb</code> exploit more structure. Which family is sharpest is model dependent, so it is worth comparing several.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% getBoundsTable is the counterpart of getAvgTable: one row per station and
+% class, with columns Qlower/Qupper and Tlower/Tupper
+gbTable = SolverBA(model, 'method', 'gb.upper').getBoundsTable()
+
+% getBounds returns the raw bracket; compare three families
+fprintf('\n%-6s %12s %12s %12s\n', 'family', 'Tlower', 'Texact', 'Tupper');
+for family = {'aba', 'bjb', 'gb'}
+    b = SolverBA(model, 'method', [family{1} '.upper']).getBounds();
+    fprintf('%-6s %12.6f %12.6f %12.6f\n', family{1}, ...
+        b.Tlower(1), Xexact, b.Tupper(1));
+end</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// getBoundsTable is the counterpart of getAvgTable: one row per station and
+// class, with columns Qlower/Qupper and Tlower/Tupper
+new SolverBA(model, "method", "gb.upper").getBoundsTable().print();
+
+// getBounds returns the raw bracket; compare three families
+System.out.printf("\n%-6s %12s %12s %12s\n", "family", "Tlower", "Texact", "Tupper");
+for (String family : new String[]{"aba", "bjb", "gb"}) {
+    SolverBA.Bounds b = new SolverBA(model, "method", family + ".upper").getBounds();
+    System.out.printf("%-6s %12.6f %12.6f %12.6f\n", family,
+            b.Tlower.get(0), Xexact, b.Tupper.get(0));
+}</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># get_bounds_table is the counterpart of avg_table: one row per station and
+# class, with columns Qlower/Qupper and Tlower/Tupper
+print(SolverBA(model, 'gb.upper').get_bounds_table())
+
+# get_bounds returns the raw bracket; compare three families
+print('\n%-6s %12s %12s %12s' % ('family', 'Tlower', 'Texact', 'Tupper'))
+for family in ['aba', 'bjb', 'gb']:
+    b = SolverBA(model, family + '.upper').get_bounds()
+    print('%-6s %12.6f %12.6f %12.6f'
+          % (family, first(b['Tlower']), Xexact, first(b['Tupper'])))</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// bounds_table() is the counterpart of avg_table(): one row per station and
+// class, with columns Qlower/Qupper and Tlower/Tupper
+auto printBounds = [](const BoundsTable&amp; t) {
+    std::printf("%-8s %-8s %10s %10s %10s %10s\n", "Station", "JobClass",
+                "Qlower", "Qupper", "Tlower", "Tupper");
+    for (std::size_t i = 0; i &lt; t.Station.size(); ++i)
+        std::printf("%-8s %-8s %10.5f %10.5f %10.5f %10.5f\n", t.Station[i].c_str(),
+                    t.JobClass[i].c_str(), t.Qlower[i], t.Qupper[i], t.Tlower[i], t.Tupper[i]);
+};
+printBounds(SolverBA(model, "gb.upper").bounds_table());
+
+// ba::ba_bounds returns the raw bracket; compare three families
+const qn::NetworkStruct&lt;double&gt;&amp; sn = model.get_struct();
+std::printf("\n%-6s %12s %12s %12s\n", "family", "Tlower", "Texact", "Tupper");
+for (const char* family : {"aba", "bjb", "gb"}) {
+    ba::BaOptions o;
+    o.method = std::string(family) + ".upper";
+    const ba::BaBounds&lt;double&gt; b = ba::ba_bounds(sn, o);
+    std::printf("%-6s %12.6f %12.6f %12.6f\n", family, b.Tlower(0, 0), Xexact, b.Tupper(0, 0));
+}</code></pre>
+		</div>
+	</div>
+
+	</div>
+
+	<h3>Block 3: A hierarchy tightening with the level option, and one-sided families</h3>
+	<p>Hierarchical families are parameterized by the <code>level</code> option: raising it spends more work and returns a tighter pair. The Eager-Sevcik hierarchy <code>pbh</code> becomes exact once the level reaches the population, so the bracket width falls to zero at level N. Not every family is two-sided: <code>cub</code> is upper-only and <code>mbjb</code> and <code>ldbcmp</code> are lower-only, so the missing side is reported as NaN rather than as zero, which keeps "no bound" distinguishable from "the bound is zero". The list of valid methods reports every method name the solver accepts; some carry structural restrictions beyond the feature set (<code>sb</code> and <code>sib</code> are delay-free, and <code>lr</code> also requires a single-server single-class closed model), so on this model they raise an error rather than return a wrong answer.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% The Eager-Sevcik hierarchy pbh is exact once the level reaches N
+fprintf('\n%-6s %12s %12s %12s\n', 'level', 'Tlower', 'Tupper', 'width');
+for level = 1:N
+    b = SolverBA(model, 'method', 'pbh.upper', 'level', level).getBounds();
+    fprintf('%-6d %12.6f %12.6f %12.6f\n', level, ...
+        b.Tlower(1), b.Tupper(1), b.Tupper(1)-b.Tlower(1));
+end
+
+% cub is upper-only: the missing lower side is reported as NaN
+cubTable = SolverBA(model, 'method', 'cub.upper').getBoundsTable()
+fprintf('SolverBA advertises %d methods.\n', ...
+    numel(SolverBA(model).listValidMethods()));</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// The Eager-Sevcik hierarchy pbh is exact once the level reaches N
+System.out.printf("\n%-6s %12s %12s %12s\n", "level", "Tlower", "Tupper", "width");
+for (int level = 1; level &lt;= N; level++) {
+    SolverBA.Bounds b = new SolverBA(model, "method", "pbh.upper", "level", level).getBounds();
+    double lo = b.Tlower.get(0), hi = b.Tupper.get(0);
+    System.out.printf("%-6d %12.6f %12.6f %12.6f\n", level, lo, hi, hi - lo);
+}
+
+// cub is upper-only: the missing lower side is reported as NaN
+new SolverBA(model, "method", "cub.upper").getBoundsTable().print();
+System.out.printf("SolverBA advertises %d methods.\n", new SolverBA(model).listValidMethods().length);</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># The Eager-Sevcik hierarchy pbh is exact once the level reaches N
+print('\n%-6s %12s %12s %12s' % ('level', 'Tlower', 'Tupper', 'width'))
+for level in range(1, N + 1):
+    b = SolverBA(model, 'pbh.upper', level=level).get_bounds()
+    lo, hi = first(b['Tlower']), first(b['Tupper'])
+    print('%-6d %12.6f %12.6f %12.6f' % (level, lo, hi, hi - lo))
+
+# cub is upper-only: the missing lower side is reported as NaN
+print(SolverBA(model, 'cub.upper').get_bounds_table())
+print('SolverBA advertises %d methods.' % len(SolverBA(model).list_valid_methods()))</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">// The Eager-Sevcik hierarchy pbh is exact once the level reaches N
+std::printf("\n%-6s %12s %12s %12s\n", "level", "Tlower", "Tupper", "width");
+for (int level = 1; level &lt;= N; ++level) {
+    ba::BaOptions o;
+    o.method = "pbh.upper";
+    o.level = level;
+    const ba::BaBounds&lt;double&gt; b = ba::ba_bounds(sn, o);
+    const double lo = b.Tlower(0, 0), hi = b.Tupper(0, 0);
+    std::printf("%-6d %12.6f %12.6f %12.6f\n", level, lo, hi, hi - lo);
+}
+
+// cub is upper-only: the missing lower side is reported as NaN
+printBounds(SolverBA(model, "cub.upper").bounds_table());
+std::printf("SolverBA advertises %zu methods.\n", ba::list_valid_methods().size());</code></pre>
+		</div>
+	</div>
+
+	</div>
+
+	<h3>Block 4: scb, which brackets a different object</h3>
+	<p>Every family above brackets the exact solution of the model it is given. <code>scb</code> (Dowdy et al. 1992) does not: it brackets the <em>multiclass</em> system that a single-class model aggregates. The single-class demands an analyst measures are the class demands weighted by the unknown relative class throughputs, so the multiclass system behind them performs at least as well as the aggregate, since its customers segregate and contend less. <code>scb.lower</code> is therefore the exact single-class throughput, and <code>scb.upper</code> adds the aggregation gap, which depends only on the population and the device count and never on the demands. Because it brackets a different object, <code>scb</code> is deliberately not an <code>auto.*</code> candidate, and it needs a delay-free single-server model. The model below is the Section 2 example of the paper, whose multiclass counterpart runs at 8.7615.</p>
+	<p>The three companion bounds are demand-free and need no model. <code>pfqn_scbgap</code> is the aggregation error budget, which can be attached to any result computed on merged classes (its undominated form needs r&nbsp;&le;&nbsp;K). <code>pfqn_usumbound</code> and <code>pfqn_minclasses</code> run the argument backwards, turning a measured sum of utilizations into a lower bound on how many classes the workload must have.</p>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">scbModel = Network('ScbDemo');
+s1 = Queue(scbModel, 'S1', SchedStrategy.PS);
+s2 = Queue(scbModel, 'S2', SchedStrategy.PS);
+s3 = Queue(scbModel, 'S3', SchedStrategy.PS);
+scbJobs = ClosedClass(scbModel, 'C', 4, s1);
+s1.setService(scbJobs, Exp(1/0.114));   % Section 2 example of the paper
+s2.setService(scbJobs, Exp(1/0.040));
+s3.setService(scbJobs, Exp(1/0.062));
+scbModel.link(Network.serialRouting(s1, s2, s3));
+b = SolverBA(scbModel, 'method', 'scb.upper').getBounds();
+fprintf('\nscb: single-class X = %.4f, any multiclass system behind it runs at most %.4f\n', ...
+    b.Tlower(1), b.Tupper(1));
+fprintf('     (the multiclass counterpart in the paper of this example runs at 8.7615)\n');
+
+% Demand-free companion bounds: no model needed
+fprintf('\nmerging r of N=8 classes over K=5 devices costs at most:\n');
+for r = [2 3 4 5]
+    fprintf('  r=%d: %5.1f%% in general, %5.1f%% with no dominating class\n', ...
+        r, 100*pfqn_scbgap(8,5,r), 100*pfqn_scbgap(8,5,r,true));
+end
+fprintf('  r=8 (full aggregation): %5.1f%%\n', 100*pfqn_scbgap(8,5));
+fprintf('K=2 devices, N=3 jobs: one class admits sum_k U_k &lt;= %.2f\n', pfqn_usumbound(1,2,3));
+fprintf('  a measured 1.6 therefore needs at least %d classes\n', pfqn_minclasses(1.6,2,3));</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Network scbModel = new Network("ScbDemo");
+Queue s1 = new Queue(scbModel, "S1", SchedStrategy.PS);
+Queue s2 = new Queue(scbModel, "S2", SchedStrategy.PS);
+Queue s3 = new Queue(scbModel, "S3", SchedStrategy.PS);
+ClosedClass scbJobs = new ClosedClass(scbModel, "C", 4, s1);
+s1.setService(scbJobs, new Exp(1 / 0.114));    // Section 2 example of the paper
+s2.setService(scbJobs, new Exp(1 / 0.040));
+s3.setService(scbJobs, new Exp(1 / 0.062));
+scbModel.link(Network.serialRouting(s1, s2, s3));
+SolverBA.Bounds b = new SolverBA(scbModel, "method", "scb.upper").getBounds();
+System.out.printf("\nscb: single-class X = %.4f, any multiclass system behind it runs at most %.4f\n",
+        b.Tlower.get(0), b.Tupper.get(0));
+System.out.printf("     (the multiclass counterpart in the paper of this example runs at 8.7615)\n");
+
+// Demand-free companion bounds: no model needed
+System.out.printf("\nmerging r of N=8 classes over K=5 devices costs at most:\n");
+for (int r : new int[]{2, 3, 4, 5}) {
+    System.out.printf("  r=%d: %5.1f%% in general, %5.1f%% with no dominating class\n",
+            r, 100 * Pfqn_scb.pfqn_scbgap(8, 5, r, false), 100 * Pfqn_scb.pfqn_scbgap(8, 5, r, true));
+}
+System.out.printf("  r=8 (full aggregation): %5.1f%%\n", 100 * Pfqn_scb.pfqn_scbgap(8, 5));
+System.out.printf("K=2 devices, N=3 jobs: one class admits sum_k U_k &lt;= %.2f\n",
+        Pfqn_scb.pfqn_usumbound(1, 2, 3));
+System.out.printf("  a measured 1.6 therefore needs at least %d classes\n",
+        Pfqn_scb.pfqn_minclasses(1.6, 2, 3));</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver.api.pfqn import pfqn_scbgap, pfqn_usumbound, pfqn_minclasses
+
+scb_model = Network('ScbDemo')
+s1 = Queue(scb_model, 'S1', SchedStrategy.PS)
+s2 = Queue(scb_model, 'S2', SchedStrategy.PS)
+s3 = Queue(scb_model, 'S3', SchedStrategy.PS)
+scb_jobs = ClosedClass(scb_model, 'C', 4, s1)
+s1.set_service(scb_jobs, Exp(1 / 0.114))     # Section 2 example of the paper
+s2.set_service(scb_jobs, Exp(1 / 0.040))
+s3.set_service(scb_jobs, Exp(1 / 0.062))
+scb_model.link(Network.serial_routing(s1, s2, s3))
+b = SolverBA(scb_model, 'scb.upper').get_bounds()
+print('\nscb: single-class X = %.4f, any multiclass system behind it runs at most %.4f'
+      % (first(b['Tlower']), first(b['Tupper'])))
+print("     (the multiclass counterpart in the paper of this example runs at 8.7615)")
+
+# Demand-free companion bounds: no model needed
+print('\nmerging r of N=8 classes over K=5 devices costs at most:')
+for r in (2, 3, 4, 5):
+    print('  r=%d: %5.1f%% in general, %5.1f%% with no dominating class'
+          % (r, 100 * pfqn_scbgap(8, 5, r), 100 * pfqn_scbgap(8, 5, r, True)))
+print('  r=8 (full aggregation): %5.1f%%' % (100 * pfqn_scbgap(8, 5)))
+print('K=2 devices, N=3 jobs: one class admits sum_k U_k &lt;= %.2f' % pfqn_usumbound(1, 2, 3))
+print('  a measured 1.6 therefore needs at least %d classes' % pfqn_minclasses(1.6, 2, 3))</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">Network scbModel("ScbDemo");
+Queue s1(scbModel, "S1", SchedStrategy::PS);
+Queue s2(scbModel, "S2", SchedStrategy::PS);
+Queue s3(scbModel, "S3", SchedStrategy::PS);
+ClosedClass scbJobs(scbModel, "C", 4, s1, 0);
+s1.set_service(scbJobs, Exp::fit_mean(0.114));  // Section 2 example of the paper
+s2.set_service(scbJobs, Exp::fit_mean(0.040));
+s3.set_service(scbJobs, Exp::fit_mean(0.062));
+scbModel.link(scbModel.serial_routing({s1, s2, s3}));
+ba::BaOptions so;
+so.method = "scb.upper";
+const ba::BaBounds&lt;double&gt; scb = ba::ba_bounds(scbModel.get_struct(), so);
+std::printf("\nscb: single-class X = %.4f, any multiclass system behind it runs at most %.4f\n",
+            scb.Tlower(0, 0), scb.Tupper(0, 0));
+std::printf("     (the multiclass counterpart in the paper of this example runs at 8.7615)\n");
+
+// Demand-free companion bounds: no model needed
+std::printf("\nmerging r of N=8 classes over K=5 devices costs at most:\n");
+for (long r : {2L, 3L, 4L, 5L})
+    std::printf("  r=%ld: %5.1f%% in general, %5.1f%% with no dominating class\n", r,
+                100 * pfqn::pfqn_scbgap&lt;double&gt;(8, 5, r, false),
+                100 * pfqn::pfqn_scbgap&lt;double&gt;(8, 5, r, true));
+std::printf("  r=8 (full aggregation): %5.1f%%\n", 100 * pfqn::pfqn_scbgap&lt;double&gt;(8, 5));
+std::printf("K=2 devices, N=3 jobs: one class admits sum_k U_k &lt;= %.2f\n",
+            pfqn::pfqn_usumbound&lt;double&gt;(1, 2, 3));
+std::printf("  a measured 1.6 therefore needs at least %ld classes\n",
+            pfqn::pfqn_minclasses&lt;double&gt;(1.6, 2, 3));</code></pre>
+		</div>
+	</div>
+
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<p>Output of <code>python/examples/gettingstarted/tut15_bound_analysis.py</code> with native Python (the solver banner line is omitted). The exact throughput 0.599076 lies inside every bracket, and the <code>pbh</code> width reaches zero at level 5:</p>
+		<div class="code-block">
+		<pre><code class="language-none">  Station JobClass   Qlower   Qupper   Tlower   Tupper
+0   Think        C  1.13102  1.25571  0.56551  0.62785
+1      Q1        C  0.70532  1.52127  0.56551  0.62785
+2      Q2        C  1.50772  4.18702  0.56551  0.62785
+
+family       Tlower       Texact       Tupper
+aba        0.344828     0.599076     0.666667
+bjb        0.526316     0.599076     0.638298
+gb         0.565511     0.599076     0.627854
+
+level        Tlower       Tupper        width
+1          0.476190     0.638298     0.162107
+2          0.559006     0.615744     0.056738
+3          0.584615     0.602603     0.017988
+4          0.595341     0.599599     0.004258
+5          0.599076     0.599076     0.000000
+  Station JobClass  Qlower   Qupper  Tlower   Tupper
+0   Think        C     NaN  1.33333     NaN  0.66667
+1      Q1        C     NaN  3.33333     NaN  0.66667
+2      Q2        C     NaN  5.00000     NaN  0.66667
+SolverBA advertises 42 methods.
+
+scb: single-class X = 8.1519, any multiclass system behind it runs at most 8.7719
+     (the multiclass counterpart in the paper of this example runs at 8.7615)
+
+merging r of N=8 classes over K=5 devices costs at most:
+  r=2:  33.3% in general,  13.3% with no dominating class
+  r=3:  40.0% in general,  24.0% with no dominating class
+  r=4:  42.9% in general,  34.3% with no dominating class
+  r=5:  44.4% in general,  44.4% with no dominating class
+  r=8 (full aggregation):  33.3%
+K=2 devices, N=3 jobs: one class admits sum_k U_k &lt;= 1.50
+  a measured 1.6 therefore needs at least 2 classes</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html" selected="selected">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-17.html">&larr; Prev: Tutorial 17</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

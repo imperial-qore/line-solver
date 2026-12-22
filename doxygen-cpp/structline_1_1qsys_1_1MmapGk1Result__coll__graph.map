@@ -1,0 +1,11 @@
+<map id="line::qsys::MmapGk1Result&lt; T &gt;" name="line::qsys::MmapGk1Result&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mmapgk1, mirroring the MATLAB struct." alt="" coords="5,368,244,393"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="236,5,275,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="226,40,198,60,168,86,141,117,120,152,111,181,106,212,106,275,114,330,124,367,118,368,109,331,101,275,101,212,106,180,116,150,137,113,165,82,195,56,223,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="168,237,343,277"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="258,44,258,237,253,237,253,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="349,101,479,127"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="288,35,396,99,393,103,285,40"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="227,289,139,370,135,366,223,285"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="393,138,278,239,275,235,389,134"/>
+</map>

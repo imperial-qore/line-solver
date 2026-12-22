@@ -1,0 +1,13 @@
+<map id="line::pfqn::CycletPathInfo" name="line::pfqn::CycletPathInfo">
+<area shape="rect" id="Node000001" title="One path&#39;s outcome: which route ran, and the network constant it used." alt="" coords="62,308,247,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,212,118,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="96,246,147,306,143,310,91,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,212,72,212,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,212,329,237"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="220,250,190,286,168,310,164,306,186,282,216,246"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="171,109,301,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="239,148,239,212,233,212,233,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="217,5,255,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="239,45,239,109,233,109,233,45"/>
+</map>

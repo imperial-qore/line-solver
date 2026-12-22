@@ -1,0 +1,14 @@
+<map id="line::polling::PollingTableResult&lt; T &gt;" name="line::polling::PollingTableResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Result of polling_qsys_table: waiting times and polling&#45;instant moments." alt="" coords="91,308,275,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,197,180,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="119,246,169,306,165,309,115,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="221,5,260,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="209,31,181,41,150,56,120,77,96,103,86,126,84,151,90,197,84,197,78,151,81,124,92,100,117,73,147,52,179,36,207,26"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="176,101,305,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="243,45,243,101,238,101,238,45"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="205,197,343,237"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="274,29,311,47,352,73,390,107,406,127,418,150,421,163,419,175,403,192,376,205,344,212,343,207,374,199,399,188,414,172,416,163,413,152,401,130,386,110,349,77,308,52,272,34"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="163,130,127,140,104,152,94,174,93,197,88,197,89,172,100,149,125,135,162,125"/>
+<area shape="poly" id="edge7_Node000005_Node000004" title=" " alt="" coords="251,139,270,196,265,198,246,141"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="251,250,201,309,197,306,247,246"/>
+</map>

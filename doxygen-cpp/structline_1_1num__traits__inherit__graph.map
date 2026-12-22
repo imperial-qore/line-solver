@@ -1,0 +1,11 @@
+<map id="line::num_traits&lt; T &gt;" name="line::num_traits&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,87,168,112"/>
+<area shape="rect" id="Node000002" href="$structline_1_1num__traits_3_01Complex_01_4.html" title=" " alt="" coords="324,5,536,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="122,78,191,50,258,35,323,24,324,30,259,40,193,55,124,83"/>
+<area shape="rect" id="Node000003" href="$structline_1_1num__traits_3_01Rational_01_4.html" title=" " alt="" coords="326,56,534,81"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="182,88,325,75,326,81,182,94"/>
+<area shape="rect" id="Node000004" href="$structline_1_1num__traits_3_01Real_3_01D_01_4_01_4.html" title=" " alt="" coords="346,106,514,146"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="147,113,192,121,271,126,346,127,346,132,271,132,192,126,146,118"/>
+<area shape="rect" id="Node000005" href="$structline_1_1num__traits_3_01double_01_4.html" title=" " alt="" coords="331,171,529,196"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="118,118,153,138,193,155,262,171,330,179,330,184,261,177,191,161,151,143,115,122"/>
+</map>

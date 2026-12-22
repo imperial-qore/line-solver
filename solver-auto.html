@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - AUTO Solver Documentation" />
+	<meta name="keywords" content="LINE solver, AUTO, automatic solver selection" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>AUTO Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>AUTO Solver</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The AUTO solver (alias: LINE) offers automatic choice of the other solvers implemented in LINE (CTMC, NC, MVA, etc.). Presently it relies on custom heuristics based on known features of the algorithms.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<p>Selection intents: they say what the solution is for, not which algorithm runs.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>AUTO methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Rank every candidate approximate analytical method by accuracy.</td></tr>
+	<tr><th scope="row"><code>auto</code></th><td>Alias of <code>default</code>.</td></tr>
+	<tr><th scope="row"><code>heur</code></th><td>The same heuristic ranking, asked for explicitly.</td></tr>
+	<tr><th scope="row"><code>exact</code></th><td>Restrict the candidates to exact solvers.</td></tr>
+	<tr><th scope="row"><code>sim</code></th><td>Restrict the candidates to simulation solvers.</td></tr>
+	<tr><th scope="row"><code>fast</code></th><td>Rank for speed.</td></tr>
+	<tr><th scope="row"><code>accurate</code></th><td>Rank for accuracy.</td></tr>
+	<tr><th scope="row"><code>bound</code></th><td>Return a bounding method for throughput and queue-lengths.</td></tr>
+	</tbody>
+	</table>
+	<p>AUTO also accepts each family name (<code>mva</code>, <code>nc</code>, <code>ctmc</code>, <code>fld</code>, <code>mam</code>, <code>ag</code>, <code>ba</code>, <code>ssa</code>, <code>ldes</code>, <code>jmt</code>, <code>ln</code>, <code>env</code>, <code>lqns</code>, <code>uq</code>), which pins that family and skips the ranking, and every qualified label <code>family.method</code> built from the method lists on the solver pages (for example <code>nc.comom</code>, <code>fld.dae</code>, <code>ba.gb.upper</code>). The qnsolver methods of LQNS sit in the <code>lqns</code> family on a Network (for example <code>lqns.qns.conway</code>), and a name starting with <code>qns</code> resolves to that family.</p>
+	<p>The family aliases <code>fluid</code>, <code>des</code> and <code>lqsim</code> resolve to <code>fld</code>, <code>ldes</code> and <code>lqns</code>. The alias <code>fluid</code> is accepted only as a bare family name: a qualified fluid method is always written <code>fld.&lt;method&gt;</code>. Family-qualified names are portable; bare algorithm names such as <code>comom</code> are also resolved in MATLAB, Java and Python, but not C++.</p>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Configuration options</h3>
+	<p>This solver uses the shared <code>options</code> structure and coordinates inner solvers. Pass an options struct to configure its fields. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-method"><code>method</code></a>, <a href="solver-options.html#option-lang"><code>lang</code></a>.</p>
+	<p>AUTO uses the shared options and forwards the requested solver settings to the selected family. Follow the configuration reference of that family below. To force AG for a G-network, request <code>ag</code> or <code>ag.inap</code>; AG is not part of the default ranking.</p>
+	<p><a href="solver-auto.html">AUTO</a> &middot; <a href="solver-mva.html">MVA</a> &middot; <a href="solver-nc.html">NC</a> &middot; <a href="solver-ctmc.html">CTMC</a> &middot; <a href="solver-fld.html">FLD</a> &middot; <a href="solver-mam.html">MAM</a> &middot; <a href="solver-ag.html">AG</a> &middot; <a href="solver-ssa.html">SSA</a> &middot; <a href="solver-ba.html">BA</a> &middot; <a href="solver-ln.html">LN</a> &middot; <a href="solver-env.html">ENV</a> &middot; <a href="solver-uq.html">UQ</a> &middot; <a href="solver-jmt.html">JMT</a> &middot; <a href="solver-lqns.html">LQNS</a> &middot; <a href="solver-ldes.html">LDES</a></p>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates the AUTO solver, which automatically selects the most appropriate solver for your model. The unique feature of AUTO is that you don't need to manually choose between MVA, NC, CTMC, or other solvers, it analyzes the model and selects the best algorithm.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Create a simple M/M/1 queue
+model = Network('AUTO Example');
+
+source = Source(model, 'Source');
+queue = Queue(model, 'Queue', SchedStrategy.FCFS);
+sink = Sink(model, 'Sink');
+jobclass = OpenClass(model, 'Class1');
+
+source.setArrival(jobclass, Exp(0.9));
+queue.setService(jobclass, Exp(1.0));
+
+P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, source, queue, 1.0);
+P.set(jobclass, jobclass, queue, sink, 1.0);
+model.link(P);
+
+% AUTO automatically selects the best solver
+AUTO(model).avgTable()</code></pre>
+		</div>
+
+		<div class="output-block">
+		<h4>Output:</h4>
+		<pre>MVA analysis [method: default/lin; type: approximate, deterministic; lang: matlab; env: 2025a] completed.
+  1×8 table
+
+    Station    JobClass     QLen      Util     RespT     ResidT    ArvR     Tput
+     Queue      Class1        9       0.9        10         1      0.9      0.9</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Create a simple M/M/1 queue
+Network model = new Network("AUTO Example");
+
+Source source = new Source(model, "Source");
+Queue queue = new Queue(model, "Queue", SchedStrategy.FCFS);
+Sink sink = new Sink(model, "Sink");
+OpenClass jobclass = new OpenClass(model, "Class1");
+
+source.setArrival(jobclass, new Exp(0.9));
+queue.setService(jobclass, new Exp(1.0));
+
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, source, queue, 1.0);
+P.set(jobclass, jobclass, queue, sink, 1.0);
+model.link(P);
+
+// AUTO automatically selects the best solver
+new AUTO(model).avgTable().print();</code></pre>
+		</div>
+
+		<div class="output-block">
+		<h4>Output:</h4>
+		<pre>MVA analysis [method: default/lin; type: approximate, deterministic; lang: java; env: 17.0.9] completed.
+
+  Station    JobClass     QLen      Util     RespT     ResidT    ArvR     Tput
+    Queue      Class1        9       0.9        10         1      0.9      0.9</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Create a simple M/M/1 queue
+from line_solver import *
+
+model = Network("AUTO Example")
+
+source = Source(model, "Source")
+queue = Queue(model, "Queue", SchedStrategy.FCFS)
+sink = Sink(model, "Sink")
+jobclass = OpenClass(model, "Class1")
+
+source.set_arrival(jobclass, Exp(0.9))
+queue.set_service(jobclass, Exp(1.0))
+
+P = model.init_routing_matrix()
+P.set(jobclass, jobclass, source, queue, 1.0)
+P.set(jobclass, jobclass, queue, sink, 1.0)
+model.link(P)
+
+# AUTO automatically selects the best solver
+print(AUTO(model).avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+		<h4>Output:</h4>
+		<pre>SolverAUTO: Selected solver 'MVA'
+SolverAUTO: Candidates were ['MVA', 'MAM', 'Fluid', 'SSA', 'CTMC', 'LDES']
+MVA analysis [method: default/mm1; type: exact, deterministic; lang: python; env: 3.14.10] completed in 0.062128s.
+Station  JobClass  QLen  Util  RespT  ResidT  ArvR  Tput
+Source   Class1       0     0      0       0     0   0.9
+Queue    Class1       9   0.9     10      10   0.9   0.9</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Create a simple M/M/1 queue
+    Network model("AUTO Example");
+
+    Source source(model, "Source");
+    Queue queue(model, "Queue", SchedStrategy::FCFS);
+    Sink sink(model, "Sink");
+    OpenClass jobclass(model, "Class1");
+
+    source.set_arrival(jobclass, Exp(0.9));
+    queue.set_service(jobclass, Exp(1.0));
+
+    Routing P = model.init_routing_matrix();
+    P.set(jobclass, jobclass, source, queue, 1.0);
+    P.set(jobclass, jobclass, queue, sink, 1.0);
+    model.link(P);
+
+    // AUTO automatically selects the best solver
+    AUTO(model).avg_table().print();
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

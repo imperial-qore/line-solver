@@ -1,0 +1,7 @@
+io.+cppbridge
+=============
+
+.. mat:automodule:: io.+cppbridge
+   :members:
+   :undoc-members:
+   :show-inheritance:

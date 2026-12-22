@@ -1,0 +1,20 @@
+<map id="line::BusyPeriodTable" name="line::BusyPeriodTable">
+<area shape="rect" id="Node000001" title="SolverLDES: the discrete&#45;event simulator, which also answers the empirical response&#45;time law." alt="" coords="229,328,390,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,212,192,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="133,242,289,325,287,330,131,246"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="75,155,79,187,91,210,87,213,73,189,70,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="193,116,322,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="210,149,172,168,147,190,116,214,113,210,144,186,169,163,208,144"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="216,212,403,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="275,152,282,164,306,210,301,213,278,167,270,154"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="238,13,277,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="260,52,260,116,255,116,255,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="312,251,312,328,307,328,307,251"/>
+<area shape="rect" id="Node000008" href="$classline_1_1Matrix.html" title=" " alt="" coords="427,212,597,237"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="481,247,331,330,329,325,478,242"/>
+<area shape="rect" id="Node000009" href="$classline_1_1Matrix.html" title=" " alt="" coords="445,116,579,141"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="515,155,515,212,509,212,509,155"/>
+</map>

@@ -1,0 +1,7 @@
+lang.constant
+=============
+
+.. mat:automodule:: lang.constant
+   :members:
+   :undoc-members:
+   :show-inheritance:

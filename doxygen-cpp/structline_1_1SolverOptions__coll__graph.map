@@ -1,0 +1,20 @@
+<map id="line::SolverOptions" name="line::SolverOptions">
+<area shape="rect" id="Node000001" title="The knobs a solver reads; a negative or empty field keeps the engine default." alt="" coords="262,508,407,533"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,212,118,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="72,251,66,300,66,363,71,395,79,427,93,457,112,482,136,495,173,504,262,514,262,520,172,510,134,500,109,486,88,459,74,429,65,396,61,363,61,300,67,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,155,77,212,72,212,72,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="143,212,329,237"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="242,251,263,355,283,420,309,483,326,506,321,509,304,485,278,422,258,356,237,252"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="255,109,385,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="295,144,271,167,255,191,243,213,239,211,251,188,267,164,291,141"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="353,212,519,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="348,140,376,163,426,210,423,214,373,167,345,145"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="301,5,339,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="323,45,323,109,317,109,317,45"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="439,251,438,298,430,358,414,424,401,456,385,486,373,499,358,510,355,506,369,496,380,482,396,453,409,422,425,357,432,297,434,251"/>
+<area shape="rect" id="Node000008" href="$classline_1_1Matrix.html" title=" " alt="" coords="543,212,713,237"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="626,251,612,301,588,365,552,431,528,461,500,486,479,499,456,509,408,520,407,515,454,504,477,495,497,482,524,457,547,428,583,363,607,300,621,250"/>
+<area shape="rect" id="Node000009" href="$classline_1_1Matrix.html" title=" " alt="" coords="561,109,695,134"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="631,148,631,212,625,212,625,148"/>
+</map>

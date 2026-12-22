@@ -1,0 +1,7 @@
+<map id="include/line/api/snc/snc_leftover.h" name="include/line/api/snc/snc_leftover.h">
+<area shape="rect" id="Node000001" title="Leftover service envelope under blind (arbitrary) multiplexing." alt="" coords="21,5,167,45"/>
+<area shape="rect" id="Node000002" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="5,93,183,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,46,97,79,91,79,91,46"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="51,167,137,192"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="97,119,97,153,91,153,91,119"/>
+</map>

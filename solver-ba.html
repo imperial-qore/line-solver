@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - BA (Bounds Analysis) Documentation" />
+	<meta name="keywords" content="LINE solver, Bounds Analysis, QRF, Petri nets" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>BA (Bounds Analysis) - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>BA (Bounds Analysis)</h2>
+
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+	<p class="solver-subtitle">The BA solver computes performance bounds for queueing networks and stochastic Petri nets. Its methods cover classical closed-network throughput bounds, open-network bounds, blocking reductions and Petri-net moment relaxations. The admissible methods depend on the model structure.</p>
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<p>Each method returns one bound; an <code>.upper</code>/<code>.lower</code> pair brackets the exact solution, and <code>getBounds()</code> returns the bracket for a family.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>BA methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>The noniterative bound ladder: <code>gb.upper</code> on an ordinary closed model, <code>qrf.bas</code> where a blocking polytope fits.</td><td>-</td></tr>
+	<tr><th scope="row"><code>auto</code>, <code>auto.upper</code>, <code>auto.lower</code></th><td>Evaluate every feasible noniterative bound and keep the tightest side; a family that rejects the model is skipped.</td><td>-</td></tr>
+	<tr><th scope="row"><code>aba.upper</code>, <code>aba.lower</code></th><td>Asymptotic Bounds Analysis: X &lt;= min(1/Dmax, N/(Z+sum D)) and its pessimistic counterpart.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a>, <a class="ref-link" href="bibliography.html#ref-MunW74">[92]</a>, <a class="ref-link" href="bibliography.html#ref-DenB78">[41]</a></td></tr>
+	<tr><th scope="row"><code>bjb.upper</code>, <code>bjb.lower</code></th><td>Balanced Job Bounds: the ABA bracket refined by substituting the mean and maximum demand into the residence time.</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a>, <a class="ref-link" href="bibliography.html#ref-ZahSEG82">[123]</a></td></tr>
+	<tr><th scope="row"><code>pb.upper</code>, <code>pb.lower</code></th><td>Proportional bounds: the same bracket with the power-mean demands D^2/sum(D) and D^N/sum(D^(N-1)).</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a>, <a class="ref-link" href="bibliography.html#ref-HsiL87">[64]</a></td></tr>
+	<tr><th scope="row"><code>gb.upper</code>, <code>gb.lower</code></th><td>Geometric Bounds of Casale-Muntz-Serazzi: geometric-sum bounds on cycle time and throughput, and the matching queue-length bound.</td><td><a class="ref-link" href="bibliography.html#ref-CasMS08">[25]</a></td></tr>
+	<tr><th scope="row"><code>sb.upper</code>, <code>sb.lower</code></th><td>Harel simple closed-network throughput bound, both sides; no delay station.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td></tr>
+	<tr><th scope="row"><code>harel.upper</code></th><td>Upper throughput bound extrapolated from the exact throughput at population n &lt;= 7.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td></tr>
+	<tr><th scope="row"><code>harel.lower</code></th><td>Lower throughput bound from the first and N-th power sums of the relative utilizations.</td><td><a class="ref-link" href="bibliography.html#ref-Harel1999">[60]</a></td></tr>
+	<tr><th scope="row"><code>mw.upper</code></th><td>Majumdar-Woodside robust (worst-case) throughput bound, discipline-insensitive, NBUE service; the only closed family encompassing HOL and the preemptive-priority disciplines.</td><td><a class="ref-link" href="bibliography.html#ref-MajW98">[80]</a></td></tr>
+	<tr><th scope="row"><code>mw.lower</code></th><td>The matching robust throughput guarantee, lower side.</td><td><a class="ref-link" href="bibliography.html#ref-MajW98">[80]</a></td></tr>
+	<tr><th scope="row"><code>kriz.upper</code></th><td>Kriz throughput bounds: the smallest of the bottleneck bound, the square-root upper bound, the exponentiation bounds and, at <code>level</code> &gt;= 1, the balanced upper bound. Single-class closed, single-server, product-form models.</td><td>-</td></tr>
+	<tr><th scope="row"><code>kriz.lower</code></th><td>Kriz throughput bounds, lower side: the larger of the square-root lower bound and, at <code>level</code> &gt;= 1, the balanced lower bound. Same applicability as <code>kriz.upper</code>.</td><td>-</td></tr>
+	<tr><th scope="row"><code>ibjb.upper</code>, <code>ibjb.lower</code></th><td>Dallery improved balanced job bounds: the tight upper BJB capped by the bottleneck, and the matching lower BJB. Single-class closed, single-server, product-form models.</td><td>-</td></tr>
+	<tr><th scope="row"><code>ldsy.upper</code></th><td>Shanthikumar-Yao upper throughput bound for arbitrary queue-dependent rates (fixed-rate and linear envelopes, K-replication). Single-class closed product-form models; load-dependent, multiserver and delay stations admitted.</td><td>-</td></tr>
+	<tr><th scope="row"><code>ldsy.lower</code></th><td>Shanthikumar-Yao lower throughput bound for queue-dependent rates (fixed-rate and linear envelopes, population reduction, multiserver disaggregation). Same applicability as <code>ldsy.upper</code>.</td><td>-</td></tr>
+	<tr><th scope="row"><code>pbh.upper</code>, <code>pbh.lower</code></th><td>PBH: the Eager-Sevcik hierarchy initialized from the PB bound.</td><td><a class="ref-link" href="bibliography.html#ref-EagS83">[48]</a></td></tr>
+	<tr><th scope="row"><code>bjbh.upper</code>, <code>bjbh.lower</code></th><td>BJBH: the Eager-Sevcik hierarchy initialized from the BJB bound.</td><td><a class="ref-link" href="bibliography.html#ref-EagS83">[48]</a></td></tr>
+	<tr><th scope="row"><code>cbh.upper</code>, <code>cbh.lower</code></th><td>Convolutional Bound Hierarchy: one column of the Buzen g-array filled with BJB estimates, the remaining stations convolved exactly.</td><td><a class="ref-link" href="bibliography.html#ref-DowEGS84">[46]</a></td></tr>
+	<tr><th scope="row"><code>ssd.upper</code>, <code>ssd.lower</code></th><td>Dallery-Suri server-station disaggregation bound with the think-time correction; the classical family that accepts multiserver stations.</td><td><a class="ref-link" href="bibliography.html#ref-DalS86">[38]</a></td></tr>
+	<tr><th scope="row"><code>sib.upper</code>, <code>sib.lower</code></th><td>Srinivasan Successively Improving Bounds on cycle time and throughput; zero think time only.</td><td><a class="ref-link" href="bibliography.html#ref-Sri85">[111]</a></td></tr>
+	<tr><th scope="row"><code>cub.upper</code></th><td>Kerola composite multiclass upper bound on per-class throughput.</td><td><a class="ref-link" href="bibliography.html#ref-Kerola86">[69]</a></td></tr>
+	<tr><th scope="row"><code>mbjb.lower</code></th><td>The multiclass Balanced Job Bound that seeds <code>cub.upper</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Kerola86">[69]</a></td></tr>
+	<tr><th scope="row"><code>looping.upper</code>, <code>looping.lower</code></th><td>Eager multiclass looping bound.</td><td><a class="ref-link" href="bibliography.html#ref-Eag84">[47]</a></td></tr>
+	<tr><th scope="row"><code>scb.upper</code></th><td>Demand-free upper bound on multiclass throughput, capped by U &lt;= 1; brackets the multiclass system the single-class model aggregates.</td><td><a class="ref-link" href="bibliography.html#ref-DowCKT92">[45]</a></td></tr>
+	<tr><th scope="row"><code>scb.lower</code></th><td>Exact single-class throughput as a lower bound on the multiclass throughput, with the single-class utilizations as lower bounds.</td><td><a class="ref-link" href="bibliography.html#ref-DowCKT92">[45]</a></td></tr>
+	<tr><th scope="row"><code>ldac.lower</code></th><td>Anselmi-Cremonesi lower throughput bound for closed single-class BCMP networks via the asymptotic closed-open equivalence.</td><td><a class="ref-link" href="bibliography.html#ref-AnsC08">[4]</a></td></tr>
+	<tr><th scope="row"><code>bpt.lower</code></th><td>Bertsimas-Paschalidis-Tsitsiklis first-order LP relaxation of the achievable region; open networks.</td><td><a class="ref-link" href="bibliography.html#ref-BerPT94">[14]</a></td></tr>
+	<tr><th scope="row"><code>bgt.upper</code></th><td>Piecewise-linear Lyapunov function whose linear program certifies stability and bounds the mean queue lengths under any work-conserving policy; open networks.</td><td><a class="ref-link" href="bibliography.html#ref-BerGT01">[13]</a></td></tr>
+	<tr><th scope="row"><code>snc.upper</code></th><td>Stochastic network calculus: MGF arrival and service envelopes propagated hop by hop over a feedforward open network.</td><td><a class="ref-link" href="bibliography.html#ref-FidR15">[50]</a></td></tr>
+	<tr><th scope="row"><code>qr</code></th><td>Alias of the QRF quadratic reduction bound; resolves to <code>qrf.mmi</code>.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>lr</code>, <code>lr.upper</code>, <code>lr.lower</code></th><td>LP-based Linear Reduction bound, one LP per station; not an alias of <code>qrf.mmi.linear</code>.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.mmi</code></th><td>Quadratic reduction on the closed MAP queueing chain, mutual-information objective, nonlinear no-blocking reduction.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.mem</code></th><td>The same reduction with the maximum-entropy objective.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.bethe</code></th><td>Tree-reweighted (Bethe) free entropy over the same no-blocking polytope; the only convex QRF objective, so the answer is start-point independent.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a>, <a class="ref-link" href="bibliography.html#ref-WaiJW05">[117]</a></td></tr>
+	<tr><th scope="row"><code>qrf.mmi.ld</code></th><td>MMI quadratic reduction with the load-dependent alpha matrix, which is what lets it serve delay, multiserver and load-dependent stations.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.mmi.linear</code></th><td>The same load-dependent envelope with explicit equality constraints in place of the nonlinear reduction.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.bas</code></th><td>LP quadratic reduction over the Blocking-After-Service polytope; may derive the blocking tables from station capacities.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.bas.mmi</code></th><td>MMI objective over that blocking polytope; concave there, so each codebase settles on the vertex its own solver reaches.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.bas.mem</code></th><td>Maximum-entropy objective over the blocking polytope.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>qrf.bas.bethe</code></th><td>Tree-reweighted (Bethe) free entropy over the blocking polytope, the start-point-independent blocking answer.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a>, <a class="ref-link" href="bibliography.html#ref-WaiJW05">[117]</a></td></tr>
+	<tr><th scope="row"><code>qrf.rsrd</code></th><td>LP quadratic reduction under repetitive-service random-destination blocking.</td><td><a class="ref-link" href="bibliography.html#ref-CasNPS16">[22]</a></td></tr>
+	<tr><th scope="row"><code>mapamva.upper</code>, <code>mapamva.lower</code></th><td>MAP-AMVA LP bound for a closed network with MAP/MMPP2 service at one FCFS station; reads the correlation, not the mean alone.</td><td><a class="ref-link" href="bibliography.html#ref-CasSmi09">[27]</a></td></tr>
+	<tr><th scope="row"><code>spnlp2.upper</code>, <code>spnlp2.lower</code></th><td>Moment-relaxation LP for a stochastic Petri net: the uniformized evolution equation for the first two moments plus invariants, state equation and Chernoff enabling bounds. Phase-type firings are expanded into exponential phases, multi-server modes into single-server copies; a mode with both, or a phase-type mode another mode can disable before it fires, is refused.</td><td><a class="ref-link" href="bibliography.html#ref-Liu98">[79]</a></td></tr>
+	<tr><th scope="row"><code>spnlp1.upper</code>, <code>spnlp1.lower</code></th><td>Variant dropping the second-moment, covariance and Little law constraints.</td><td><a class="ref-link" href="bibliography.html#ref-Liu98">[79]</a></td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-level"><code>level</code></a>, <a href="solver-options.html#option-iter_max"><code>iter_max</code></a>, <a href="solver-options.html#option-iter_tol"><code>iter_tol</code></a>.</p>
+	<p>The top-level <code>level</code> (default <code>2</code>) controls the hierarchical bounds. The QRF family shares <code>qrf_alpha</code>, <code>qrf_params</code> and <code>qrf_maxvars</code> with CTMC.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-spnlp_assumelive"><th scope="row"><code>spnlp_assumelive</code></th><td>unset</td><td>Assume the Petri net is live, so the LP bound skips the liveness constraints.</td></tr>
+	<tr id="config-spnlp_init"><th scope="row"><code>spnlp_init</code></th><td>unset</td><td>Initial marking or basis handed to that linear program.</td></tr>
+	<tr id="config-qrf_alpha"><th scope="row"><code>qrf_alpha</code></th><td><code>[]</code></td><td>Load-dependent rate matrix (M x N) handed to the queueing-reduction-with-blocking construction.</td></tr>
+	<tr id="config-qrf_params"><th scope="row"><code>qrf_params</code></th><td><code>[]</code></td><td>Blocking configuration struct (f, MR, BB, F, MM, MM1, ZZ, ZM) for the same construction.</td></tr>
+	<tr id="config-qrf_maxvars"><th scope="row"><code>qrf_maxvars</code></th><td>cap</td><td>Refusal threshold on the number of variables the blocking reduction would generate.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example computes Geometric Bounds (<code>gb.upper</code>) on throughput and queue lengths for a closed queueing network.</p>
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+model = Network('BA Example')
+delay = Delay(model, 'Think')
+queue = Queue(model, 'Server', SchedStrategy.PS)
+jobs = ClosedClass(model, 'Jobs', 10, delay)
+delay.setService(jobs, Exp(0.5))
+queue.setService(jobs, Exp(1.0))
+model.link(Network.serialRouting(delay, queue))
+
+solver = BA(model, method='gb.upper')
+print(solver.avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">model = Network('BA Example');
+delay = Delay(model, 'Think');
+queue = Queue(model, 'Server', SchedStrategy.PS);
+jobs = ClosedClass(model, 'Jobs', 10, delay);
+delay.setService(jobs, Exp(0.5));
+queue.setService(jobs, Exp(1.0));
+model.link(Network.serialRouting(delay, queue, delay));
+
+solver = SolverBA(model, 'method', 'gb.upper');
+solver.getBoundsTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Network model = new Network("BA Example");
+Delay delay = new Delay(model, "Think");
+Queue queue = new Queue(model, "Server", SchedStrategy.PS);
+ClosedClass jobs = new ClosedClass(model, "Jobs", 10, delay);
+delay.setService(jobs, new Exp(0.5));
+queue.setService(jobs, new Exp(1.0));
+model.link(Network.serialRouting(delay, queue));
+
+new BA(model, "gb.upper").getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    Network model("BA Example");
+    Delay delay(model, "Think");
+    Queue queue(model, "Server", SchedStrategy::PS);
+    ClosedClass jobs(model, "Jobs", 10, delay);
+    delay.set_service(jobs, Exp(0.5));
+    queue.set_service(jobs, Exp(1.0));
+    model.link(model.serial_routing({delay, queue}));
+
+    BA(model, "gb.upper").avg_table().print();
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

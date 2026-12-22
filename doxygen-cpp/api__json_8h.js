@@ -1,0 +1,27 @@
+var api__json_8h =
+[
+    [ "line::reg::NumFromDecimal&lt; double &gt;", "structline_1_1reg_1_1NumFromDecimal_3_01double_01_4.html", "structline_1_1reg_1_1NumFromDecimal_3_01double_01_4" ],
+    [ "line::reg::NumFromDecimal&lt; Rational &gt;", "structline_1_1reg_1_1NumFromDecimal_3_01Rational_01_4.html", "structline_1_1reg_1_1NumFromDecimal_3_01Rational_01_4" ],
+    [ "line::reg::NumFromDecimal&lt; Real&lt; D &gt; &gt;", "structline_1_1reg_1_1NumFromDecimal_3_01Real_3_01D_01_4_01_4.html", "structline_1_1reg_1_1NumFromDecimal_3_01Real_3_01D_01_4_01_4" ],
+    [ "line::reg::EncodeScalar&lt; double &gt;", "structline_1_1reg_1_1EncodeScalar_3_01double_01_4.html", "structline_1_1reg_1_1EncodeScalar_3_01double_01_4" ],
+    [ "line::reg::EncodeScalar&lt; Rational &gt;", "structline_1_1reg_1_1EncodeScalar_3_01Rational_01_4.html", "structline_1_1reg_1_1EncodeScalar_3_01Rational_01_4" ],
+    [ "line::reg::EncodeScalar&lt; Real&lt; D &gt; &gt;", "structline_1_1reg_1_1EncodeScalar_3_01Real_3_01D_01_4_01_4.html", "structline_1_1reg_1_1EncodeScalar_3_01Real_3_01D_01_4_01_4" ],
+    [ "line::reg::Args", "classline_1_1reg_1_1Args.html", "classline_1_1reg_1_1Args" ],
+    [ "line::reg::Json", "namespaceline_1_1reg.html#a012eb4de16345e7d9bb4c21e2ee12c60", null ],
+    [ "line::reg::decimal_text", "namespaceline_1_1reg.html#a95d2347462b86ac0483ffe7216a7ba36", null ],
+    [ "line::reg::double_from_decimal", "namespaceline_1_1reg.html#a277985b12e9594691e170f07cab28ec5", null ],
+    [ "line::reg::encode_count", "namespaceline_1_1reg.html#ad073d2c3825105fb430901ffaf75bb8a", null ],
+    [ "line::reg::encode_ints", "namespaceline_1_1reg.html#addee652d41ca524c188b74cb0fb73b09", null ],
+    [ "line::reg::encode_matrices", "namespaceline_1_1reg.html#a3a806d7133ec57662a230ec1338a62e0", null ],
+    [ "line::reg::encode_matrix", "namespaceline_1_1reg.html#a915e3c112f2b55c07778cfd59885425c", null ],
+    [ "line::reg::encode_scalar", "namespaceline_1_1reg.html#ab67f4462f4372f68adfd89d79ea33a81", null ],
+    [ "line::reg::encode_vector", "namespaceline_1_1reg.html#a7583f69e10dd12343b05785b197d6837", null ],
+    [ "line::reg::encode_vectors", "namespaceline_1_1reg.html#a115ead8250c8bee5eac8c05e6272a094", null ],
+    [ "line::reg::int_vector_from_json", "namespaceline_1_1reg.html#a346d0495d93bb47fa76c071c2fe1185e", null ],
+    [ "line::reg::matrix_from_json", "namespaceline_1_1reg.html#a27be62e9915ffc527c3c745ff276840e", null ],
+    [ "line::reg::number_from_json", "namespaceline_1_1reg.html#a7196594ddd06b6b4371af41abe6ad7df", null ],
+    [ "line::reg::pow10_bigint", "namespaceline_1_1reg.html#a5b4c3e906aa36149e91a607eada6363c", null ],
+    [ "line::reg::rational_from_decimal", "namespaceline_1_1reg.html#a55955c209119cf11fbf0bc0cea7ce9fc", null ],
+    [ "line::reg::shortest_decimal", "namespaceline_1_1reg.html#a96f3ef7ec24875a8ee693f277b2878cf", null ],
+    [ "line::reg::vector_from_json", "namespaceline_1_1reg.html#a753ed0662af2048dfd676b85358052f1", null ]
+];

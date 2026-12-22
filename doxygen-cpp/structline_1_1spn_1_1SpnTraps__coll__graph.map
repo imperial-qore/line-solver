@@ -1,0 +1,18 @@
+<map id="line::spn::SpnTraps" name="line::spn::SpnTraps">
+<area shape="rect" id="Node000001" title=" " alt="" coords="785,90,928,115"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="493,6,680,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="672,32,762,56,833,87,830,92,760,61,671,37"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,90,291,115"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="258,80,314,55,405,33,492,21,493,27,406,38,316,60,260,85"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="499,56,674,96"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="304,94,499,80,499,85,304,100"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="512,121,661,146"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="289,116,315,120,418,129,512,131,511,137,417,134,314,125,288,121"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="496,170,677,195"/>
+<area shape="poly" id="edge9_Node000007_Node000003" title=" " alt="" coords="253,122,282,142,316,159,360,171,407,179,496,184,496,190,407,184,359,176,314,164,279,147,250,126"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,90,44,115"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,100,161,100,161,105,58,105"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="688,83,785,93,785,98,687,89"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="675,126,761,117,791,113,792,118,762,123,675,131"/>
+<area shape="poly" id="edge8_Node000001_Node000007" title=" " alt="" coords="691,168,760,151,801,133,835,113,837,118,803,138,762,156,692,173"/>
+</map>

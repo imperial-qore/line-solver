@@ -1,0 +1,19 @@
+<map id="line::spn::SpnStructProps" name="line::spn::SpnStructProps">
+<area shape="rect" id="Node000001" title=" " alt="" coords="218,368,401,393"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="216,212,403,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="312,251,312,368,307,368,307,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="257,116,386,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="321,155,313,212,308,211,316,154"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="427,212,576,237"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="381,143,429,163,464,186,491,210,488,214,461,191,427,168,379,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,212,192,237"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="264,148,206,168,158,191,118,214,116,210,156,187,204,163,262,143"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="302,13,341,38"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="324,52,324,116,319,116,319,52"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="487,250,448,298,422,323,393,346,346,370,344,366,391,342,418,319,444,294,483,247"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="123,244,179,290,248,342,288,365,285,370,245,346,176,295,120,248"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="43,116,130,141"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="88,155,91,188,97,211,92,212,85,188,83,155"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="17,5,156,45"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="89,59,89,116,84,116,84,59"/>
+</map>

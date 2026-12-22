@@ -1,0 +1,9 @@
+<map id="line::trace::MtraceMergeResult&lt; T &gt;" name="line::trace::MtraceMergeResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of mtrace_merge, mirroring [T, L]." alt="" coords="5,293,187,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="27,197,165,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="99,237,99,293,93,293,93,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,101,161,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="99,141,99,197,93,197,93,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="77,5,115,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="99,45,99,101,93,101,93,45"/>
+</map>

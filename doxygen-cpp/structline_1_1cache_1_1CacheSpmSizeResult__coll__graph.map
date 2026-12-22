@@ -1,0 +1,14 @@
+<map id="line::cache::CacheSpmSizeResult&lt; T &gt;" name="line::cache::CacheSpmSizeResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Outcome of the expansion." alt="" coords="33,368,229,408"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="8,5,47,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="24,45,16,84,10,135,9,192,18,247,34,284,57,316,83,344,107,366,104,370,79,348,53,320,29,286,13,249,4,192,4,135,11,83,18,43"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="48,109,177,134"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="48,40,105,107,101,110,44,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="57,272,206,297"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="134,311,134,368,129,368,129,311"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="118,148,133,272,127,272,113,148"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="231,272,317,297"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="249,308,196,346,161,370,158,366,192,342,246,303"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="205,101,343,141"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="277,155,277,272,271,272,271,155"/>
+</map>

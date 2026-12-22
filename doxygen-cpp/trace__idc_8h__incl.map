@@ -1,0 +1,37 @@
+<map id="include/line/api/trace/trace_idc.h" name="include/line/api/trace/trace_idc.h">
+<area shape="rect" id="Node000001" title="Index of dispersion for counts, estimated by its asymptotic equality with the index of dispersion for..." alt="" coords="289,5,447,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="126,445,189,471"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="289,33,200,46,153,58,108,75,68,96,37,124,16,158,10,178,8,200,8,290,11,315,20,338,33,359,49,379,87,412,124,436,121,441,84,416,45,382,28,362,15,340,6,316,3,291,3,200,5,177,11,156,33,121,65,92,106,70,151,53,199,41,288,28"/>
+<area shape="rect" id="Node000003" href="$trace__idi_8h.html" title="Index of dispersion for intervals,." alt="" coords="296,93,440,133"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="371,46,371,79,365,79,365,46"/>
+<area shape="rect" id="Node000006" href="$trace__types_8h.html" title="Shared declarations for the empirical trace statistics domain." alt="" coords="448,357,592,397"/>
+<area shape="poly" id="edge24_Node000001_Node000006" title=" " alt="" coords="398,43,426,65,454,91,492,135,519,172,538,213,553,269,556,289,553,310,540,346,535,344,548,309,551,289,548,270,533,215,515,175,488,138,450,95,422,69,394,48"/>
+<area shape="rect" id="Node000010" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="237,445,381,471"/>
+<area shape="poly" id="edge25_Node000001_Node000010" title=" " alt="" coords="336,48,309,68,286,95,276,117,272,136,269,182,260,243,255,291,259,338,274,396,294,433,290,436,270,398,253,339,250,291,255,242,264,181,267,135,271,115,282,92,305,64,332,43"/>
+<area shape="rect" id="Node000016" href="$error_8h.html" title="The exception types the port throws." alt="" coords="564,445,681,471"/>
+<area shape="poly" id="edge26_Node000001_Node000016" title=" " alt="" coords="448,23,551,32,607,42,660,58,709,81,748,111,763,130,774,151,782,174,784,200,784,291,781,317,771,341,757,363,740,384,699,417,660,441,657,437,696,413,736,380,753,360,766,339,775,316,779,290,779,200,776,175,769,153,759,133,744,115,706,85,659,63,605,48,550,37,447,29"/>
+<area shape="poly" id="edge4_Node000003_Node000002" title=" " alt="" coords="330,136,297,156,269,183,247,214,227,247,197,318,176,383,165,432,159,431,171,381,192,316,222,245,242,211,265,180,294,152,327,131"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="485,519,555,544"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="313,136,274,156,238,183,165,256,132,290,106,325,89,360,83,395,91,431,115,469,139,486,175,500,221,510,273,518,380,526,471,528,471,533,380,531,272,523,220,515,174,505,137,491,111,473,86,433,78,395,84,358,101,322,128,287,161,252,234,179,271,151,311,131"/>
+<area shape="rect" id="Node000005" href="$trace__mean_8h.html" title="Sample mean of a trace." alt="" coords="347,269,491,309"/>
+<area shape="poly" id="edge5_Node000003_Node000005" title=" " alt="" coords="406,131,433,152,454,180,460,200,458,221,443,258,438,256,453,220,454,201,450,182,429,156,403,136"/>
+<area shape="poly" id="edge15_Node000003_Node000006" title=" " alt="" coords="408,131,442,152,475,179,511,219,522,240,532,269,536,307,532,344,526,343,531,307,527,270,517,242,507,222,471,183,439,157,405,136"/>
+<area shape="poly" id="edge22_Node000003_Node000010" title=" " alt="" coords="333,136,307,156,286,183,275,215,269,249,268,285,272,319,285,383,302,431,296,433,280,384,266,320,263,285,264,249,270,214,282,180,303,152,330,131"/>
+<area shape="poly" id="edge23_Node000003_Node000016" title=" " alt="" coords="427,131,471,151,512,179,557,220,589,257,612,299,632,357,636,396,632,432,627,431,631,396,627,358,607,301,584,260,554,224,509,183,468,156,424,136"/>
+<area shape="rect" id="Node000019" href="$trace__var_8h.html" title="Sample variance of a trace." alt="" coords="296,181,440,221"/>
+<area shape="poly" id="edge16_Node000003_Node000019" title=" " alt="" coords="371,134,371,167,365,167,365,134"/>
+<area shape="poly" id="edge6_Node000005_Node000002" title=" " alt="" coords="391,312,188,440,186,436,388,307"/>
+<area shape="poly" id="edge7_Node000005_Node000006" title=" " alt="" coords="443,308,489,346,485,350,439,312"/>
+<area shape="poly" id="edge13_Node000005_Node000010" title=" " alt="" coords="408,311,326,436,322,433,404,308"/>
+<area shape="poly" id="edge14_Node000005_Node000016" title=" " alt="" coords="419,310,420,353,426,376,438,396,462,417,490,432,520,442,551,449,550,454,519,448,488,437,459,421,434,399,421,378,415,354,414,310"/>
+<area shape="poly" id="edge9_Node000006_Node000002" title=" " alt="" coords="448,397,203,450,202,444,447,392"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="523,398,523,505,517,505,517,398"/>
+<area shape="poly" id="edge10_Node000006_Node000010" title=" " alt="" coords="470,400,354,443,352,438,469,395"/>
+<area shape="poly" id="edge11_Node000006_Node000016" title=" " alt="" coords="546,395,598,435,595,439,543,400"/>
+<area shape="poly" id="edge12_Node000016_Node000004" title=" " alt="" coords="608,473,550,513,547,508,605,468"/>
+<area shape="poly" id="edge17_Node000019_Node000002" title=" " alt="" coords="355,223,178,436,174,433,350,220"/>
+<area shape="poly" id="edge18_Node000019_Node000005" title=" " alt="" coords="382,220,403,256,398,259,377,223"/>
+<area shape="poly" id="edge19_Node000019_Node000006" title=" " alt="" coords="436,219,474,239,505,268,515,286,521,305,525,343,520,344,516,306,510,288,501,271,471,243,434,224"/>
+<area shape="poly" id="edge20_Node000019_Node000010" title=" " alt="" coords="359,223,337,270,326,314,319,358,313,432,307,431,314,357,321,313,332,268,354,221"/>
+<area shape="poly" id="edge21_Node000019_Node000016" title=" " alt="" coords="434,219,483,239,531,267,576,305,591,327,606,356,619,395,624,431,619,432,614,396,602,358,587,330,572,309,528,272,481,244,431,224"/>
+</map>

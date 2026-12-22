@@ -1,0 +1,4 @@
+<map id="Symbolic arithmetic (sym)" name="Symbolic arithmetic (sym)">
+<area shape="rect" id="Node000001" title="The symbolic engine behind the exact&#45;arithmetic solvers, including the SymEngine and line&#45;sage&#45;rest b..." alt="" coords="176,5,329,45"/>
+<area shape="rect" id="Node000002" href="$group__line__api.html" title="line/api – the numerical algorithms, one directory and one namespace per domain, mirroring matlab/src..." alt="" coords="5,13,128,38"/>
+</map>

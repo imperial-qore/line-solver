@@ -1,0 +1,13 @@
+<map id="line::mam::BgchainStation&lt; T &gt;" name="line::mam::BgchainStation&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What one modulated station QBD returns." alt="" coords="7,353,239,379"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,5,44,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="21,45,13,92,8,152,13,218,20,251,31,281,45,304,64,323,103,351,100,355,61,327,41,307,26,284,15,252,7,219,3,152,8,91,16,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="59,101,188,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="49,38,113,99,109,103,45,42"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="41,257,206,283"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="126,297,126,353,121,353,121,297"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="126,140,126,257,121,257,121,140"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="230,257,369,283"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="179,129,213,149,241,175,265,205,296,256,291,259,261,208,237,179,210,153,176,134"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="267,292,146,355,144,351,264,287"/>
+</map>

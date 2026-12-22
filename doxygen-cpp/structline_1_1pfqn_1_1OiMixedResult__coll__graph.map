@@ -1,0 +1,13 @@
+<map id="line::pfqn::OiMixedResult&lt; T &gt;" name="line::pfqn::OiMixedResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_oi_mixed, mirroring [W, H, S, stable, tau, method]." alt="" coords="40,308,263,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="14,212,153,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,247,145,306,141,309,98,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,109,135,134"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="76,147,84,212,79,212,71,148"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="51,5,89,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="73,45,73,109,67,109,67,45"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="183,212,269,237"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="210,250,163,309,158,306,206,246"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="159,101,298,141"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="230,156,229,212,224,212,225,155"/>
+</map>

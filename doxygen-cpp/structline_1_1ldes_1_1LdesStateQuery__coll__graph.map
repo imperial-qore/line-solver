@@ -1,0 +1,9 @@
+<map id="line::ldes::LdesStateQuery" name="line::ldes::LdesStateQuery">
+<area shape="rect" id="Node000001" title="One constraint of a joint&#45;state query: a station and the per&#45;class job counts it is required to hold." alt="" coords="5,293,197,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="19,197,184,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,237,104,293,99,293,99,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="37,101,166,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="104,141,104,197,99,197,99,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="82,5,121,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="104,45,104,101,99,101,99,45"/>
+</map>

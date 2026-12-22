@@ -1,0 +1,14 @@
+<map id="line::lqn::LqnRefRoutes&lt; T &gt;" name="line::lqn::LqnRefRoutes&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What lqn_ref_routes returns: the groups, or a non&#45;empty why and no groups." alt="" coords="122,343,333,368"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="54,232,241,272"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="173,281,220,341,216,344,169,284"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,5,44,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="19,44,10,90,11,116,18,140,36,169,60,193,111,230,108,234,56,197,32,172,13,142,6,117,5,90,13,43"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="97,109,227,134"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="53,37,148,106,145,111,50,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="159,148,155,166,150,232,145,232,150,165,153,147"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="279,239,365,265"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="304,277,240,344,236,341,300,273"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="266,101,405,141"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="335,155,326,240,321,239,329,155"/>
+</map>

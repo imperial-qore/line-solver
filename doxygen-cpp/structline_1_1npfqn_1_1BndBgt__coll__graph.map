@@ -1,0 +1,17 @@
+<map id="line::npfqn::BndBgt&lt; T &gt;" name="line::npfqn::BndBgt&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="101,468,285,493"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="43,317,217,357"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="146,369,190,467,185,469,141,371"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="77,5,116,31"/>
+<area shape="poly" id="edge7_Node000001_Node000003" title=" " alt="" coords="83,43,55,92,42,121,33,151,18,210,9,257,12,302,32,356,59,394,95,425,132,449,166,466,163,470,130,454,92,429,55,398,28,359,7,304,4,257,13,209,27,150,37,119,51,89,79,41"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="99,44,101,153,107,223,118,293,125,316,120,318,113,294,102,224,96,153,94,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="221,101,351,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="130,33,264,99,262,104,127,37"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="208,128,168,139,142,153,130,171,123,192,117,238,120,282,127,317,122,318,115,283,111,238,117,191,126,169,139,149,166,134,207,123"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="242,325,391,350"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="292,140,318,324,312,325,287,141"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="415,325,602,350"/>
+<area shape="poly" id="edge9_Node000006_Node000004" title=" " alt="" coords="350,129,385,149,429,193,465,243,491,290,506,323,502,326,486,292,460,246,425,196,382,153,347,134"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="299,362,205,469,201,466,295,359"/>
+<area shape="poly" id="edge8_Node000001_Node000006" title=" " alt="" coords="482,360,412,403,324,446,248,470,246,465,322,442,410,398,479,355"/>
+</map>

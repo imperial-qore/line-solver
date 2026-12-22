@@ -1,0 +1,10 @@
+<map id="line::mam::MamFjParams&lt; T &gt;" name="line::mam::MamFjParams&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What fj_extract_params.m returns: one arrival and one service per class." alt="" coords="5,348,232,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="49,217,188,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="121,271,121,348,116,348,116,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="99,5,138,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="118,45,113,101,114,165,119,217,114,218,109,165,108,101,113,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="191,101,321,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="148,36,241,99,238,103,145,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="235,138,142,219,138,215,231,134"/>
+</map>

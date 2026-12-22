@@ -1,0 +1,25 @@
+<map id="line::infer::ParamEstimator" name="line::infer::ParamEstimator">
+<area shape="rect" id="Node000001" title=" " alt="" coords="1253,98,1449,123"/>
+<area shape="rect" id="Node000002" href="$structline_1_1infer_1_1EstimatorOptions.html" title=" " alt="" coords="943,239,1148,265"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1085,231,1321,121,1324,126,1088,236"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="498,311,585,337"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="598,323,744,320,832,312,918,297,971,281,1017,262,1019,267,973,286,919,303,832,317,745,325,599,328"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="17,303,156,343"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="170,320,498,321,498,327,170,326"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="459,161,624,186"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="596,187,655,201,729,212,787,215,845,218,919,225,985,237,984,242,918,231,844,223,786,220,728,217,654,207,595,193"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="22,81,151,106"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="121,111,155,128,193,143,262,158,332,167,459,173,459,178,332,172,261,163,191,148,152,133,118,115"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="655,20,919,60"/>
+<area shape="poly" id="edge10_Node000011_Node000006" title=" " alt="" coords="148,75,192,67,314,53,437,44,654,37,655,42,437,50,314,58,192,72,149,80"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="699,69,874,109"/>
+<area shape="poly" id="edge12_Node000012_Node000006" title=" " alt="" coords="166,90,428,89,699,87,699,93,428,95,166,96"/>
+<area shape="rect" id="Node000008" href="$structline_1_1infer_1_1GibbsOptions.html" title="MATLAB&#39;s hard&#45;coded budgets, exposed with their MATLAB values as defaults." alt="" coords="452,239,631,265"/>
+<area shape="poly" id="edge6_Node000002_Node000008" title=" " alt="" coords="645,249,943,249,943,255,645,255"/>
+<area shape="rect" id="Node000009" href="$structline_1_1infer_1_1VariationalOptions.html" title=" " alt="" coords="460,364,623,404"/>
+<area shape="poly" id="edge7_Node000002_Node000009" title=" " alt="" coords="637,389,701,389,773,384,847,372,918,351,953,332,985,308,1031,263,1035,267,989,312,956,337,920,356,848,378,773,390,701,394,636,394"/>
+<area shape="rect" id="Node000010" href="$structline_1_1infer_1_1VariationalOptions.html" title="Options of infer_variational; a negative box means &quot;derive a default&quot;." alt="" coords="5,367,168,407"/>
+<area shape="poly" id="edge8_Node000009_Node000010" title=" " alt="" coords="182,383,460,382,460,387,182,389"/>
+<area shape="poly" id="edge9_Node000001_Node000011" title=" " alt="" coords="932,45,1039,54,1148,67,1297,95,1296,101,1148,72,1038,59,932,50"/>
+<area shape="poly" id="edge11_Node000001_Node000012" title=" " alt="" coords="888,90,1253,104,1253,110,888,96"/>
+</map>

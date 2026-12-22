@@ -1,0 +1,20 @@
+<map id="line::ba::BaOptions" name="line::ba::BaOptions">
+<area shape="rect" id="Node000001" title="The options SolverBA reads." alt="" coords="944,70,1089,95"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="685,14,771,39"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="785,31,921,55,972,67,970,72,919,60,785,37"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="355,5,494,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="508,23,684,24,684,29,508,28"/>
+<area shape="rect" id="Node000004" href="$classline_1_1Matrix.html" title=" " alt="" coords="643,70,813,95"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="827,80,944,80,944,85,827,85"/>
+<area shape="rect" id="Node000005" href="$classline_1_1Matrix.html" title=" " alt="" coords="357,70,492,95"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="506,80,642,80,642,85,506,85"/>
+<area shape="rect" id="Node000006" href="$structline_1_1ba_1_1BaOptions_1_1QrfParams.html" title="options.config.qrf_params, the blocking tables the BAS and RS&#45;RD arms need." alt="" coords="655,156,801,196"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="803,149,976,93,977,98,804,154"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="337,164,512,204"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="526,179,655,175,655,181,526,184"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,205,135,230"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="148,207,336,190,337,195,148,213"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="355,233,494,258"/>
+<area shape="poly" id="edge9_Node000010_Node000008" title=" " alt="" coords="123,231,159,239,262,247,355,246,355,252,261,252,158,244,122,236"/>
+<area shape="poly" id="edge8_Node000006_Node000010" title=" " alt="" coords="508,243,563,238,618,227,657,212,693,194,695,199,660,217,619,232,563,243,508,248"/>
+</map>

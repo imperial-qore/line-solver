@@ -1,0 +1,12 @@
+<map id="line::pfqn::UniqueResult&lt; T &gt;" name="line::pfqn::UniqueResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="60,293,276,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,197,144,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,230,158,291,155,295,94,234"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="102,101,231,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="147,139,88,199,84,195,144,135"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="168,197,355,223"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="190,134,252,195,248,199,186,138"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="147,5,186,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="169,45,169,101,164,101,164,45"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="242,234,181,295,178,291,239,230"/>
+</map>

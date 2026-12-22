@@ -1,0 +1,7 @@
+<map id="line::ln::LnInterlockChoice" name="line::ln::LnInterlockChoice">
+<area shape="rect" id="Node000001" title="The interlock tracking method a run will use, and why it differs from the request." alt="" coords="5,211,196,236"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="57,95,144,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,134,103,210,98,210,98,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,5,170,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="103,59,103,94,98,94,98,59"/>
+</map>

@@ -1,0 +1,9 @@
+<map id="line::mam::BgchainEnv&lt; T &gt;" name="line::mam::BgchainEnv&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The environment one station sees: the background chain lumped onto its occupancy." alt="" coords="5,293,216,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="41,197,180,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="113,237,113,293,108,293,108,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="46,101,175,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="113,141,113,197,108,197,108,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="91,5,130,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="113,45,113,101,108,101,108,45"/>
+</map>

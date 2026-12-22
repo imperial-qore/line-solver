@@ -1,0 +1,15 @@
+<map id="line::lal::SSAOptions" name="line::lal::SSAOptions">
+<area shape="rect" id="Node000001" title="Options of the LAL arm of SolverSSA." alt="" coords="80,323,235,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="46,219,133,245"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,255,132,297,150,321,146,324,127,300,100,258"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="82,155,90,218,85,219,76,156"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="164,212,303,252"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="216,265,190,300,170,324,166,321,186,297,212,262"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="169,109,314,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="242,148,237,212,232,212,237,147"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="173,5,211,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="191,44,192,61,196,76,208,93,224,106,220,110,204,97,191,78,186,62,186,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="273,5,311,31"/>
+<area shape="poly" id="edge6_Node000005_Node000007" title=" " alt="" coords="282,44,249,110,245,107,278,42"/>
+</map>

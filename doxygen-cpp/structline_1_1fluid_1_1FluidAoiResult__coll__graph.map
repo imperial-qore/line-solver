@@ -1,0 +1,16 @@
+<map id="line::fluid::FluidAoiResult" name="line::fluid::FluidAoiResult">
+<area shape="rect" id="Node000001" title="What the AoI branch of mfq returns: the age laws and the metrics beside them." alt="" coords="73,388,257,413"/>
+<area shape="rect" id="Node000002" href="$structline_1_1fluid_1_1AoiSolution.html" title="Both age laws of one system, with the policy parameter that produced them." alt="" coords="167,292,331,317"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="232,329,178,390,174,386,228,326"/>
+<area shape="rect" id="Node000003" href="$structline_1_1fluid_1_1AoiMe.html" title="A matrix&#45;exponential age law: P(age &gt; t) = g exp(A t) h." alt="" coords="184,136,315,161"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="252,175,252,292,247,292,247,175"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,13,171,38"/>
+<area shape="poly" id="edge7_Node000001_Node000004" title=" " alt="" coords="96,51,166,387,160,388,91,52"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="116,44,236,134,233,138,113,49"/>
+<area shape="rect" id="Node000007" href="$classline_1_1Matrix.html" title=" " alt="" coords="195,13,365,38"/>
+<area shape="poly" id="edge4_Node000003_Node000007" title=" " alt="" coords="276,52,255,137,250,135,271,51"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="387,136,474,161"/>
+<area shape="poly" id="edge5_Node000002_Node000009" title=" " alt="" coords="409,172,294,270,265,294,262,290,290,266,405,168"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="389,5,528,45"/>
+<area shape="poly" id="edge6_Node000009_Node000010" title=" " alt="" coords="454,59,436,136,431,135,449,58"/>
+</map>

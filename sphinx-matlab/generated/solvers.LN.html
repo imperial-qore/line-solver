@@ -1,0 +1,779 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.LN &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.MAM" href="solvers.MAM.html" />
+    <link rel="prev" title="solvers.FLD" href="solvers.FLD.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.LN</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.LN.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.FLD.html" class="btn btn-neutral float-left" title="solvers.FLD" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.MAM.html" class="btn btn-neutral float-right" title="solvers.MAM" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-ln">
+<h1>solvers.LN<a class="headerlink" href="#solvers-ln" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.LN">
+<dt class="sig sig-object mat" id="solver_ln_nlp_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ln_nlp_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ln_nlp_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[QN,UN,RN,TN,AN,WN] = SOLVER_LN_NLP_ANALYZER(SELF)</p>
+<p>SolverLN method=’nlp’: the whole layered model as ONE nonlinear program.</p>
+<p>Every other SolverLN method decomposes the model into layers, hands each one
+to a queueing-network solver and drives the fixed point between them. This one
+does not decompose at all: the flow, composition and closure relations are
+linear constraints, the congestion and Little laws are residuals, and the lot
+is rooted by Newton (LQN_EXPORT_NLP). No submodel is built and no outer
+iteration runs. The laws are QD-AMVA (Casale, Perez and Wang, PERFORMANCE
+2015), a multiserver being the rate r(n) = softmin(n, m); options.config.lld
+declares a further smooth multiplier per station.</p>
+<p>What this trades away against the layered fixed point: interlocking, phase 2,
+forwarding, replication, caches, open arrivals and anything else the algebraic
+form cannot state. Those are refused BY NAME (LINE:unsupported:NlpExport), not
+silently dropped. AND-fork/join is refused by default and carried by
+options.config.nlp_fork=’exp’ under the exponential-branch closure.</p>
+<dl>
+<dt>Returns the six (nidx x 1) ensemble arrays in getEnsembleAvg’s convention:</dt><dd><p>processor   Util only, the sum of the shares its activities hold
+task        Tput, QLen, Util summed over its entries and activities, ResidT</p>
+<blockquote>
+<div><p>the host residence its activities accumulate</p>
+</div></blockquote>
+<p>entry       Tput X(e), RespT S(e), QLen X(e)*S(e), Util of its activities
+activity    Tput X(a), RespT W(a) + sum_c y(c)*R(c), QLen X(a)*RespT,</p>
+<blockquote>
+<div><p>ResidT v(a)*W(a)</p>
+</div></blockquote>
+</dd>
+</dl>
+<p>and NaN everywhere else, ArvR included, which is the layered path’s NaN mask.
+Twin of python solver_ln_nlp_analyzer.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lqn_overtake_markov">
+<span class="sig-name descname"><span class="pre">lqn_overtake_markov</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">phasetab</span></em>, <em class="sig-param"><span class="pre">prvisit</span></em>, <em class="sig-param"><span class="pre">srvresid</span></em>, <em class="sig-param"><span class="pre">ycalls</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lqn_overtake_markov" title="Link to this definition"></a></dt>
+<dd><p>PROT = LQN_OVERTAKE_MARKOV(PHASETAB, PRVISIT, SRVRESID, YCALLS)</p>
+<p>Overtaking probability for a phased server from the jump chain of
+Franks (1999), Ch. 5. An arrival that reaches the server while it is
+still executing phase 2 of an earlier request from the same client is
+an overtaking arrival; PROT is the probability of that event.</p>
+<p>The chain state is (p,x,k): p is the client phase, x the server phase,
+and k = 0,1,2 marks client execution, client dispatch, and server
+execution respectively (Franks 1999, Fig. 5.10). The chain has a
+product form and is solved column by column:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>Eq. (3.1)  a phase of the client is cut into NSLICES = 1 + sum_j y_ijp</dt><dd><p>slices of host execution, each of mean SERVICE/NSLICES</p>
+</dd>
+</dl>
+<p>Eq. (5.5)  Pr(OT_p | S_r,x), absorption into overtaking
+Eq. (5.8)  Pr(NEXT_p | S_r,x), same expression with a_p replacing c_p
+Eq. (5.6)  Pr{OT(x)}, the sum over start states of the column
+Eq. (5.7)  Pr{S_p,2,0}, start probabilities of the first column</p>
+</div></blockquote>
+<p>This routine solves the first column (x = 2) for the case in which the
+calling entry is also the conditioning entry, so the start probabilities
+of Eq. (5.7) reduce to the phase carrying the call and Eq. (5.9) is not
+needed. Client phases beyond 2 and distinct conditioning entries are not
+built by SolverLN, so the columns they would generate are absent.</p>
+<dl>
+<dt>Inputs</dt><dd><dl class="simple">
+<dt>PHASETAB<span class="classifier">(maxphase+1) x 5, row p+1 holds the parameters of client</span></dt><dd><p>phase p as [NSLICES SERVICE Y_IJ Y_IK T_K], where SERVICE is
+the host residence of the phase, Y_IJ the calls to the
+server task, Y_IK the calls to every other task, and T_K the
+mean delay incurred at those other tasks. Row 1 (p = 0) is
+the client think slice, so NSLICES = 1 and SERVICE = Z.</p>
+</dd>
+<dt>PRVISIT<span class="classifier">probability that the client visits this entry, 1 for a</span></dt><dd><p>reference task or a sole entry.</p>
+</dd>
+</dl>
+<p>SRVRESID : residence time of the server phase under test, s_jx.
+YCALLS   : (maxphase+1) vector, YCALLS(1) total calls to the server</p>
+<blockquote>
+<div><p>task, YCALLS(p+1) the calls issued from client phase p.</p>
+</div></blockquote>
+</dd>
+<dt>Output</dt><dd><p>PROT     : probability that an arrival finds the server in phase x.</p>
+</dd>
+</dl>
+<p>Reference: G. Franks, “Performance Analysis of Distributed Server
+Systems”, PhD thesis, Carleton University, 1999, Sec. 5.4; published as
+G. Franks and M. Woodside, “Effectiveness of early replies in
+client-server systems”, Perform. Eval. 36 (1999) 165-183.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lqn_ln_method">
+<span class="sig-name descname"><span class="pre">lqn_ln_method</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lqn_ln_method" title="Link to this definition"></a></dt>
+<dd><p>REQUESTED = LQN_LN_METHOD(METHOD)</p>
+<p>Normalise a SolverLN method name onto one the solver dispatches on. A method
+name here carries TWO decisions: the LAYERING, which fixes what a submodel is,
+and the ENCODING, which fixes how an activity graph is written into it.</p>
+<blockquote>
+<div><dl class="simple">
+<dt>‘srvn.cs’  srvn layering, activity graph as ROUTING: one class per task,</dt><dd><p>entry, activity and call, plus the Fork/Join/Router nodes and the
+ClassSwitch that an off-diagonal P{r,s} mints. Serves every
+layered feature this solver implements.</p>
+</dd>
+<dt>‘srvn.ph’  srvn layering, activity graph as a composed PHASE-TYPE server</dt><dd><p>law, so a layer is a two-station cycle with one class per caller
+task. Far smaller and faster, but it cannot represent second
+phases, forwarding, cache tasks, quorum joins, routed call groups
+or per-entry admission constraints.</p>
+</dd>
+<dt>‘srvn’     the ALIAS, and the default: ‘srvn.ph’ where it can serve the</dt><dd><p>model, ‘srvn.cs’ otherwise. The choice is made once, at layer
+build time, and reported in SolverLN.lnmethod.</p>
+</dd>
+<dt>‘flat.cs’  the squashed layering, in which every server is a station of ONE</dt><dd><p>submodel, again with the routing encoding.</p>
+</dd>
+<dt>‘flat.ph’  the squashed layering with the PHASE-TYPE encoding: the same</dt><dd><p>single submodel, but a caller visits each server once per
+invocation under the composed law rather than once per activity
+or call under a class chain. Squashing does not conflict with the
+composition, because a task station’s service law is ALREADY the
+inflated entry law that the outer fixed point updates, exactly as
+lqns does under –squashed-layering. It cannot represent what
+‘srvn.ph’ cannot, and additionally loses the routed call groups,
+whose dispatch only the routing encoding carries.</p>
+</dd>
+<dt>‘flat’     the ALIAS for ‘flat.cs’. It resolves unconditionally rather than</dt><dd><p>probing ‘flat.ph’, because a model is squashed in order to express
+what only the routing encoding carries.</p>
+</dd>
+<dt>‘moment3’  the three-moment response-time distribution pass, which builds</dt><dd><p>the routing layers and adds a distribution propagation.</p>
+</dd>
+<dt>‘nlp’      not a layering: the whole model stated as ONE nonlinear program</dt><dd><p>(QD-AMVA laws, lqn_export_nlp) and rooted, with no layers built.
+Aliases ‘qdamva’ and ‘qd-amva’.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>‘default’ is the srvn alias, so a model solved without naming a method takes
+the better of the two srvn encodings rather than always the routing one. An
+unrecognised method name takes ‘srvn.cs’, as every name other than ‘moment3’ did
+before the alias existed.</p>
+<p>A method that names a layering SETS it: ‘flat’/’flat.cs’ squash the model even
+when options.config.layering is unset. Conversely options.config.layering is
+still honoured on its own, and SolverLN.lnmethod then reports what was built,
+so config.layering=’flat’ with the default method reports ‘flat.cs’.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lqn_fwd_rendezvous">
+<span class="sig-name descname"><span class="pre">lqn_fwd_rendezvous</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lqn_fwd_rendezvous" title="Link to this definition"></a></dt>
+<dd><p>LQN = LQN_FWD_RENDEZVOUS(LQN)
+Forwarding transformation of Franks (1999), Sec. 3.3.1 and Fig. 3.8: each
+forwarding chain reachable from a synchronous call is reconnected to the
+client that issued the original rendezvous, as a pseudo rendezvous (SYNC)
+call whose mean is the original call mean times the product of the
+forwarding probabilities along the path. One level of servers disappears
+from the layering, and the forwarded workload is then carried by ordinary
+SYNC call classes, so layer construction, think times, populations and the
+interlock analysis all see plain rendezvous arcs.</p>
+<p>As the thesis notes, the transformed model is not one in which the client
+makes two remote procedure calls directly: the pseudo arcs are excluded
+from the slice times and from the overtaking and interlock probabilities.
+FWD calls are kept in the struct but no longer contribute blocking
+anywhere in SolverLN.</p>
+<p>Asynchronous calls into a forwarding chain are left untouched, since a
+send-no-reply terminates the chain of blocking.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lqn_act_thinktime">
+<span class="sig-name descname"><span class="pre">lqn_act_thinktime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em>, <em class="sig-param"><span class="pre">aidx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lqn_act_thinktime" title="Link to this definition"></a></dt>
+<dd><p>ZT = LQN_ACT_THINKTIME(LQN, AIDX)</p>
+<p>Think time of activity AIDX, zero when it has none.</p>
+<p>An activity think time is a delay in series with that activity’s host demand,
+held at the activity’s own task: the task keeps its thread for the whole
+hostdem+thinktime interval, so it serializes against the task multiplicity,
+but the host processor is released for it. This mirrors lqns, whose
+think-time attribute LINE already writes out in writeXML.</p>
+<p>lqn.actthink_mean is preallocated as NaN by LayeredNetwork/getStruct and stays
+NaN for an activity that was never given a think time, so the value is
+filtered here rather than added by the callers: a NaN reaching servt or residt
+propagates into the layer solvers, and the NaN-ignoring fallbacks there then
+launder it into a plausible-looking bare-service figure instead of failing.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_zero_capacity">
+<span class="sig-name descname"><span class="pre">ln_zero_capacity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_zero_capacity" title="Link to this definition"></a></dt>
+<dd><p>ZC = LN_ZERO_CAPACITY(LQN) Reference tasks trapped at a zero-capacity element</p>
+<p>A processor or a non-reference task of multiplicity 0 never serves a request.
+A reference task that reaches one through synchronous calls with positive
+probability ends, in steady state, with all of its users stuck on that call
+path (nested blocking): every throughput it drives is 0, the response times
+along the path are Inf, and each task, entry and activity on the path holds
+the requests stuck below it, the dead task holding those queued at it. A
+trapped request holds task threads only, never a processor, so the other
+reference tasks are solved as if the trapped ones were absent.</p>
+<dl class="simple">
+<dt>Fields of ZC (all nidx x 1 unless stated):</dt><dd><p>dead     zero-capacity processors and tasks
+trapped  reference tasks whose users are all trapped
+onroute  elements on a blocked call path
+held     requests each element holds in the trapped state
+ignore   elements no live reference task or open arrival reaches, to drop from the layers
+live     true when some reference task or open arrival is still served
+reason   non-empty when the trapped state is ambiguous or does not exist</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_warm_start_commit">
+<span class="sig-name descname"><span class="pre">ln_warm_start_commit</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_warm_start_commit" title="Link to this definition"></a></dt>
+<dd><p>LN_WARM_START_COMMIT(SELF) Push a seeded iterate into the layers of SolverLN SELF.</p>
+<p>The same laws the tail of post() pushes, from a warm start’s solution instead
+of from an iteration: updateLayers, then a refresh of every layer model and a
+reset of its solver. updateRoutingProbabilities is NOT among them, because the
+call frequencies it writes are already right at construction and it reads a
+layer result that does not exist yet; iteration 1 runs it normally. Marks the
+run warm-started, which drops iter_min from converged()’s stopping test.
+Shared by LN_NLP_WARM_START and LN_MOL_WARM_START.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_nlp_warm_start">
+<span class="sig-name descname"><span class="pre">ln_nlp_warm_start</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_nlp_warm_start" title="Link to this definition"></a></dt>
+<dd><p>OBJ = LN_NLP_WARM_START(SELF)</p>
+<p>options.config.warmstart=’nlp’: seed the layered fixed point of SolverLN SELF
+with the QD-AMVA program’s solution (LN_NLP_PROGRAM).</p>
+<p>This is not a method but a STARTING POINT. The layers, the layer solvers and
+the iteration are the layered method’s own; only the state they begin from
+changes, from the model’s bare host demands to the program’s answer. The
+iteration then converges to ITS fixed point, not the program’s, so the answer
+is the layered one and only the path to it is short. converged() drops
+iter_min for a run seeded this way: that floor keeps a cold iterate from
+reading an early plateau as convergence, and a warm one starts past it.</p>
+<p>OBJ is the program’s objective at its solution, for the caller to log. A model
+the program cannot express raises LINE:unsupported:NlpExport, by name, rather
+than falling back to a cold start reported as warm. Twin of python
+ln_nlp_warm_start.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_nlp_program">
+<span class="sig-name descname"><span class="pre">ln_nlp_program</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_nlp_program" title="Link to this definition"></a></dt>
+<dd><p>[P, CFG, RES, X] = LN_NLP_PROGRAM(SELF)</p>
+<p>Build the QD-AMVA nonlinear program of SolverLN SELF’s model (LQN_EXPORT_NLP)
+and root it, under the settings read off SELF.options.config:</p>
+<blockquote>
+<div><p>lld          struct or containers.Map {station name: expression in n}
+nlp_alpha    softmin sharpness (20)
+nlp_fork     ‘refuse’ (default) or ‘exp’, how an AND-fork block is treated
+nlp_warm     warm sweeps at the bottom of the Newton ladder (0); a floor,</p>
+<blockquote>
+<div><p>not a cap, since solve() escalates on its own</p>
+</div></blockquote>
+<dl class="simple">
+<dt>nlp_maxiter  budget of the fallback descent (3000). iter_max bounds the</dt><dd><p>layered FIXED POINT, which this program does not run</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Shared by method=’nlp’ (SOLVER_LN_NLP_ANALYZER) and warmstart=’nlp’
+(LN_NLP_WARM_START), so the two can never root different programs. X is the
+solution clipped to the bounds, RES the solve() record.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_mol_warm_start">
+<span class="sig-name descname"><span class="pre">ln_mol_warm_start</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_mol_warm_start" title="Link to this definition"></a></dt>
+<dd><p>RESID = LN_MOL_WARM_START(SELF)</p>
+<p>options.config.warmstart=’mol’: seed the layered fixed point of SolverLN SELF
+with the Method of Layers’ solution (LQN_MOL), the second starting point
+beside warmstart=’nlp’. Both price a station by QD-AMVA, the program by
+rooting its stationarity conditions in one shot and LQN_MOL by sweeping
+software then hardware submodels until the state settles.</p>
+<p>LQN_MOL carries the vectors the iterate is made of under the same names
+(servt, residt, callservt), so they are copied; the surrogate delays are
+rebuilt with SolverLN’s own law from LQN_MOL’s busy-thread counts, since its
+own thinkt is the Z of a submodel, a different convention. Its scope is
+narrower than the program’s: activity graphs, second phases, asynchronous and
+forwarding calls, caches, setup times, replication, admission constraints and
+open arrivals are refused by LQN_MOL, by name.</p>
+<p>The seed is built to ITS OWN tolerance, read from options.config:
+mol_iter_max (200), mol_iter_tol (1e-6), mol_relax_factor (0.5). SolverLN’s
+iter_tol is a stopping rule for a different iteration and would hand over a
+state still two digits out. RESID is LQN_MOL’s final residual. Twin of python
+ln_mol_warm_start.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_method_refusal">
+<span class="sig-name descname"><span class="pre">ln_method_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">layering</span></em>, <em class="sig-param"><span class="pre">nlpFork</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_method_refusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = LN_METHOD_REFUSAL(LQN, METHOD, LAYERING, NLPFORK)
+Whether a layered method can encode this model, asked as a predicate.</p>
+<p>ONE PREDICATE, TWO CALLERS. SolverLN.supportsModelMethod asks it, so a report
+never offers a pair the builders refuse on contact, and BUILDLAYERS /
+BUILDLAYERSPH ask it again on the run path and raise its REASON, so the gate
+and the run cannot say different things about one model. Until this predicate
+held every rule the builders carried their own copies: ‘flat.cs’ refused a
+replicated processor, a cache task or a setup task, every routing encoding
+refused a non-series-parallel fork graph and a routed call group under srvn,
+and the PH encodings refused a second phase, none of it visible to model.help.</p>
+<p>NONE OF THESE IS EXPRESSIBLE AS A FEATURE SET. A feature set says “I accept
+construct X”, so it can refuse a model for HAVING one; but ‘replicated
+processors need a submodel each’ is a property of the SQUASHING rather than of
+the construct, and ‘routed call groups state a dispatch order the composed law
+folds away’ is a property of the ENCODING. Both are refusals about what the
+method does to the model, which is what a predicate is for.</p>
+<p>METHOD is any method name LQN_LN_METHOD accepts. The alias ‘srvn’ (and ‘default’)
+takes ‘srvn.ph’ where it can serve the model and ‘srvn.cs’ otherwise, and
+‘srvn.ph’ never rescues a model ‘srvn.cs’ refuses, so the alias is gated as
+‘srvn.cs’. LAYERING is options.config.layering (‘srvn’ when omitted); a method
+that names a layering sets it, as in BUILDLAYERS.</p>
+<p>ONE RULE STAYS ON THE RUN PATH: whether an activity graph composes into one
+phase-type law under the PH encodings is found out by composing it
+(phInitLaws), which ‘srvn’ probes for and falls back from, so it is not a
+model property this predicate states.</p>
+<p>REASON is empty exactly when OK is true, and is the builder’s own wording.</p>
+<p>METHOD ‘nlp’ builds no layers, so none of the rules below apply to it: it is
+gated by the scope check of LQN_EXPORT_NLP instead, under NLPFORK
+(options.config.nlp_fork, ‘refuse’ when omitted), and REASON is that
+refusal’s own message.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_layer_refcell">
+<span class="sig-name descname"><span class="pre">ln_layer_refcell</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">layerSn</span></em>, <em class="sig-param"><span class="pre">classidx</span></em>, <em class="sig-param"><span class="pre">normclass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_layer_refcell" title="Link to this definition"></a></dt>
+<dd><p>[HASREF, REFSTAT_K, REFCLASS_C] = LN_LAYER_REFCELL(LAYERSN, CLASSIDX, NORMCLASS)</p>
+<p>Locate the (station,class) cell of the chain reference throughput used to
+normalise a residence time in a layer. HASREF is false when the chain of
+CLASSIDX carries no reference class, as on an open chain, where
+LAYERSN.REFCLASS is 0 and the cell does not exist; the caller must then
+fall back on WN rather than index TN.</p>
+<p>NORMCLASS is optional and names, per class, the TASK class whose invocation
+rate that class is measured against. It exists because a chain may hold more
+than one caller task: the refpath interlock method merges the client chains of
+every caller descending from one reference task, and refreshStruct allows at
+most ONE reference class per chain, so the other callers cannot be found
+through LAYERSN.REFCLASS any more. Their residence times are still “per
+invocation of the owning task”, which is what NORMCLASS records. Without it,
+and with the chain’s single reference class standing in, every merged caller’s
+residence would be normalised by the head’s rate and come out scaled by the
+product of the call multiplicities along the path.</p>
+<p>Omitted, or 0 for this class, it falls back to the chain’s reference class,
+which is the class LAYERSN.REFCLASS would have named anyway when no merging
+took place. The argument is therefore inert on every other method.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_interlock_method">
+<span class="sig-name descname"><span class="pre">ln_interlock_method</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em>, <em class="sig-param"><span class="pre">config</span></em>, <em class="sig-param"><span class="pre">lnmethod</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_interlock_method" title="Link to this definition"></a></dt>
+<dd><p>[ILM, WHY] = LN_INTERLOCK_METHOD(LQN, CONFIG, LNMETHOD)
+Interlock tracking method a run will actually use, asked as a query.</p>
+<p>ONE QUERY, TWO CALLERS, for the reason LN_METHOD_REFUSAL exists: BUILDLAYERS
+asks it on the run path and stores the answer in SolverLN.interlockMethod, and
+SolverLN.interlockMethodFor asks it before a solve, so a caller reading the
+option back can never be told something the builder did not do.</p>
+<p>IT DOWNGRADES, IT DOES NOT REFUSE. An encoding or a model feature refpath
+cannot carry is not a reason to decline the model: ‘ilrate’ analyses it exactly
+as it did before the option existed. That is why this is not a clause of
+LN_METHOD_REFUSAL, whose OK=false means the METHOD cannot encode the model at
+all – ‘srvn.ph’ is fully supported on a model that merely cannot have refpath.</p>
+<p>CONFIG is options.config, read unvalidated: a user option struct reaches
+setOptions without passing through SolverOptions, so every key is isfield-
+guarded here rather than assumed present. LNMETHOD is the resolved encoding
+(‘srvn.cs’, ‘srvn.ph’, …), which BUILDLAYERS has already settled by the time
+it asks.</p>
+<p>ILM is one of ‘ilrate’ (the rate-based discount of Franks’ Eq. 4.7, the
+default and what LINE did before this option existed), ‘refpath’ (the merged
+reference-path chain in the client Delay) or ‘none’. WHY is empty exactly when
+the request was honoured, and names the downgrade otherwise.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_thread_busy_fraction">
+<span class="sig-name descname"><span class="pre">ln_thread_busy_fraction</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">layer</span></em>, <em class="sig-param"><span class="pre">station_t</span></em>, <em class="sig-param"><span class="pre">UN</span></em>, <em class="sig-param"><span class="pre">TN</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_thread_busy_fraction" title="Link to this definition"></a></dt>
+<dd><p>U = LN_THREAD_BUSY_FRACTION(LAYER, STATION_T, UN, TN)</p>
+<p>Busy fraction of a task’s threads read from its own layer model LAYER, for
+the LN think-time closure Z = njobs*(1-U)/X. That closure conserves
+throughput across a call only when njobs*U is the mean number of HELD
+threads, sum_r T_r*S_r over c servers, S_r the nominal service mean of the
+task station. Without a rate dependence that is the reported Util. With one
+it is not: a load-, class- or joint-dependent station (server pools lower to
+the joint form) reports Util normalized by its declared peak instead of its
+server count, so a 5-thread task with class-dependence peak [2 1] read
+U = 1.35, abs() folded it and flow balance across the call broke (T0 1.4341
+against E1/E2 1.9489). For such a station the fraction is computed from the
+definition. The dependence lives only in the task’s OWN layer: the host layer
+charges the unscaled demands. An infinite server returns the plain row sum,
+a mean number of busy threads. JAR twin: SolverLN.threadBusyFraction (peak
+form, identical for cd/jd); python twin: SolverLN._thread_busy_fraction. See
+_kb/06-solver-catalog.md (LN section).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_has_quorum_tail">
+<span class="sig-name descname"><span class="pre">ln_has_quorum_tail</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_has_quorum_tail" title="Link to this definition"></a></dt>
+<dd><p>LN_HAS_QUORUM_TAIL True when some AND-join fires on a quorum below its branch count.</p>
+<p>TF = LN_HAS_QUORUM_TAIL(LQN) A quorum join replies after k of its n branches, but the
+n-k stragglers still run on the task’s thread, which therefore stays busy after the
+reply exactly as in a second phase. SolverLN charges that tail through its phase-2
+machinery, so the flag decides whether that machinery is switched on.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ln_host_task_priorities">
+<span class="sig-name descname"><span class="pre">ln_host_task_priorities</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lqn</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">idxSet</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ln_host_task_priorities" title="Link to this definition"></a></dt>
+<dd><p>LN_HOST_TASK_PRIORITIES(LQN, MODEL, IDXSET) set task priorities on a host layer</p>
+<p>Give every class of the layer MODEL the priority of the task that owns it,
+for each processor in IDXSET that schedules by priority (HOL, ‘pri’, …).
+lqns serves a LARGER task priority first while a LINE class priority of 0 is
+the highest, so the class priority is max(prio on the host) - prio(task). A
+layer solver with a priority arm (MVA, CTMC, …) then applies it. Without
+this every class tied at priority 0 and a priority processor ran as FCFS.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.FLD.html" class="btn btn-neutral float-left" title="solvers.FLD" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.MAM.html" class="btn btn-neutral float-right" title="solvers.MAM" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

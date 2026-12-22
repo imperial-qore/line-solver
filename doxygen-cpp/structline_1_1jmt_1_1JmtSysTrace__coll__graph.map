@@ -1,0 +1,21 @@
+<map id="line::jmt::JmtSysTrace&lt; T &gt;" name="line::jmt::JmtSysTrace&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The system trajectory: one per&#45;class block per station, on a common grid." alt="" coords="1503,130,1704,155"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="520,21,685,46"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="669,15,717,8,802,3,887,8,1081,32,1271,65,1435,100,1552,127,1551,133,1434,105,1270,70,1080,37,886,13,802,8,718,13,670,21"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="911,144,1085,184"/>
+<area shape="poly" id="edge6_Node000006_Node000002" title=" " alt="" coords="699,34,807,43,854,50,888,60,917,78,944,99,984,142,980,146,940,103,914,82,886,65,853,56,806,48,699,39"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="168,125,297,150"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="265,115,327,86,426,58,519,41,520,46,427,63,329,91,267,120"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="1203,123,1413,163"/>
+<area shape="poly" id="edge8_Node000005_Node000003" title=" " alt="" coords="311,125,328,124,420,122,512,123,700,119,846,115,992,114,1179,123,1203,125,1202,130,1178,128,991,119,846,120,700,125,512,128,420,127,328,129,311,131"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="311,138,512,145,911,159,910,164,512,151,311,143"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="533,215,672,255"/>
+<area shape="poly" id="edge11_Node000007_Node000003" title=" " alt="" coords="258,158,290,184,329,206,381,221,435,230,533,235,533,241,434,236,380,226,327,210,287,188,255,162"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,125,44,150"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,135,168,135,168,140,58,140"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="1427,140,1502,140,1502,145,1427,145"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="1099,154,1202,147,1203,153,1099,160"/>
+<area shape="poly" id="edge9_Node000001_Node000007" title=" " alt="" coords="686,228,1005,210,1208,193,1413,172,1536,153,1537,158,1414,177,1209,199,1005,215,686,234"/>
+<area shape="rect" id="Node000008" href="$structline_1_1jmt_1_1JmtEvent.html" title="One logged event: when, of which kind, in which class, for which job." alt="" coords="161,250,304,275"/>
+<area shape="poly" id="edge10_Node000007_Node000008" title=" " alt="" coords="318,264,400,265,488,259,532,251,533,256,488,264,401,270,318,270"/>
+</map>

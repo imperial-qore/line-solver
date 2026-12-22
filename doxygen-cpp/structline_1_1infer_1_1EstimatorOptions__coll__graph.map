@@ -1,0 +1,19 @@
+<map id="line::infer::EstimatorOptions" name="line::infer::EstimatorOptions">
+<area shape="rect" id="Node000001" title=" " alt="" coords="791,169,996,194"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="501,29,587,54"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="602,39,682,48,726,58,768,74,804,94,837,120,883,167,879,170,833,124,801,99,766,78,724,63,681,53,601,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="173,21,312,61"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="326,39,501,39,501,44,326,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="461,142,627,167"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="641,159,791,171,790,176,640,165"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="178,142,307,167"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="321,152,461,152,461,157,321,157"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,142,44,167"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="58,152,178,152,178,157,58,157"/>
+<area shape="rect" id="Node000007" href="$structline_1_1infer_1_1GibbsOptions.html" title="MATLAB&#39;s hard&#45;coded budgets, exposed with their MATLAB values as defaults." alt="" coords="455,195,633,221"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="647,204,766,197,816,191,816,197,767,203,648,209"/>
+<area shape="rect" id="Node000008" href="$structline_1_1infer_1_1VariationalOptions.html" title=" " alt="" coords="463,245,625,285"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="639,255,702,246,766,232,820,213,866,192,868,197,822,218,767,237,703,251,640,260"/>
+<area shape="rect" id="Node000009" href="$structline_1_1infer_1_1VariationalOptions.html" title="Options of infer_variational; a negative box means &quot;derive a default&quot;." alt="" coords="161,245,324,285"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="337,263,462,263,462,268,337,268"/>
+</map>

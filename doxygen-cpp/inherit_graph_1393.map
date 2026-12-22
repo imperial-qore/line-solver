@@ -1,0 +1,33 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" title=" " alt="" coords="5,260,120,285"/>
+<area shape="rect" id="Node000001" title=" " alt="" coords="168,260,307,285"/>
+<area shape="poly" id="edge56_Node000000_Node000001" title=" " alt="" coords="134,270,168,270,168,275,134,275"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Error.html" title="Base error for the multiprecision C++ port." alt="" coords="385,203,471,228"/>
+<area shape="poly" id="edge57_Node000001_Node000002" title=" " alt="" coords="293,253,384,225,386,231,294,259"/>
+<area shape="rect" id="Node000014" href="$structline_1_1lqn_1_1nlp__detail_1_1LldEvalError.html" title="An evaluation failure, carrying the python exception name the message reports." alt="" coords="355,253,501,293"/>
+<area shape="poly" id="edge69_Node000001_Node000014" title=" " alt="" coords="321,270,354,270,354,275,321,275"/>
+<area shape="rect" id="Node000015" href="$structline_1_1lqn_1_1nlp__detail_1_1LldSyntaxError.html" title="A parse failure: the text is not an expression of the grammar." alt="" coords="355,317,501,357"/>
+<area shape="poly" id="edge70_Node000001_Node000015" title=" " alt="" coords="290,287,369,314,367,319,288,292"/>
+<area shape="rect" id="Node000003" href="$classline_1_1ExternalError.html" title="A tool, binary, service or bridge LINE depends on is missing or failed: LINE:external:&lt;kind&gt;." alt="" coords="564,80,703,105"/>
+<area shape="poly" id="edge58_Node000002_Node000003" title=" " alt="" coords="460,193,548,138,608,103,611,108,551,143,463,197"/>
+<area shape="rect" id="Node000007" href="$classline_1_1InputError.html" title="Malformed or inconsistent input (dimensions, negative populations, ...): LINE:input:&lt;kind&gt;." alt="" coords="574,153,693,179"/>
+<area shape="poly" id="edge62_Node000002_Node000007" title=" " alt="" coords="483,199,579,176,580,181,485,205"/>
+<area shape="rect" id="Node000009" href="$classline_1_1InternalError.html" title="An invariant LINE should guarantee was violated, i.e." alt="" coords="566,203,701,228"/>
+<area shape="poly" id="edge64_Node000002_Node000009" title=" " alt="" coords="484,213,566,213,566,218,484,218"/>
+<area shape="rect" id="Node000010" href="$classline_1_1NumericError.html" title="The algorithm cannot produce a trustworthy answer on this instance: LINE:numerical:&lt;kind&gt;." alt="" coords="563,252,703,277"/>
+<area shape="poly" id="edge65_Node000002_Node000010" title=" " alt="" coords="485,226,580,249,579,255,483,231"/>
+<area shape="rect" id="Node000013" href="$classline_1_1UnsupportedError.html" title="A refusal: the feature, method or analysis is not covered: LINE:unsupported:&lt;kind&gt;." alt="" coords="549,301,717,327"/>
+<area shape="poly" id="edge68_Node000002_Node000013" title=" " alt="" coords="485,229,503,238,518,251,527,263,536,275,551,286,578,299,576,304,548,291,533,279,523,266,514,255,500,243,482,234"/>
+<area shape="rect" id="Node000004" href="$classline_1_1http_1_1HttpError.html" title="Transport&#45;level failure: unresolvable host, refused connection, timeout." alt="" coords="801,5,948,31"/>
+<area shape="poly" id="edge59_Node000003_Node000004" title=" " alt="" coords="675,72,765,39,808,28,809,33,766,45,677,77"/>
+<area shape="rect" id="Node000005" href="$classline_1_1sym_1_1SymEngineError.html" title="The symbolic backend is unreachable, or rejected the request." alt="" coords="777,55,972,80"/>
+<area shape="poly" id="edge60_Node000003_Node000005" title=" " alt="" coords="717,81,777,75,777,80,717,87"/>
+<area shape="rect" id="Node000006" href="$classline_1_1ws_1_1WsError.html" title="Transport&#45;level failure: the port is taken, the peer vanished, a bad frame." alt="" coords="809,104,940,129"/>
+<area shape="poly" id="edge61_Node000003_Node000006" title=" " alt="" coords="717,98,809,108,809,113,716,104"/>
+<area shape="rect" id="Node000008" href="$classline_1_1lal_1_1StateSpaceLimitError.html" title="Raised when finite&#45;state compilation exceeds a configured resource limit." alt="" coords="783,154,967,194"/>
+<area shape="poly" id="edge63_Node000007_Node000008" title=" " alt="" coords="706,166,783,168,782,174,706,171"/>
+<area shape="rect" id="Node000011" href="$classline_1_1fluid_1_1FluidNonHyperbolicError.html" title="Raised when the moment closure cannot serve this model: the linearization at the fixed point is not h..." alt="" coords="765,235,984,275"/>
+<area shape="poly" id="edge66_Node000010_Node000011" title=" " alt="" coords="717,259,765,257,765,262,718,264"/>
+<area shape="rect" id="Node000012" href="$classline_1_1pfqn_1_1SjnStarvationError.html" title="The conditional waiting time equation has no solution at some population." alt="" coords="785,299,964,339"/>
+<area shape="poly" id="edge67_Node000010_Node000012" title=" " alt="" coords="704,278,786,297,785,302,702,283"/>
+</map>

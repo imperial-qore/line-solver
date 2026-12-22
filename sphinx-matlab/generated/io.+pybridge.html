@@ -1,0 +1,1055 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>io.+pybridge &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="gen" href="gen.html" />
+    <link rel="prev" title="io.+linemodel.+node" href="io.%2Blinemodel.%2Bnode.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">io.+pybridge</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/io.+pybridge.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="io.%2Blinemodel.%2Bnode.html" class="btn btn-neutral float-left" title="io.+linemodel.+node" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="gen.html" class="btn btn-neutral float-right" title="gen" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="io-pybridge">
+<h1>io.+pybridge<a class="headerlink" href="#io-pybridge" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-io.+pybridge">
+<dt class="sig sig-object mat" id="pybridge.Result">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">pybridge.</span></span><span class="sig-name descname"><span class="pre">Result</span></span><a class="headerlink" href="#pybridge.Result" title="Link to this definition"></a></dt>
+<dd><p>Native solves and their results back into MATLAB (averages, transient,
+state probabilities, LN and ENV ensembles). Part of the PYLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.alignLNVector">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">alignLNVector</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em>, <em class="sig-param"><span class="pre">nElem</span></em>, <em class="sig-param"><span class="pre">pyNames</span></em>, <em class="sig-param"><span class="pre">mlNames</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.alignLNVector" title="Link to this definition"></a></dt>
+<dd><p>ALIGNLNVECTOR  One native LQN metric vector in MATLAB’s element
+order. With names on both sides the values are looked up BY NAME;
+with none (a numeric nElem was passed) it falls back to dropping
+the index-0 placeholder positionally.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.cacheSplitFromStruct">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">cacheSplitFromStruct</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pysn</span></em>, <em class="sig-param"><span class="pre">nodeIndex0</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.cacheSplitFromStruct" title="Link to this definition"></a></dt>
+<dd><p>CACHESPLITFROMSTRUCT  sn.nodeparam[i].actualhitprob /
+actualmissprob / actualdelayedhitprob / actualresidt of the native
+struct, each [] when this solver wrote it nowhere.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.getAvg">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.getAvg" title="Link to this definition"></a></dt>
+<dd><p>GETAVG  Build the native model+solver, run getAvg(), marshal back.
+METHOD is the method the native solver reports in its result
+(a dict for SolverMVA, an object elsewhere), empty if none.
+CI is the struct of M-by-R half-widths (fields Q,U,R,T,A,W) the
+native simulator formed under options.confint, [] when confint is
+off or the solver formed none; see PYLINE.readConfInt.
+Guarded import: line_to_pyline below calls assertPythonReady, but
+this line runs FIRST, so an unconfigured pyenv escaped as a raw
+MATLAB:Python:PyException instead of the classified message. That
+is not cosmetic – the parity harness reads the message to tell a
+missing environment (a named SKIP) from a wrong answer (a FAIL),
+so every [M2P] row on a host without the native package was scored
+as a failure of the solver under test.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.getEnsembleAvg">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getEnsembleAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">elemNames</span></em>, <em class="sig-param"><span class="pre">layerSolverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.getEnsembleAvg" title="Link to this definition"></a></dt>
+<dd><p>GETENSEMBLEAVG  Build the native LQN + SolverLN, run
+get_ensemble_avg(), marshal the per-element metric vectors back.
+Native get_ensemble_avg() returns (Q,U,R,T,A,W) as column vectors
+positionally aligned with the NATIVE LQN element index, and the
+native struct keeps a leading index-0 placeholder (empty name).</p>
+<p>THE TWO ELEMENT ORDERS ARE NOT THE SAME ORDER. MATLAB indexes the
+activities in CREATION order, while the .lqnx interchange this
+bridge goes through writes them grouped per task, so parseXML
+rebuilds them in DOCUMENT order. On lcq_threehosts, which creates
+A2 before A1, MATLAB’s names run [… A2 A1 Ac Ac_hit Ac_miss] and
+the native ones [… A1 Ac Ac_hit Ac_miss A2]: a positional copy
+rotated the whole activity block by one and reported Ac_hit’s
+answer under Ac. Marshal by NAME, so the two orders never have to
+agree. elemNames is self.lqn.names; a numeric argument is still
+accepted and means “positional, nElem elements”.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.getEnvAvg">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getEnvAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">stageSolverName</span></em>, <em class="sig-param"><span class="pre">stageOptions</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.getEnvAvg" title="Link to this definition"></a></dt>
+<dd><p>GETENVAVG  Build a native Environment (via JSON) + SolverENV and
+marshal the environment-weighted (Q,U,T) metrics back.</p>
+<p>STAGESOLVERNAME is the MATLAB class of the stage solvers the
+caller built (SolverENV holds one instance per stage) and
+STAGEOPTIONS is that solver’s own options struct. Both must be
+forwarded: the stage solver is what decides the cost and the
+accuracy of the whole ensemble, and substituting one here makes
+lang=’python’ answer a different question from lang=’matlab’.
+Hardcoding SolverCTMC once turned the MVA random-environment
+image of a two-class open FCFS model (mapEnvApprox, gallery
+mmap1_multiclass) into a truncated CTMC at the default cutoff,
+which exhausted the host. Dropping the stage options is just as
+destructive on the other side: a stage FLD built here without the
+caller’s timespan integrates an UNSTABLE down-stage to the default
+horizon instead of to 1e3, and renv_node_breakdown came back with
+QLen 475.78 against MATLAB’s 0.462.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.getLNSensitivityTable">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getLNSensitivityTable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.getLNSensitivityTable" title="Link to this definition"></a></dt>
+<dd><p>GETLNSENSITIVITYTABLE  Build the native LQN + SolverLN and marshal
+get_sensitivity_table() back into the MATLAB layer-wise table.
+The native call runs the fixed-point loop itself when the layers
+have not been solved, so the layer derivatives are taken at the
+converged parameterization (see solver_ln.py getSensitivityTable).</p>
+<p>The name-value options are those of
+&#64;NetworkSolver/getSensitivityTable (‘method’, ‘step’, ‘scheme’);
+an empty step forwards as None, which selects the native default.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.getLNTranAvg">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getLNTranAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">layerSolverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.getLNTranAvg" title="Link to this definition"></a></dt>
+<dd><p>[QNT, UNT, TNT] = GETLNTRANAVG(MODEL, OPTIONS, LAYERSOLVERNAME)
+The layered transient from the native SolverLN.getTranAvg, in the
+answer form of MATLAB SolverLN.getTranAvg: a block-diagonal
+(M x K) cell over the layer networks, where layer e owns a
+disjoint block of rows (its stations) and columns (its classes).
+An in-block cell is the metricVal struct (handle, t, metric,
+isaggregate) &#64;NetworkSolver/getTranAvg builds, or NaN where the
+layer has no series; an off-block cell is [], as the MATLAB
+block concatenation leaves it. options.timespan and
+options.config.ln_transient (and its _iter_max/_tol/_channels)
+cross through parseSolverOptions.</p>
+<p>THE BLOCKS ARE PLACED BY NAME, NOT BY POSITION. The model crosses
+as .lqnx, which lists tasks grouped per processor, so the native
+layers are built in DOCUMENT order while MATLAB’s follow creation
+order (the same trap getEnsembleAvg marshals around). Each native
+layer is matched to the MATLAB layer of the same name, and its
+stations and classes to theirs, so a reordering moves a block
+rather than reporting one layer’s series under another’s handle.
+The handles are the MATLAB layer networks’ own station and class
+objects, which is what callers of the MATLAB answer index into.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.lnNameMap">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">lnNameMap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mlNames</span></em>, <em class="sig-param"><span class="pre">pyNames</span></em>, <em class="sig-param"><span class="pre">what</span></em>, <em class="sig-param"><span class="pre">where</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.lnNameMap" title="Link to this definition"></a></dt>
+<dd><p>MAP = LNNAMEMAP(MLNAMES, PYNAMES, WHAT, WHERE)
+Position in PYNAMES of each MATLAB layer, station or class name.
+MATLAB tags the layer networks’ names with the element kind
+(‘P:P1’ for a processor layer or station, ‘T:T2’ a task, ‘R:T1’
+a reference-task class) and the native ones carry the bare
+element name (‘P1’), so a name with no exact native match is
+matched with that tag removed. A processor and a task may share
+a bare name, so a bare name matching several native entries is
+resolved by occurrence: the k-th MATLAB entry with that bare name
+takes the k-th native one, both sides listing processors first.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.pySensStruct">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pySensStruct</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pyobj</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.pySensStruct" title="Link to this definition"></a></dt>
+<dd><p>PYSENSSTRUCT  native pfqn_sens result -&gt; the MATLAB pfqn_sens
+struct returned as the second output of getSensitivityTable.
+Empty for a layer that took the finite-difference branch, which
+carries no analytic Jacobian.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.readConfInt">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">readConfInt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pyres</span></em>, <em class="sig-param"><span class="pre">noMeasureIsZero</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.readConfInt" title="Link to this definition"></a></dt>
+<dd><p>CI = READCONFINT(PYRES, NOMEASUREISZERO) the half-widths the native
+result carries as QNCI, UNCI, RNCI, TNCI, ANCI, WNCI (SolverSSA’s
+batch means, SolverJMT’s interval bounds), in the struct
+LineBackend.store hands to setAvgResultsCI, so getAvgTable prints
+them as it does for a lang=’matlab’ solve. A metric the result does
+not carry is [] (native JMT forms no WNCI, and MATLAB’s JMT never
+fills its WCI either). NOMEASUREISZERO maps NaN to 0 for JMT, whose
+NaN means “no such measure in the JSIM document” and whose MATLAB
+getResults leaves that entry at its zero initialization, as getAvg
+does for JMT’s arrival rates above. CI is [] when the result carries
+no interval at all (a solver that forms none).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.restoreCacheResults">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">restoreCacheResults</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">pynet</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.restoreCacheResults" title="Link to this definition"></a></dt>
+<dd><p>RESTORECACHERESULTS  Copy each Cache node’s solved hit/miss split
+back from the native model onto the LINE node.</p>
+<p>A cache’s hit and miss probabilities are a SOLVER RESULT, not model
+state: the analyzer computes them and writes them onto the node,
+and getAvgNode then rebuilds the hit-class and miss-class node
+throughputs from them (sn_get_node_tput_from_tput). Solving in the
+native engine leaves the LINE node’s copy empty, so that
+reconstruction silently falls back to the nodevisits split, which
+is the 0.5/0.5 guess link() laid down before any cache was
+analysed: on cache_replc_fifo (5 items, capacity 2) the hit and
+miss throughputs came back 0.5/0.5 instead of 0.4/0.6. getHitRatio
+on the LINE node returned nothing for the same reason.</p>
+<p>The struct is then refreshed HARD, because the visits that carry
+the hit and miss classes are derived from the split: without it a
+Router downstream of the cache still saw the 0.5/0.5 routing
+(cache_replc_routing Router ArvR 1/1 instead of 0.8/1.2, and the
+residence times scaled by the same ratio). Every MATLAB solver
+that writes a hit probability does the same, see
+SolverNC/runAnalyzer.m (refreshChains / refreshStruct(true)).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.samplePath">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">samplePath</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">kind</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">numEvents</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.samplePath" title="Link to this definition"></a></dt>
+<dd><p>S = SAMPLEPATH(SOLVERNAME, MODEL, OPTIONS, KIND, NODE, NUMEVENTS)
+One of the four SolverSSA sample-path getters, answered natively.
+KIND is ‘sample’, ‘sampleAggr’, ‘sampleSys’ or ‘sampleSysAggr’;
+NODE is read by the first two and ignored by the other two.</p>
+<p>S is the sample* contract (_kb/07): handle, t, state (the node’s
+block, or a cell of one block per stateful node), event and
+isaggregate. The native engine names each event by its EventType
+NAME, which is mapped back by name, and its node and class
+indices are already 1-based. The native job id -1 and phase 0
+(“not applicable”) are MATLAB’s NaN.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.stateProb">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">stateProb</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">kind</span></em>, <em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.stateProb" title="Link to this definition"></a></dt>
+<dd><p>P = STATEPROB(SOLVERNAME, MODEL, OPTIONS, KIND, NODE)
+One of the four state-probability getters, answered natively.
+KIND is ‘prob’, ‘probAggr’, ‘probSys’ or ‘probSysAggr’; NODE is
+read by the first two and ignored by the other two.</p>
+<p>THE STATE CROSSES WITH THE MODEL, NOT WITH THE CALL. getNetwork
+above sends every station’s per-class marginal through
+initFromMarginal, and that is exactly what these getters match
+against, so nothing extra has to be marshalled here. A state named
+in the CALL is a different question and the callers keep it native.</p>
+<p>Not a sample-path getter: those four also return the event trace
+and are answered by SAMPLEPATH below. These four read only the
+state and the time it held, which the native engine measures
+directly.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.tranAvg">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">tranAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.tranAvg" title="Link to this definition"></a></dt>
+<dd><p>[QNT, UNT, TNT] = TRANAVG(SOLVERNAME, MODEL, OPTIONS)
+The transient means from the native getTranAvg(), in the contract
+of self.result.Tran.Avg: (nstations x nclasses) cells whose entries
+are [value, t] two-column matrices.</p>
+<p>THAT IS THE RESULT TABLE, NOT THE GETTER’S ANSWER, exactly as in
+CPPLINE.tranAvg: getTranAvg returns a metricVal struct per cell and
+builds it in &#64;NetworkSolver/getTranAvg from these tables, so the
+callers store what comes back and delegate there. One wrapping
+implementation, not a native one and a bridge one that can differ
+on the disabled case.</p>
+<p>A DISABLED PAIR STAYS EMPTY. The native getter returns None for a
+(station, class) it has no series for, and filling it with zeros
+here would report an idle station where there is no measurement.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.tranGrid">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">tranGrid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pygrid</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.tranGrid" title="Link to this definition"></a></dt>
+<dd><p>G = TRANGRID(PYGRID)
+One [M][K] nested list of native TranResult(t, metric) objects as
+an (M x K) cell of [value, t] matrices.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Result.trimLNVector">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">trimLNVector</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em>, <em class="sig-param"><span class="pre">nElem</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Result.trimLNVector" title="Link to this definition"></a></dt>
+<dd><p>TRIMLNVECTOR  Align a native LQN metric vector to nElem MATLAB
+elements: drop the leading index-0 placeholder when present.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="pybridge.Model">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">pybridge.</span></span><span class="sig-name descname"><span class="pre">Model</span></span><a class="headerlink" href="#pybridge.Model" title="Link to this definition"></a></dt>
+<dd><p>LINE models -&gt; native py.line_solver models, element by element or over
+the JSON bridge. Part of the PYLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_class">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_class</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_class</span></em>, <em class="sig-param"><span class="pre">pynet</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">pynodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_class" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_CLASS  LINE job class -&gt; py.line_solver class.
+THE SIGNAL BRANCHES MUST COME FIRST. OpenSignal derives from
+OpenClass and ClosedSignal from ClosedClass, so testing the bases
+first matches a G-network signal and marshals it as an ORDINARY
+class: the negative customers stop removing jobs and the bridge
+silently solves a different model (on ag_gnetwork the signal class
+picked up a queue length, a utilization and a throughput where
+MATLAB has zero). A silent downgrade is worse than a refusal, and
+nothing downstream can detect it.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_distribution">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_distribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_dist</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_distribution" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_DISTRIBUTION  LINE distribution -&gt; py.line_solver process.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_layered_network">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_layered_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_layered_network" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_LAYERED_NETWORK  LINE LayeredNetwork -&gt; native LQN.
+Bridged through the canonical LQN XML interchange format: the
+element-by-element LQN graph (processors/tasks/entries/activities/
+calls/precedences) is large and error-prone to marshal over py.*,
+whereas writeXML/parseXML is a faithful, well-established round-trip.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_links">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">pynet</span></em>, <em class="sig-param"><span class="pre">pynodes</span></em>, <em class="sig-param"><span class="pre">pyclasses</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_links" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_LINKS  Reconstruct routing on the Python model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_network">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_network</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_network" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_NETWORK  Build a native Python Network from a LINE Network.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_node">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_node</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">pynet</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">forkNode</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_node" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_NODE  LINE node -&gt; py.line_solver node.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.from_line_via_json">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_via_json</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.from_line_via_json" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_VIA_JSON  Bridge a model through the canonical line-model
+JSON schema: MATLAB linemodel_save -&gt; temp .json -&gt; native
+load_model. Used for models whose element-by-element construction
+is impractical over py.* (Cache, SPN Place/Transition, Environment).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.line_to_pyline">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">line_to_pyline</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.line_to_pyline" title="Link to this definition"></a></dt>
+<dd><p>LINE_TO_PYLINE  Top-level entry: LINE model -&gt; py.line_solver model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.needsJsonBridge">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">needsJsonBridge</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">line_nodes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.needsJsonBridge" title="Link to this definition"></a></dt>
+<dd><p>TF = NEEDSJSONBRIDGE(MODEL, LINE_NODES)
+True when a station carries a feature the element-by-element py.*
+construction below does not marshal.</p>
+<p>SILENTLY DROPPING ONE IS THE WORST OUTCOME: from_line_node carries
+the discipline, the server count, the capacity and the
+load-dependent scaling and NOTHING ELSE, so a setup time, a server
+breakdown, a switchover, a balking rule or a finite capacity region
+crossed as a model that simply did not have it – lqn_setup came
+back with processor Util 0.75 against 0.436 because the setup layer
+lost its setup. linemodel_save serializes every one of these, so
+the whole model goes through the JSON bridge instead, exactly as a
+Cache, an SPN or an OI/PAS station already does.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.redeclare_derived_routing">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">redeclare_derived_routing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pynodes</span></em>, <em class="sig-param"><span class="pre">pyclasses</span></em>, <em class="sig-param"><span class="pre">line_nodes</span></em>, <em class="sig-param"><span class="pre">derivedRouting</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.redeclare_derived_routing" title="Link to this definition"></a></dt>
+<dd><p>link() declares every entry it applies as PROB, so the pairs whose
+routing the native side derives from the connection matrix are
+re-declared afterwards, as the native JSON reader does after
+link(P).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.restoreNonRefThinkTimes">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">restoreNonRefThinkTimes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">pynet</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.restoreNonRefThinkTimes" title="Link to this definition"></a></dt>
+<dd><p>RESTORENONREFTHINKTIMES  Reapply the one piece of LINE state that
+the .lqnx interchange cannot carry. lqns rejects think-time on a
+non-reference task, so writeXML omits it there; LINE nonetheless
+gives such a think time to the task’s callers as a delay, and
+without this the bridged model would be a DIFFERENT model (the
+layer of the called task loses its delay, which moves that layer’s
+throughput and every quantity derived from it).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.set_derived_routing">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_derived_routing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rm</span></em>, <em class="sig-param"><span class="pre">pyclasses</span></em>, <em class="sig-param"><span class="pre">pynodes</span></em>, <em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">connections</span></em>, <em class="sig-param"><span class="pre">m2p</span></em>, <em class="sig-param"><span class="pre">i</span></em>, <em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.set_derived_routing" title="Link to this definition"></a></dt>
+<dd><p>Routing entries for a (node,class) pair whose strategy the native
+side DERIVES from its connection matrix rather than from declared
+probabilities: RAND, JSQ and SQ.</p>
+<p>link() builds that connection matrix out of the entries it is
+given and nothing else, so a pair contributing none leaves the
+node with NO outgoing arc and every solver reads the model as
+degenerate – an empty result, or the whole closed population
+parked at one station. The probabilities are MATLAB’s own
+resolution (sn.rtnodes), which already excludes the Sink for a
+closed class and routes nothing out of a Source; the native side
+re-derives the same uniform split once the strategy is
+re-declared after link().</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.set_drop_rules">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_drop_rules</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">pynode</span></em>, <em class="sig-param"><span class="pre">pyclasses</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.set_drop_rules" title="Link to this definition"></a></dt>
+<dd><p>SET_DROP_RULES  Transfer Station.dropRule, the per-class rule that
+says what a full buffer does to an arriving job. It is user state
+with no derivation, so a rule that fails to cross is invisible: on
+cqn_bas_blocking the native SolverMVA then sees a finite capacity
+with no blocking policy attached and REFUSES the model, because its
+finite-capacity gate exempts Blocking-After-Service alone.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.set_service">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_service</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_node</span></em>, <em class="sig-param"><span class="pre">pynode</span></em>, <em class="sig-param"><span class="pre">line_classes</span></em>, <em class="sig-param"><span class="pre">pyclasses</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.set_service" title="Link to this definition"></a></dt>
+<dd><p>SET_SERVICE  Transfer arrival/service processes.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.set_signal_removal">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">set_signal_removal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">line_class</span></em>, <em class="sig-param"><span class="pre">pyclass</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.set_signal_removal" title="Link to this definition"></a></dt>
+<dd><p>SET_SIGNAL_REMOVAL  Transfer how many jobs a signal removes, and
+which. Empty removalDistribution means “exactly one”, which is the
+native default, so it is left alone rather than encoded.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.to_py_drop_rule">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">to_py_drop_rule</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dropId</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.to_py_drop_rule" title="Link to this definition"></a></dt>
+<dd><p>TO_PY_DROP_RULE  MATLAB DropStrategy id -&gt; py DropStrategy member.
+Resolved through the member NAME. The two enums happen to agree
+numerically today, but DropStrategy.toText returns prose (‘BAS
+blocking’) that no python member is keyed by, so an ordinal is the
+only other option and an ordinal is exactly what silently picks the
+wrong member the day one side renumbers.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.to_py_sched">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">to_py_sched</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">schedId</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.to_py_sched" title="Link to this definition"></a></dt>
+<dd><p>TO_PY_SCHED  SchedStrategy id -&gt; py.line_solver.SchedStrategy enum.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.to_py_signal_type">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">to_py_signal_type</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">signalType</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.to_py_signal_type" title="Link to this definition"></a></dt>
+<dd><p>TO_PY_SIGNAL_TYPE  MATLAB SignalType constant -&gt; py SignalType.
+Bridged through the LOWERCASE TEXT both enums already use on the
+JSON wire, never through the ordinal: MATLAB numbers REPLY 0 and
+NEGATIVE 1, while the python member values are the strings, so an
+ordinal handed over directly would silently pick another signal.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Model.tryDelete">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">tryDelete</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">f</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Model.tryDelete" title="Link to this definition"></a></dt>
+<dd><p>TRYDELETE  Best-effort temp-file removal.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="pybridge.Matrix">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">pybridge.</span></span><span class="sig-name descname"><span class="pre">Matrix</span></span><a class="headerlink" href="#pybridge.Matrix" title="Link to this definition"></a></dt>
+<dd><p>MATLAB matrices &lt;-&gt; numpy arrays and Python sequences. Part of the
+PYLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.asRow">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">asRow</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.asRow" title="Link to this definition"></a></dt>
+<dd><p>ASROW  A per-class result as a row vector, [] when absent.
+setResult* stores what it is given, so an empty here is what
+CLEARS a stale value from an earlier solve on the same model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.from_line_matrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_line_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">matrix</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.from_line_matrix" title="Link to this definition"></a></dt>
+<dd><p>FROM_LINE_MATRIX  MATLAB double matrix -&gt; numpy ndarray.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.from_pyline_matrix">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">from_pyline_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pyarr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.from_pyline_matrix" title="Link to this definition"></a></dt>
+<dd><p>FROM_PYLINE_MATRIX  numpy ndarray / scalar -&gt; MATLAB double.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.pyNameList">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pyNameList</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pyval</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.pyNameList" title="Link to this definition"></a></dt>
+<dd><p>PYNAMELIST  A native LQN struct name vector -&gt; column cellstr.
+The native struct stores it as a numpy array of str, whose first
+entry is the empty index-0 placeholder.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.pyNumericColumn">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pyNumericColumn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.pyNumericColumn" title="Link to this definition"></a></dt>
+<dd><p>PYNUMERICCOLUMN  pandas column of float -&gt; column double vector.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.pySeries">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pySeries</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.pySeries" title="Link to this definition"></a></dt>
+<dd><p>V = PYSERIES(X)
+One native 1-D series as a MATLAB row vector, WITHOUT crossing
+the buffer protocol.</p>
+<p><cite>double(numpy_array)</cite> binds MATLAB’s own libmwbuffer, and inside
+the embedded interpreter that import can fail outright –
+“ImportError: PyCapsule_Import could not import module
+libmwbuffer”, raised where a transient should have been. It is
+also dtype-sensitive: this interpreter warns that its numpy has
+“broken support” for longdouble, and a series carrying one
+converts for <cite>t</cite> and dies for <cite>metric</cite> in the same call. Going
+through <cite>tolist()</cite> hands MATLAB native Python floats and no
+buffer at all, so neither failure is reachable. A caller that
+already has a plain list (the native getters return either) is
+served by the same path.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Matrix.pyStringColumn">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pyStringColumn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Matrix.pyStringColumn" title="Link to this definition"></a></dt>
+<dd><p>PYSTRINGCOLUMN  pandas column of str -&gt; column cell of char.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="pybridge.Solvers">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">pybridge.</span></span><span class="sig-name descname"><span class="pre">Solvers</span></span><a class="headerlink" href="#pybridge.Solvers" title="Link to this definition"></a></dt>
+<dd><p>Native solver construction, options marshalling, the interpreter
+checks and the bridge’s refusals. Part of the PYLINE facade.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.Solver">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">Solver</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">pynet</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">L</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.Solver" title="Link to this definition"></a></dt>
+<dd><p>SOLVER  Dispatch to the native Python solver constructor by name.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.SolverLN">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">SolverLN</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">pynet</span></em>, <em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">layerSolverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.SolverLN" title="Link to this definition"></a></dt>
+<dd><p>SOLVERLN  Native SolverLN over an LQN model.</p>
+<p>LAYERSOLVERNAME is the MATLAB class of the LAYER solvers the
+caller built (SolverLN holds one instance per layer). Without it
+the native side falls back to its own default layer solver, so
+LN(model, &#64;(l)NC(l,…)) under lang=’python’ silently answered
+with AMVA layers: on lqn_twotasks that is E1 RespT 390.1 against
+the exact 390. The native constructor takes the factory as its
+second positional argument, the same shape as MATLAB’s.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.acceptedKwargs">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">acceptedKwargs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.acceptedKwargs" title="Link to this definition"></a></dt>
+<dd><p>ACCEPTEDKWARGS  Native SolverXOptions constructor parameter names.</p>
+<p>READ OFF THE NATIVE DATACLASS, not transcribed. A hand-kept list
+drifts the moment a native option is added or renamed, and the
+failure is silent: the field is dropped and the default answers
+under the caller’s name. dataclasses.fields is the same source
+the constructor itself uses, so the two cannot disagree.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.assertPythonReady">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">assertPythonReady</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.assertPythonReady" title="Link to this definition"></a></dt>
+<dd><p>ASSERTPYTHONREADY  Verify the native line_solver is importable and
+pin the embedded interpreter’s BLAS/OpenMP thread pools to a single
+thread. Running numpy/scipy in-process (py.*) alongside MATLAB’s own
+worker threads otherwise causes BLAS oversubscription that spins or
+deadlocks the session on heavy linear-algebra algorithms (e.g. CTMC).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.bindSupportedInterpreter">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">bindSupportedInterpreter</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.bindSupportedInterpreter" title="Link to this definition"></a></dt>
+<dd><p>BINDSUPPORTEDINTERPRETER  Ensure pyenv names a CPython that this
+MATLAB release can actually load, and bind one that it can when it
+does not.</p>
+<p>TWO THINGS WENT WRONG HERE AND EITHER ALONE IS ENOUGH TO LOSE THE
+DIAGNOSIS. First, with nothing configured MATLAB auto-discovers
+<cite>python3</cite> from PATH, and that is routinely NEWER than the release
+supports – every host of this cluster answers <cite>python3 -V</cite> with
+3.14 while R2026a loads at most 3.13, so the bridge had no usable
+interpreter at all. Second, the guard meant to say so was DEAD
+CODE: <cite>pyenv</cite> returns Executable as a STRING SCALAR, and
+isempty(“”) is false for a 1x1 string, so <cite>isempty(pe.Executable)</cite>
+never fired however unconfigured the environment was. Hence the
+clear message was never reached and the first py.* call died with
+MATLAB’s own “Python commands require a supported version of
+CPython” – an error naming neither the interpreter nor the bridge,
+which reached the [M2P] parity rows as “solver missing from
+output”. Emptiness is therefore tested on char(), never on the
+string property.</p>
+<p>So the interpreter is asserted the way sys.path is asserted in
+assertPythonReady: probe it, and when it cannot serve, bind one
+that can. LINE_PYTHON pins an executable and is tried first.
+pyenv PERSISTS its choice across MATLAB sessions, so a switch is
+announced rather than made silently.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.candidateInterpreters">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">candidateInterpreters</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.candidateInterpreters" title="Link to this definition"></a></dt>
+<dd><p>CANDIDATEINTERPRETERS  Executables to try, newest first, when the
+pyenv default cannot serve. No MATLAB-release-to-CPython table is
+kept: a version this release refuses simply fails its probe in
+bindSupportedInterpreter and the next candidate is tried, so the
+list stays correct as both sides move.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.canonicalSolverName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">canonicalSolverName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.canonicalSolverName" title="Link to this definition"></a></dt>
+<dd><p>CANONICALSOLVERNAME  Short alias class -&gt; canonical Solver* name.
+<cite>class(FLD(model))</cite> is ‘FLD’, not ‘SolverFluid’: the short classes
+SUBCLASS the canonical ones, so anything keyed on class() must
+canonicalize first or a perfectly valid solver reads as unported.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.interpreterUsable">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">interpreterUsable</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.interpreterUsable" title="Link to this definition"></a></dt>
+<dd><p>INTERPRETERUSABLE  True when py.* commands actually execute.
+Loading is the only reliable test: pyenv reports the CONFIGURED
+executable, not whether MATLAB can bind it.</p>
+<p>THE PROBE MUST BE A PLAIN FUNCTION CALL, and <cite>py.sys.version_info</cite>
+is not one. <cite>sys.version_info</cite> is a structseq TYPE, so MATLAB is
+free to read <cite>py.sys.version_info</cite> as a CONSTRUCTOR and call it,
+which raises <cite>TypeError: cannot create ‘sys.version_info’
+instances</cite> against a perfectly healthy interpreter. Which reading
+MATLAB takes is not stable across a session: measured 2026-09-08,
+every probe below answered before <cite>dispatch_closed</cite> ran and only
+this one failed after it, with <cite>py.str</cite>, <cite>py.list</cite> and
+<cite>importlib.import_module</cite> all still fine.</p>
+<p>The cost of getting it wrong is the whole rest of the session:
+bindSupportedInterpreter reports “cannot run py.* commands”, and
+MATLAB cannot swap a loaded interpreter, so every later row sees
+the same refusal. That is what skipped all 174 [M2P] parity rows
+of run 20260908_104240 from <cite>dispatch_closed</cite> onwards, against an
+interpreter that was answering the whole time.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.lnLayerSolverName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">lnLayerSolverName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solver</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.lnLayerSolverName" title="Link to this definition"></a></dt>
+<dd><p>NAME = LNLAYERSOLVERNAME(SOLVER)
+Class of the layer solver a MATLAB SolverLN was built with, or ‘’
+when it kept the default. Under lang=’python’ no layer is
+constructed, so the factory is probed on a throwaway network
+rather than read off self.solvers – the same resolution
+CPPLINE.lnLayerSolver performs for –layer-solver. The layer
+solver is what the fixed point is a fixed point OF, so leaving it
+unnamed hands the native side a different question to answer.
+CANONICALIZE: class(MVA(model)) is ‘MVA’, not ‘SolverMVA’, because
+the short solver classes SUBCLASS the canonical ones. Both spellings
+happen to resolve today (line_solver exports the short aliases too),
+so this is fragility rather than a live fault – but every other
+consumer of a solver name on this bridge goes through
+canonicalSolverName, and one that does not is the shape that made
+PYLINE.Solver refuse a valid FLD as “not supported yet”.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.loggerFlag">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">loggerFlag</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.loggerFlag" title="Link to this definition"></a></dt>
+<dd><p>TF = LOGGERFLAG(V)
+One Logger column flag as a scalar logical. MATLAB stores it as
+the char ‘true’/’false’ and the native node wants a bool; a
+logical() cast on the char is BOTH the wrong type and the wrong
+value, since every character is nonzero.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.nativeOptionsClass">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">nativeOptionsClass</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">canon</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.nativeOptionsClass" title="Link to this definition"></a></dt>
+<dd><p>NATIVEOPTIONSCLASS  Canonical solver name -&gt; native options class.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.parseSolverOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">parseSolverOptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em>, <em class="sig-param"><span class="pre">solverName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.parseSolverOptions" title="Link to this definition"></a></dt>
+<dd><p>PARSESOLVEROPTIONS  MATLAB options struct -&gt; native solver kwargs.
+The native SolverXOptions constructors have per-solver parameter
+lists, so build a candidate native-name-&gt;value map and forward
+only the keys the target options class accepts.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.pyUnsupported">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">pyUnsupported</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solverName</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">reason</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.pyUnsupported" title="Link to this definition"></a></dt>
+<dd><p>PYUNSUPPORTED(SOLVERNAME, METHOD, REASON)
+Refuse a getter this bridge cannot serve, naming the getter and
+the reason, exactly as CPPLINE.cppUnsupported does for lang=’cpp’.
+A getter that is not bridged must say so: the delegation in
+runAnalyzerPreamble sets the AVERAGE results only, so a transient
+getter that fell through found no self.result.Tran and died on a
+dot-index rather than on a statement about the port.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="pybridge.Solvers.verboseFlag">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">verboseFlag</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#pybridge.Solvers.verboseFlag" title="Link to this definition"></a></dt>
+<dd><p>VERBOSEFLAG  options.verbose (VerboseLevel or logical) -&gt; logical.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="io.%2Blinemodel.%2Bnode.html" class="btn btn-neutral float-left" title="io.+linemodel.+node" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="gen.html" class="btn btn-neutral float-right" title="gen" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

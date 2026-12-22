@@ -1,0 +1,7 @@
+api.dpfqn
+=========
+
+.. mat:automodule:: api.dpfqn
+   :members:
+   :undoc-members:
+   :show-inheritance:

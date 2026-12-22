@@ -1,0 +1,10 @@
+<map id="line::lqn::srvn_detail::Call" name="line::lqn::srvn_detail::Call">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,304,160,344"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="39,95,126,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="82,134,76,191,77,253,82,304,77,304,72,253,71,191,76,134"/>
+<area shape="rect" id="Node000004" href="$structline_1_1lqn_1_1srvn__detail_1_1Val.html" title="A number as written: its source spelling and its value." alt="" coords="123,199,306,225"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="110,126,201,197,198,201,107,131"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="13,5,152,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="85,59,85,94,80,94,80,59"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="191,236,107,306,104,302,188,232"/>
+</map>

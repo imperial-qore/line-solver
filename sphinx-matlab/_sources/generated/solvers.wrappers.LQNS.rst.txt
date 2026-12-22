@@ -1,0 +1,7 @@
+solvers.wrappers.LQNS
+=====================
+
+.. mat:automodule:: solvers.wrappers.LQNS
+   :members:
+   :undoc-members:
+   :show-inheritance:

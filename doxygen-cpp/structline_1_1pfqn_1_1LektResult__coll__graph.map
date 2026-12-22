@@ -1,0 +1,9 @@
+<map id="line::pfqn::LektResult&lt; T &gt;" name="line::pfqn::LektResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_lekt, mirroring [Gn, lGn, route]." alt="" coords="5,211,204,236"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="51,95,89,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="76,133,90,186,101,209,96,212,85,188,71,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="113,95,200,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="148,134,113,211,108,209,143,131"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="87,5,226,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="159,59,159,94,154,94,154,59"/>
+</map>

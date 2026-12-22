@@ -1,0 +1,14 @@
+<map id="line::ag::AgOptions" name="line::ag::AgOptions">
+<area shape="rect" id="Node000001" title=" " alt="" coords="151,345,296,371"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="205,116,292,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="271,152,278,164,292,208,298,245,295,281,278,323,266,337,252,347,249,343,263,333,273,320,290,280,293,245,287,209,273,166,267,154"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="59,231,246,256"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="224,152,208,167,181,201,162,232,157,229,177,198,204,164,220,148"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="179,5,318,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="251,59,251,116,246,116,246,59"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="170,266,218,344,214,346,165,269"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,116,135,141"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="68,155,69,171,74,187,96,212,124,228,121,233,93,216,69,189,64,172,63,155"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="51,13,89,38"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="73,52,73,116,67,116,67,52"/>
+</map>

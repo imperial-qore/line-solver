@@ -1,0 +1,21 @@
+<map id="line::api::fjtokdetail::Net" name="line::api::fjtokdetail::Net">
+<area shape="rect" id="Node000001" title=" " alt="" coords="102,584,282,609"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="75,239,261,265"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="172,278,194,584,189,584,167,279"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="71,155,70,182,78,207,96,225,120,237,118,242,93,229,74,209,65,182,66,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="234,116,363,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="222,140,198,151,178,167,169,184,166,204,168,239,163,239,160,203,164,182,174,164,195,146,220,135"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="211,473,387,513"/>
+<area shape="poly" id="edge10_Node000007_Node000005" title=" " alt="" coords="300,155,297,339,301,473,295,473,292,339,295,155"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="369,232,527,272"/>
+<area shape="poly" id="edge9_Node000009_Node000005" title=" " alt="" coords="325,148,426,230,423,234,322,152"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="279,13,318,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="301,52,301,116,296,116,296,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="271,525,206,586,202,582,267,521"/>
+<area shape="rect" id="Node000008" href="$structline_1_1api_1_1fjtokdetail_1_1Mode.html" title=" " alt="" coords="371,363,520,403"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="410,413,326,475,323,471,407,409"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="453,286,453,339,451,363,446,362,448,339,448,286"/>
+</map>

@@ -1,0 +1,17 @@
+<map id="line::lal::ClockRoute" name="line::lal::ClockRoute">
+<area shape="rect" id="Node000001" title="One routed completion mark of a PH service clock." alt="" coords="85,328,237,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="39,232,126,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,266,154,326,150,330,99,270"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,121,144,161"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="80,175,84,232,79,232,75,175"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="159,232,337,257"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="230,269,174,330,170,326,226,266"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="169,121,327,161"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="251,175,251,232,245,232,245,175"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="175,5,321,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="251,45,251,121,245,121,245,45"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="351,129,481,154"/>
+<area shape="poly" id="edge6_Node000004_Node000009" title=" " alt="" coords="392,165,324,210,276,234,274,230,321,206,389,160"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="397,5,435,31"/>
+<area shape="poly" id="edge7_Node000009_Node000010" title=" " alt="" coords="419,44,419,129,413,129,413,44"/>
+</map>

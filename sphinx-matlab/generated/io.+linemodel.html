@@ -1,0 +1,729 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>io.+linemodel &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="io.+linemodel.+dist" href="io.%2Blinemodel.%2Bdist.html" />
+    <link rel="prev" title="io.+jlinebridge" href="io.%2Bjlinebridge.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">io.+linemodel</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/io.+linemodel.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="io.%2Bjlinebridge.html" class="btn btn-neutral float-left" title="io.+jlinebridge" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.%2Bdist.html" class="btn btn-neutral float-right" title="io.+linemodel.+dist" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="io-linemodel">
+<h1>io.+linemodel<a class="headerlink" href="#io-linemodel" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-io.+linemodel">
+<dt class="sig sig-object mat" id="linemodel.str_to_sched_id">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">str_to_sched_id</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">str</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.str_to_sched_id" title="Link to this definition"></a></dt>
+<dd><p>Map a wire scheduling enum name to a SchedStrategy numeric ID.</p>
+<p>SchedStrategy.fromText case-folds and resolves the FCFSPRIO/HOL, LAS/FB and
+SET/SETF aliases, and errors on an unknown name. Do not reintroduce a
+hand-rolled whitelist here: the previous one covered 23 of 40 strategies,
+silently degraded the rest to FCFS, and lacked the PAS/OI cases that
+linemodel_save itself emits.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.str_to_repl_id">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">str_to_repl_id</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">str</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.str_to_repl_id" title="Link to this definition"></a></dt>
+<dd><p>Map replacement strategy string to ReplacementStrategy numeric ID.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.servers_from_json">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">servers_from_json</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">v</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.servers_from_json" title="Link to this definition"></a></dt>
+<dd><p>Decode a server count. Inf crosses the wire as the string “Infinity” (the form
+Place numServers already used); a numeric value is taken verbatim.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.repl_to_str">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">repl_to_str</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.repl_to_str" title="Link to this definition"></a></dt>
+<dd><p>Map ReplacementStrategy numeric ID to the wire enum name.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.mat2json">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">mat2json</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.mat2json" title="Link to this definition"></a></dt>
+<dd><p>C = MAT2JSON(M)
+Cell of row cells, so jsonencode writes a 2-D ARRAY at every size. A bare
+numeric matrix collapses to a scalar at 1x1 and to a flat array at 1xn, and
+the readers on the other side of the interchange (line-cli, the Python
+loader) require nested arrays: a one-phase APH written as “T”: -1 aborts the
+C++ reader with ‘type must be array, but is number’.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.json2matcellseq">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">json2matcellseq</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">raw</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.json2matcellseq" title="Link to this definition"></a></dt>
+<dd><p>SEGS = JSON2MATCELLSEQ(RAW)
+A JSON array of matrices decodes either as a cell of rows or, when every
+segment has the same shape, as one numeric array with the segment on the first
+dimension. Normalise both to a 1-by-n cell of matrices.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.json2matcell">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">json2matcell</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.json2matcell" title="Link to this definition"></a></dt>
+<dd><p>Convert a JSON array of 2D matrices (which jsondecode returns as a cell
+array of matrices, or collapses into a 3D numeric array when all matrices
+have equal size) into a cell array of 2D matrices.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.json2mat">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">json2mat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.json2mat" title="Link to this definition"></a></dt>
+<dd><p>Convert a JSON 2D array to a numeric matrix. jsondecode returns a numeric
+matrix for a rectangular array of numbers, but a cell array of row vectors
+when the rows differ in length or when the array was written through a cell
+wrapper.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.json2markcellseq">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">json2markcellseq</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">raw</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.json2markcellseq" title="Link to this definition"></a></dt>
+<dd><p>MARKS = JSON2MARKCELLSEQ(RAW)
+The MARK-MAJOR nesting of a marked schedule: an array over MARKS of an array
+over SEGMENTS. Each mark’s inner array goes through json2matcellseq, so the
+collapsed layouts jsondecode produces for equally-shaped segments are handled
+there once rather than twice. Returns a 1-by-K cell of 1-by-n cells.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.fluiddep_table_to_handle">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">fluiddep_table_to_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">levels</span></em>, <em class="sig-param"><span class="pre">values</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.fluiddep_table_to_handle" title="Link to this definition"></a></dt>
+<dd><p>H = FLUIDDEP_TABLE_TO_HANDLE(LEVELS, VALUES)
+The level-dependent multiplier written by FLUIDDEP_TABLE: the piecewise-linear
+interpolant of (LEVELS, VALUES), held constant beyond the last level.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.fluiddep_table">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">fluiddep_table</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">h</span></em>, <em class="sig-param"><span class="pre">L</span></em>, <em class="sig-param"><span class="pre">npts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.fluiddep_table" title="Link to this definition"></a></dt>
+<dd><p>TAB = FLUIDDEP_TABLE(H, L, NPTS)
+Tabulate a level-dependent firing multiplier h(level) for model.json, which
+cannot carry a function handle: NPTS equally spaced levels on [0, L] and the
+multiplier at each. The reader interpolates linearly and holds the last value
+beyond L (FLUIDDEP_TABLE_TO_HANDLE), so the round trip is exact for a
+piecewise-linear h with knots on the grid and an approximation otherwise.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.json2markbatchcellseq">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">json2markbatchcellseq</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">raw</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.json2markbatchcellseq" title="Link to this definition"></a></dt>
+<dd><p>BLOCKS = JSON2MARKBATCHCELLSEQ(RAW)
+The MARK-MAJOR, then BATCH, then SEGMENT nesting of a batch marked schedule.
+Only the OUTER mark level is peeled here: what remains under one mark is an
+array over BATCH SIZES of an array over SEGMENTS, which is structurally the
+same shape json2markcellseq already reads, so the four collapsed layouts
+jsondecode can produce are handled there once rather than twice.
+Returns a 1-by-K cell of 1-by-B cells of 1-by-n cells.</p>
+<p>reshape, never squeeze, to peel the mark: with one batch size or one segment
+squeeze would drop that axis too and the blocks would come back a level short.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.firingdep_table_eval">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">firingdep_table_eval</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">M</span></em>, <em class="sig-param"><span class="pre">slotIdx</span></em>, <em class="sig-param"><span class="pre">map</span></em>, <em class="sig-param"><span class="pre">cutoffs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.firingdep_table_eval" title="Link to this definition"></a></dt>
+<dd><p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.firingdep_table_to_handle">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">firingdep_table_to_handle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">frm</span></em>, <em class="sig-param"><span class="pre">node_map</span></em>, <em class="sig-param"><span class="pre">class_map</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.firingdep_table_to_handle" title="Link to this definition"></a></dt>
+<dd><p>Rebuild the firing-rate dependence handle g(M) from the materialized lattice
+written by FIRINGMOD_SCALING_TABLE (linemodel_save). M is the node-indexed
+marking matrix; the tabulated (input place,class) slots are read off, clamped to the
+cutoffs, and the tabulated multiplier is looked up (default 1 outside range).</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.cellify_string_array">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">cellify_string_array</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.cellify_string_array" title="Link to this definition"></a></dt>
+<dd><p>Convert a JSON string array (which may be decoded as a char, cell, or
+struct array) into a cell array of character vectors.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.firingdep_scaling_table">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">firingdep_scaling_table</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">g</span></em>, <em class="sig-param"><span class="pre">slotIdx</span></em>, <em class="sig-param"><span class="pre">caps</span></em>, <em class="sig-param"><span class="pre">nnodes</span></em>, <em class="sig-param"><span class="pre">nclasses</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.firingdep_scaling_table" title="Link to this definition"></a></dt>
+<dd><p>Materialize the firing-rate dependence handle g(M) over the box lattice of the
+(input place,class) slots, 0 &lt;= count(s) &lt;= caps(s). M is the full
+node-indexed marking matrix (nnodes x nclasses); only the tabulated slots vary,
+all other entries are held at 0. Keyed by the comma-joined 0-based slot counts,
+matching the JAR/Python readers. g returns a positive scalar multiplier.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.cd_state_key">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">cd_state_key</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.cd_state_key" title="Link to this definition"></a></dt>
+<dd><p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="linemodel.cell2mat_or_vec">
+<span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">cell2mat_or_vec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.cell2mat_or_vec" title="Link to this definition"></a></dt>
+<dd><p>jsondecode yields a numeric column for a homogeneous array but a cell when the
+writer emitted num2cell; normalize both to a row vector.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">NodeCodec</span></span><a class="headerlink" href="#linemodel.NodeCodec" title="Link to this definition"></a></dt>
+<dd><p>NODECODEC  The model.json codec of every node type, as a registry.</p>
+<p>One codec class per node type lives in +linemodel/+node and carries both
+directions of everything specific to that type, so adding a node type to
+the interchange is one new file there. A codec subclasses
+linemodel.NodeCodecBase and defines:</p>
+<blockquote>
+<div><p>classes(), types()       MATLAB classes it writes, wire types it reads
+create(model, nd, name)  the node, from its JSON object</p>
+</div></blockquote>
+<p>and overrides, when the type has fields of its own, any of</p>
+<blockquote>
+<div><p>encode(node, nj, ctx)    -&gt; nj   (linemodel_save, per node)
+link(node, nd, ctx)              (linemodel_load, after all nodes exist)
+configure(node, nd, ctx)         (linemodel_load, after classes/services)
+finish(node, nd, ctx)            (linemodel_load, after impatience)</p>
+</div></blockquote>
+<p>Fields every node or station shares (scheduling, servers, buffer,
+service, dependence, state, …) stay in linemodel_save/linemodel_load.</p>
+<p>A node of a class without its own codec is written by the codec of its
+nearest registered superclass (DelayStation as a Delay, QueueingStation as
+a Queue), and one with none at all is refused by name.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.configure">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">configure</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">nd</span></em>, <em class="sig-param"><span class="pre">ctx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.configure" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.create">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">create</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">nd</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">ntype</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.create" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">nj</span></em>, <em class="sig-param"><span class="pre">ctx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.encode" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.finish">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">finish</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">nd</span></em>, <em class="sig-param"><span class="pre">ctx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.finish" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.forNode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">forNode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.forNode" title="Link to this definition"></a></dt>
+<dd><p>CODEC = FORNODE(NODE) codec class of NODE’s class, else of its
+nearest registered superclass.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.link">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">link</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">nd</span></em>, <em class="sig-param"><span class="pre">ctx</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.link" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.registry">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">registry</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.registry" title="Link to this definition"></a></dt>
+<dd><p>[BYCLASS, BYTYPE] = REGISTRY() class -&gt; codec and wire type -&gt;
+codec, built once from the classes of +linemodel/+node.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodec.typeOf">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">typeOf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodec.typeOf" title="Link to this definition"></a></dt>
+<dd><p>S = TYPEOF(NODE) the wire type NODE is written as.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.DistCodec">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">DistCodec</span></span><a class="headerlink" href="#linemodel.DistCodec" title="Link to this definition"></a></dt>
+<dd><p>DISTCODEC  The model.json codec of every distribution, as a registry.</p>
+<p>One codec class per distribution family lives in +linemodel/+dist and
+carries BOTH directions, so adding a distribution to the interchange is
+one new file there (or one row of +dist/ScalarCodec.m for a family that is a
+plain list of scalar parameters), with no edit to linemodel_save or
+linemodel_load. Each codec class defines four static methods:</p>
+<blockquote>
+<div><p>classes()   MATLAB class names it writes (builtin(‘class’, dist))
+types()     wire “type” values it reads
+encode(dist, cn)  -&gt; dictionary for the JSON writer
+decode(d)         -&gt; Distribution, or [] when the document does not</p>
+<blockquote>
+<div><p>carry this codec’s representation</p>
+</div></blockquote>
+</div></blockquote>
+<p>The registry is built once by scanning the package, and refuses a class
+or a type claimed by two codecs.</p>
+<p>DECODE ORDER is part of the format and is the one linemodel_load always
+had: the codec named by d.type first, then the type-independent
+representations (REPRESENTATIONS: ph, map, mph, mmap, in that order), then
+a ‘fit’ specification, then a mean/SCV fallback for a type this reader
+does not know.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.REPRESENTATIONS">
+<span class="sig-name descname"><span class="pre">REPRESENTATIONS</span></span><a class="headerlink" href="#linemodel.DistCodec.REPRESENTATIONS" title="Link to this definition"></a></dt>
+<dd><p>field of the document -&gt; codec reading it whatever its type</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.cyclic">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">cyclic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.DistCodec.cyclic" title="Link to this definition"></a></dt>
+<dd><p>Absent ‘cyclic’ means cyclic, matching the schedule constructors.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.decode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">decode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.DistCodec.decode" title="Link to this definition"></a></dt>
+<dd><p>DIST = DECODE(D) the Distribution a decoded JSON struct describes.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">dist</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.DistCodec.encode" title="Link to this definition"></a></dt>
+<dd><p>D = ENCODE(DIST) the dictionary written for DIST ([] for none).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.hasParams">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">hasParams</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.DistCodec.hasParams" title="Link to this definition"></a></dt>
+<dd><p>TF = HASPARAMS(D) true when D carries a non-empty “params” object,
+the precondition of every parameter-list representation.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.DistCodec.registry">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">registry</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.DistCodec.registry" title="Link to this definition"></a></dt>
+<dd><p>[BYCLASS, BYTYPE] = REGISTRY() class name -&gt; codec and wire type
+-&gt; codec, built once from the classes of +linemodel/+dist.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="linemodel.NodeCodecBase">
+<em class="property"><span class="pre">class</span> </em><span class="sig-prename descclassname"><span class="pre">linemodel.</span></span><span class="sig-name descname"><span class="pre">NodeCodecBase</span></span><a class="headerlink" href="#linemodel.NodeCodecBase" title="Link to this definition"></a></dt>
+<dd><p>NODECODECBASE  Defaults of a node codec (see linemodel.NodeCodec): a node
+type with nothing beyond the fields every node shares overrides only
+classes(), types() and create().</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodecBase.configure">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">configure</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodecBase.configure" title="Link to this definition"></a></dt>
+<dd><p>CONFIGURE(NODE, ND, CTX) restore the node type’s own fields, after
+classes and service processes. CTX.node_map, .class_map, .model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodecBase.encode">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">encode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">nj</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodecBase.encode" title="Link to this definition"></a></dt>
+<dd><p>NJ = ENCODE(NODE, NJ, CTX) add the node type’s own fields to NJ.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodecBase.finish">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">finish</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodecBase.finish" title="Link to this definition"></a></dt>
+<dd><p>FINISH(NODE, ND, CTX) restore what needs every node’s
+configuration first (a Transition’s modes). Same CTX.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="linemodel.NodeCodecBase.link">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">link</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em>, <em class="sig-param"><span class="pre">~</span></em><span class="sig-paren">)</span><a class="headerlink" href="#linemodel.NodeCodecBase.link" title="Link to this definition"></a></dt>
+<dd><p>LINK(NODE, ND, CTX) restore node-to-node references, after every
+node exists and before any class does. CTX.node_map, CTX.model.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="io.%2Bjlinebridge.html" class="btn btn-neutral float-left" title="io.+jlinebridge" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="io.%2Blinemodel.%2Bdist.html" class="btn btn-neutral float-right" title="io.+linemodel.+dist" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

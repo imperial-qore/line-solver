@@ -1,0 +1,5 @@
+<map id="line::qsys::MginfResult&lt; T &gt;" name="line::qsys::MginfResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mginf, mirroring MATLAB&#39;s [L,Lq,W,Wq,p0,pk]." alt="" coords="5,201,213,227"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="90,5,129,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="112,44,112,201,107,201,107,44"/>
+</map>

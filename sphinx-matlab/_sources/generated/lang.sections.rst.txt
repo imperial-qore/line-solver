@@ -1,0 +1,7 @@
+lang.sections
+=============
+
+.. mat:automodule:: lang.sections
+   :members:
+   :undoc-members:
+   :show-inheritance:

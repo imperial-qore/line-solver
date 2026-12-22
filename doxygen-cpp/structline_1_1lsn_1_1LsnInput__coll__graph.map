@@ -1,0 +1,19 @@
+<map id="line::lsn::LsnInput&lt; T &gt;" name="line::lsn::LsnInput&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The plain&#45;data fields of a layered software network read by the algorithm." alt="" coords="891,122,1065,147"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="521,15,695,55"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="710,45,788,60,867,81,915,100,954,119,952,124,912,105,866,87,786,65,709,51"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,57,44,82"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="56,55,67,52,179,32,268,25,471,28,520,29,520,34,471,33,268,30,180,37,69,57,58,60"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,115,291,141"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="58,76,182,113,181,118,57,81"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="284,109,314,101,392,86,470,71,540,52,541,57,471,76,393,91,315,107,285,114"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="495,98,721,123"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="305,127,471,124,510,121,510,126,471,129,305,132"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="533,169,683,194"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="271,143,315,156,429,172,533,178,533,184,429,178,314,161,269,148"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="533,222,683,247"/>
+<area shape="poly" id="edge10_Node000007_Node000004" title=" " alt="" coords="248,149,277,179,316,204,370,222,428,233,483,237,533,237,533,243,483,243,427,238,369,228,314,209,274,183,244,153"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="735,108,867,115,905,119,904,125,866,120,735,113"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="697,190,780,192,823,190,866,183,915,166,955,145,957,150,917,171,867,188,824,195,780,198,697,195"/>
+<area shape="poly" id="edge9_Node000001_Node000007" title=" " alt="" coords="696,241,780,239,824,232,866,220,896,205,923,185,964,146,967,150,927,189,899,209,868,225,825,237,781,244,696,246"/>
+</map>

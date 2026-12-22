@@ -1,0 +1,5 @@
+<map id="line::env::NodeFailure&lt; T &gt;" name="line::env::NodeFailure&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Environment.nodeFailures{k}: the declarative record of one node breakdown." alt="" coords="5,5,205,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1env_1_1NodeFailure.html" title=" " alt="" coords="24,101,187,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="108,45,108,101,103,101,103,45"/>
+</map>

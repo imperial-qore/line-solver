@@ -1,0 +1,7 @@
+solvers.wrappers.JMT
+====================
+
+.. mat:automodule:: solvers.wrappers.JMT
+   :members:
+   :undoc-members:
+   :show-inheritance:

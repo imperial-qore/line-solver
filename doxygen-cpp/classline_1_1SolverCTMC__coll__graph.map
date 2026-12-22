@@ -1,0 +1,50 @@
+<map id="line::SolverCTMC" name="line::SolverCTMC">
+<area shape="rect" id="Node000001" title="SolverCTMC: the average table plus the chain it was computed from." alt="" coords="1401,686,1535,711"/>
+<area shape="rect" id="Node000002" href="$classline_1_1NetworkSolver.html" title="The shared surface of every solver, Python&#39;s NetworkSolver." alt="" coords="1201,686,1352,711"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1365,696,1401,696,1401,701,1365,701"/>
+<area shape="rect" id="Node000003" href="$classline_1_1qn_1_1Network.html" title=" " alt="" coords="925,8,1069,48"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="1084,24,1135,36,1159,48,1179,65,1195,87,1209,116,1232,191,1250,282,1262,380,1275,567,1278,685,1273,686,1269,567,1256,381,1244,282,1227,192,1204,118,1191,90,1175,68,1156,52,1133,41,1083,29"/>
+<area shape="rect" id="Node000004" href="$classline_1_1qn_1_1Network.html" title="A queueing network under construction." alt="" coords="529,15,700,41"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="714,25,925,25,925,31,714,31"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="243,305,330,330"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="301,291,331,248,376,196,431,146,463,125,496,108,551,88,599,76,642,70,684,70,726,75,770,85,875,115,945,136,999,159,1046,191,1098,242,1142,300,1178,363,1208,430,1232,495,1263,611,1276,685,1271,686,1257,613,1227,497,1203,432,1174,366,1137,303,1094,246,1043,195,996,163,944,141,874,120,769,90,725,80,684,75,643,75,600,81,552,93,498,113,465,130,434,150,379,200,336,252,305,294"/>
+<area shape="rect" id="Node000007" href="$structline_1_1SolverOptions.html" title="The knobs a solver reads; a negative or empty field keeps the engine default." alt="" coords="925,875,1070,901"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="291,344,297,451,307,525,324,605,350,687,387,767,410,803,436,837,465,868,499,895,521,902,560,906,675,906,924,891,925,897,675,911,560,911,520,907,496,900,462,872,432,841,405,806,382,769,345,689,319,607,302,526,292,452,285,344"/>
+<area shape="rect" id="Node000014" href="$structline_1_1AvgTable.html" title="getAvgTable, one row per (station, class) that carries a metric." alt="" coords="941,257,1053,282"/>
+<area shape="poly" id="edge15_Node000014_Node000005" title=" " alt="" coords="343,300,403,287,454,279,497,275,572,274,607,271,644,265,685,254,731,235,742,224,755,214,788,204,815,202,875,213,931,232,976,254,973,259,929,237,874,219,814,208,789,209,757,218,746,228,733,240,686,259,645,271,608,277,572,279,498,281,454,284,405,292,344,306"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="521,305,708,330"/>
+<area shape="poly" id="edge13_Node000015_Node000005" title=" " alt="" coords="344,315,521,315,521,320,344,320"/>
+<area shape="rect" id="Node000025" href="$structline_1_1solvers_1_1LossnInfo.html" title="self.result.LossN." alt="" coords="912,686,1083,711"/>
+<area shape="poly" id="edge29_Node000025_Node000005" title=" " alt="" coords="301,342,328,399,370,472,428,548,462,582,499,611,531,628,560,635,617,635,645,634,674,637,703,647,734,667,744,683,746,699,748,714,758,726,783,739,812,745,841,746,871,742,927,727,970,709,972,714,928,732,872,748,842,751,811,750,782,744,754,730,743,716,741,700,739,685,730,671,701,652,673,642,645,639,617,640,560,640,529,633,496,616,458,586,424,551,366,475,323,401,296,344"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,297,144,337"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="158,315,243,315,243,320,158,320"/>
+<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="1027,865,1255,709,1258,714,1030,870"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="193,1146,380,1171"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="337,1139,412,1116,497,1095,555,1086,606,1085,693,1090,735,1090,777,1085,822,1072,873,1047,895,1032,915,1014,948,972,973,931,988,900,993,902,978,934,953,975,919,1017,899,1036,876,1052,824,1077,778,1090,735,1095,693,1095,606,1090,555,1091,498,1100,413,1121,339,1144"/>
+<area shape="rect" id="Node000023" href="$structline_1_1solvers_1_1FjMetrics.html" title=" " alt="" coords="913,1072,1082,1112"/>
+<area shape="poly" id="edge21_Node000023_Node000008" title=" " alt="" coords="394,1156,553,1151,732,1137,825,1124,912,1108,913,1113,826,1129,732,1143,554,1156,394,1161"/>
+<area shape="rect" id="Node000024" href="$structline_1_1solvers_1_1FjMetrics.html" title="self.result.FJ: one row per Fork/Join pair, one column per class." alt="" coords="511,1207,718,1233"/>
+<area shape="poly" id="edge24_Node000024_Node000008" title=" " alt="" coords="318,1177,358,1200,405,1217,458,1226,511,1227,511,1232,457,1231,403,1223,356,1204,315,1181"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="532,554,697,579"/>
+<area shape="poly" id="edge9_Node000007_Node000011" title=" " alt="" coords="712,580,734,597,744,611,748,624,748,651,747,677,750,690,758,704,784,729,812,741,842,751,876,770,940,825,986,873,983,877,937,829,873,774,840,756,810,746,781,733,754,707,746,692,742,677,743,651,743,625,739,613,730,601,708,585"/>
+<area shape="poly" id="edge14_Node000014_Node000011" title=" " alt="" coords="664,581,711,592,766,599,822,594,849,586,873,572,907,542,935,505,955,463,970,420,988,338,993,282,998,282,993,339,976,421,960,465,939,508,911,546,876,577,851,590,823,599,766,604,710,598,662,586"/>
+<area shape="poly" id="edge26_Node000025_Node000011" title=" " alt="" coords="711,583,734,597,743,610,746,623,749,635,758,646,779,654,819,664,920,683,919,689,818,669,777,659,754,650,744,637,741,624,739,612,730,601,708,587"/>
+<area shape="rect" id="Node000012" href="$classline_1_1Matrix.html" title=" " alt="" coords="529,946,700,971"/>
+<area shape="poly" id="edge10_Node000007_Node000012" title=" " alt="" coords="713,950,792,941,874,927,921,913,964,898,966,903,923,918,875,932,793,946,714,955"/>
+<area shape="poly" id="edge22_Node000023_Node000012" title=" " alt="" coords="659,974,757,1013,928,1069,926,1074,755,1019,657,979"/>
+<area shape="poly" id="edge27_Node000025_Node000012" title=" " alt="" coords="698,939,731,924,743,913,754,899,882,787,978,709,981,713,885,792,758,903,747,917,733,929,700,944"/>
+<area shape="poly" id="edge11_Node000002_Node000014" title=" " alt="" coords="1016,292,1269,684,1265,687,1012,295"/>
+<area shape="poly" id="edge12_Node000014_Node000015" title=" " alt="" coords="721,300,756,296,941,273,941,279,756,301,722,306"/>
+<area shape="poly" id="edge28_Node000025_Node000015" title=" " alt="" coords="722,324,819,335,856,342,876,350,913,388,942,433,963,482,979,533,995,624,999,686,993,686,989,625,973,534,958,484,937,436,909,391,873,354,854,347,818,340,722,329"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="527,123,702,163"/>
+<area shape="poly" id="edge16_Node000014_Node000016" title=" " alt="" coords="716,138,796,147,837,156,876,170,910,188,942,211,987,255,983,258,938,215,907,193,874,174,835,161,795,152,716,144"/>
+<area shape="rect" id="Node000017" href="$structline_1_1solvers_1_1CacheMetrics.html" title=" " alt="" coords="899,1249,1096,1289"/>
+<area shape="poly" id="edge17_Node000002_Node000017" title=" " alt="" coords="1019,1237,1056,1184,1094,1123,1155,1001,1207,879,1269,711,1274,713,1212,881,1160,1003,1098,1125,1060,1187,1024,1240"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="515,1306,714,1361"/>
+<area shape="poly" id="edge18_Node000017_Node000018" title=" " alt="" coords="727,1317,874,1295,913,1287,914,1292,875,1300,728,1323"/>
+<area shape="rect" id="Node000021" href="$structline_1_1solvers_1_1CacheMetrics.html" title="Every Cache node of the model, in node order; empty on a model with none." alt="" coords="497,1257,732,1282"/>
+<area shape="poly" id="edge19_Node000017_Node000021" title=" " alt="" coords="746,1267,899,1267,899,1272,746,1272"/>
+<area shape="poly" id="edge20_Node000002_Node000023" title=" " alt="" coords="1019,1059,1264,710,1269,713,1023,1062"/>
+<area shape="poly" id="edge23_Node000023_Node000024" title=" " alt="" coords="732,1224,803,1217,839,1209,874,1198,906,1180,935,1157,979,1110,982,1114,938,1160,909,1184,876,1202,841,1215,804,1223,732,1229"/>
+<area shape="poly" id="edge25_Node000002_Node000025" title=" " alt="" coords="1096,696,1201,696,1201,701,1096,701"/>
+</map>

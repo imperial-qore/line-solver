@@ -1,0 +1,48 @@
+<map id="include/line/api/mam/amap2_adjust_gamma.h" name="include/line/api/mam/amap2_adjust_gamma.h">
+<area shape="rect" id="Node000001" title="Nearest AMAP(2)&#45;feasible (M2, M3, GAMMA) (matlab/lib/m3a/m3a/amap2/amap2_adjust_gamma...." alt="" coords="653,5,840,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="211,504,282,529"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="653,31,517,37,360,49,214,68,155,80,112,96,70,115,37,135,25,146,16,160,10,178,8,200,8,364,13,394,28,421,49,443,76,461,139,489,198,505,197,510,137,494,74,466,46,447,23,424,8,396,3,364,3,200,5,177,11,158,21,143,34,130,68,110,110,91,154,75,213,62,359,43,516,32,653,26"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="91,431,154,456"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="653,33,481,47,382,59,284,76,196,98,124,126,96,142,76,160,63,179,59,200,59,283,64,322,76,358,109,418,104,420,71,361,58,323,53,284,53,200,58,177,72,156,93,138,122,121,194,93,283,71,381,54,480,42,653,28"/>
+<area shape="rect" id="Node000004" href="$amap2__fitall__gamma_8h.html" title="All AMAP(2) representations matching three moments and the autocorrelation decay rate (matlab/lib/m3a..." alt="" coords="436,93,593,133"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="697,48,579,91,577,86,695,43"/>
+<area shape="rect" id="Node000015" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="648,431,792,456"/>
+<area shape="poly" id="edge33_Node000001_Node000015" title=" " alt="" coords="841,34,918,51,958,64,995,82,1028,103,1054,130,1071,162,1077,200,1077,284,1070,324,1049,358,1019,384,981,405,938,420,893,431,806,442,806,437,892,426,936,415,979,400,1016,380,1045,354,1065,322,1072,283,1072,200,1066,164,1050,133,1024,108,992,86,956,69,917,56,840,39"/>
+<area shape="rect" id="Node000020" href="$error_8h.html" title="The exception types the port throws." alt="" coords="431,431,548,456"/>
+<area shape="poly" id="edge34_Node000001_Node000020" title=" " alt="" coords="737,47,506,421,501,418,733,44"/>
+<area shape="rect" id="Node000031" href="$map__fit__detail_8h.html" title="Scalar helpers shared by the MAP/PH moment&#45;matching headers." alt="" coords="755,343,917,383"/>
+<area shape="poly" id="edge32_Node000001_Node000031" title=" " alt="" coords="755,45,768,93,830,328,825,330,763,94,750,47"/>
+<area shape="rect" id="Node000032" href="$aph2__adjust_8h.html" title="Nearest APH(2)&#45;feasible values of the second and third moments (matlab/lib/m3a/m3a/aph2/aph2_adjust...." alt="" coords="835,269,1037,295"/>
+<area shape="poly" id="edge28_Node000001_Node000032" title=" " alt="" coords="771,44,818,92,881,181,926,256,921,259,877,184,814,95,767,48"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="436,123,360,137,277,164,237,183,200,207,167,236,141,271,126,307,119,347,119,385,121,417,116,417,113,385,114,347,121,306,136,268,164,232,197,203,235,178,275,159,359,132,435,118"/>
+<area shape="rect" id="Node000005" href="$amap2__assemble_8h.html" title="Assemble an AMAP(2) in one of the two canonical forms (matlab/lib/m3a/m3a/amap2/amap2_assemble...." alt="" coords="320,181,477,221"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="491,136,437,175,434,171,487,131"/>
+<area shape="rect" id="Node000006" href="$map__moment_8h.html" title="Markovian arrival process descriptors: stationary vectors, rate, moments, autocorrelation and the ind..." alt="" coords="151,269,366,295"/>
+<area shape="poly" id="edge25_Node000004_Node000006" title=" " alt="" coords="437,128,371,147,338,163,310,183,295,200,283,219,267,257,262,255,278,216,291,196,306,179,336,159,369,143,435,122"/>
+<area shape="poly" id="edge26_Node000004_Node000015" title=" " alt="" coords="529,132,708,417,703,420,524,135"/>
+<area shape="poly" id="edge27_Node000004_Node000020" title=" " alt="" coords="516,134,494,417,489,417,511,133"/>
+<area shape="poly" id="edge21_Node000004_Node000031" title=" " alt="" coords="571,131,618,152,666,179,697,206,736,246,812,330,808,333,732,250,693,210,662,184,616,156,569,136"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="366,224,293,265,290,260,364,219"/>
+<area shape="poly" id="edge18_Node000005_Node000015" title=" " alt="" coords="425,219,695,420,692,424,422,224"/>
+<area shape="poly" id="edge19_Node000005_Node000020" title=" " alt="" coords="408,221,483,417,478,419,403,222"/>
+<area shape="rect" id="Node000023" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="296,350,427,375"/>
+<area shape="poly" id="edge20_Node000005_Node000023" title=" " alt="" coords="397,222,380,295,370,337,365,336,375,294,392,221"/>
+<area shape="poly" id="edge7_Node000006_Node000002" title=" " alt="" coords="261,295,251,490,245,490,255,295"/>
+<area shape="poly" id="edge8_Node000006_Node000003" title=" " alt="" coords="244,297,218,318,191,344,161,383,138,420,134,417,157,380,187,341,215,314,241,293"/>
+<area shape="poly" id="edge9_Node000006_Node000015" title=" " alt="" coords="295,292,440,340,677,423,675,429,438,345,293,297"/>
+<area shape="poly" id="edge11_Node000006_Node000020" title=" " alt="" coords="261,295,265,337,272,360,286,381,315,403,348,419,383,430,418,436,417,441,382,435,346,424,312,408,282,384,268,363,260,338,256,295"/>
+<area shape="poly" id="edge13_Node000006_Node000023" title=" " alt="" coords="275,293,337,339,333,343,272,297"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="745,504,807,529"/>
+<area shape="poly" id="edge10_Node000015_Node000011" title=" " alt="" coords="731,455,761,492,756,495,727,458"/>
+<area shape="poly" id="edge12_Node000020_Node000002" title=" " alt="" coords="451,459,296,504,294,499,450,453"/>
+<area shape="poly" id="edge14_Node000023_Node000002" title=" " alt="" coords="355,377,266,495,261,492,351,374"/>
+<area shape="poly" id="edge15_Node000023_Node000003" title=" " alt="" coords="327,378,168,430,166,425,326,373"/>
+<area shape="poly" id="edge16_Node000023_Node000015" title=" " alt="" coords="414,373,655,425,654,430,413,378"/>
+<area shape="poly" id="edge17_Node000023_Node000020" title=" " alt="" coords="382,373,460,421,457,426,379,378"/>
+<area shape="poly" id="edge23_Node000031_Node000015" title=" " alt="" coords="809,385,750,425,747,421,806,381"/>
+<area shape="poly" id="edge22_Node000031_Node000011" title=" " alt="" coords="833,384,806,457,790,493,786,490,802,455,828,382"/>
+<area shape="poly" id="edge24_Node000031_Node000020" title=" " alt="" coords="756,385,554,430,553,425,755,380"/>
+<area shape="poly" id="edge30_Node000032_Node000015" title=" " alt="" coords="949,293,964,312,977,335,983,360,982,373,975,384,949,403,907,417,807,436,806,431,906,412,946,398,971,381,977,371,978,360,972,337,959,315,945,297"/>
+<area shape="poly" id="edge31_Node000032_Node000020" title=" " alt="" coords="942,295,947,338,944,363,931,385,884,397,787,411,562,437,562,432,786,406,883,392,928,381,939,361,942,338,937,295"/>
+<area shape="poly" id="edge29_Node000032_Node000031" title=" " alt="" coords="923,297,873,336,869,332,920,293"/>
+</map>

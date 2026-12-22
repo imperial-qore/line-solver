@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - MVA Solver Documentation" />
+	<meta name="keywords" content="LINE solver, MVA, Mean Value Analysis" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>MVA Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>MVA (Mean Value Analysis)</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The MVA solver implements exact and approximate mean value analysis for open, closed and mixed queueing networks. The default dispatch selects a route from the model structure, including single queues, load dependence, blocking, priorities, polling and caches. Each named approximation has its own model restrictions.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>MVA methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Let <code>mvaDispatch</code> pick the route: exact MVA on a product-form model, AMVA otherwise, plus the single-queue, load-dependent, BAS, OI/PAS, SJN, polling and cache-in-QN routes on the shapes that own them.</td><td>-</td></tr>
+	<tr><th scope="row"><code>mva</code></th><td>Exact mean value analysis, the Reiser-Lavenberg recursion over the population lattice.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a>, <a class="ref-link" href="bibliography.html#ref-AfBaBr84">[17]</a></td></tr>
+	<tr><th scope="row"><code>exact</code></th><td>The same exact recursion asked for by name; refused where no product-form solution exists.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a></td></tr>
+	<tr><th scope="row"><code>amva</code></th><td>Approximate MVA: the default AMVA fixed point over the arrival-instant queue lengths.</td><td>-</td></tr>
+	<tr><th scope="row"><code>sum</code></th><td>Summation method: closed models via <code>sum_closed</code>, open and mixed via the closing method <code>sum_closing</code>.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>esum</code></th><td>Extended summation: the same analyzer plus the SCV corrections at FCFS and SIRO stations.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>bs</code>, <code>amva.bs</code></th><td>Bard-Schweitzer proportional estimate of the arrival-instant queue length.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>lin</code>, <code>amva.lin</code></th><td>Chandy-Neuse Linearizer: Bard-Schweitzer plus the per-class Delta correction refreshed over three passes.</td><td><a class="ref-link" href="bibliography.html#ref-ChaN82">[30]</a></td></tr>
+	<tr><th scope="row"><code>gflin</code></th><td>Generalized fixed-point Linearizer, one uniform scaling exponent for all classes.</td><td>-</td></tr>
+	<tr><th scope="row"><code>egflin</code></th><td>Extended generalized fixed-point Linearizer, a per-class scaling exponent; the AMVA default on single-server models.</td><td>-</td></tr>
+	<tr><th scope="row"><code>dmlin</code>, <code>amva.dmlin</code></th><td>De Souza e Silva-Muntz Improved Linearizer: the aggregate rewriting of Linearizer, same answer at lower cost.</td><td><a class="ref-link" href="bibliography.html#ref-SilvaM90">[44]</a></td></tr>
+	<tr><th scope="row"><code>qd</code>, <code>amva.qd</code></th><td>Queue-dependent AMVA: the arrival-instant estimate conditioned on the queue length of the station itself.</td><td><a class="ref-link" href="bibliography.html#ref-CasPW15">[26]</a></td></tr>
+	<tr><th scope="row"><code>qdlin</code>, <code>amva.qdlin</code></th><td>Queue-dependent Linearizer, the QD correction inside the Linearizer fixed point.</td><td>-</td></tr>
+	<tr><th scope="row"><code>aql</code>, <code>amva.aql</code></th><td>Aggregate Queue Length: carries R+1 population points and removes the Schweitzer proportionality error. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-ZahES88">[124]</a></td></tr>
+	<tr><th scope="row"><code>qsa</code>, <code>amva.qsa</code></th><td>Queue-shift approximation correcting the arrival-instant queue lengths. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-SchSB98">[109]</a></td></tr>
+	<tr><th scope="row"><code>tay</code>, <code>amva.tay</code></th><td>Tay arrival-instant approximation: throughput elasticities in place of the population shift. Single-server models only.</td><td><a class="ref-link" href="bibliography.html#ref-TaySur85">[116]</a></td></tr>
+	<tr><th scope="row"><code>scat</code>, <code>amva.scat</code></th><td>Neuse-Chandy SCAT, i.e. the generalized Linearizer at alpha = 1 with a single Delta refresh pass.</td><td><a class="ref-link" href="bibliography.html#ref-NeuC81">[93]</a></td></tr>
+	<tr><th scope="row"><code>qli</code>, <code>amva.qli</code></th><td>Wang-Sevcik Queue Line approximation of the arrival-instant queue.</td><td><a class="ref-link" href="bibliography.html#ref-WangS00">[118]</a></td></tr>
+	<tr><th scope="row"><code>fli</code>, <code>amva.fli</code></th><td>Wang-Sevcik Fraction Line approximation, the FL correction term.</td><td><a class="ref-link" href="bibliography.html#ref-WangS00">[118]</a></td></tr>
+	<tr><th scope="row"><code>lcp</code>, <code>amva.lcp</code></th><td>Bard large customer population estimate: Bard-Schweitzer with the (N-1)/N factor dropped.</td><td><a class="ref-link" href="bibliography.html#ref-Bar79">[9]</a></td></tr>
+	<tr><th scope="row"><code>chow</code>, <code>amva.chow</code></th><td>JMT-compatible Chow: the full-population aggregate-queue estimate used by LCP.</td><td><a class="ref-link" href="bibliography.html#ref-Cho83">[33]</a></td></tr>
+	<tr><th scope="row"><code>pamb</code>, <code>amva.pamb</code></th><td>Proportional approximation PAM-B, noniterative: proportional seed of the queue lengths plus one final MVA step.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td></tr>
+	<tr><th scope="row"><code>pami</code>, <code>amva.pami</code></th><td>PAM-I: the proportional seed with throughputs capped at full centre utilization.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td></tr>
+	<tr><th scope="row"><code>pamt</code>, <code>amva.pamt</code></th><td>PAM-T: the proportional seed plus the last two MVA steps.</td><td><a class="ref-link" href="bibliography.html#ref-HsiL88">[65]</a></td></tr>
+	<tr><th scope="row"><code>clust</code>, <code>amva.clust</code></th><td>Clustering: subnetworks solved exactly for their local classes, foreign classes carried as a per-centre utilization.</td><td><a class="ref-link" href="bibliography.html#ref-SilLM86">[42]</a></td></tr>
+	<tr><th scope="row"><code>ab</code>, <code>amva.ab</code></th><td>Akyildiz-Bolch AMVA, which handles multiserver stations directly instead of through the Seidmann surrogate delay.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td></tr>
+	<tr><th scope="row"><code>schmidt</code>, <code>amva.schmidt</code></th><td>Schmidt MVA for class-dependent FCFS multiserver stations.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td></tr>
+	<tr><th scope="row"><code>schmidt-ext</code>, <code>amva.schmidt-ext</code></th><td>The extended Schmidt multiserver correction, built from the network with one class-r customer tagged.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td></tr>
+	<tr><th scope="row"><code>marie</code>, <code>amva.marie</code></th><td>Marie iterative aggregation-decomposition for closed networks with nonexponential (Coxian) FCFS service.</td><td><a class="ref-link" href="bibliography.html#ref-Marie78">[82]</a></td></tr>
+	<tr><th scope="row"><code>priomva</code>, <code>amva.priomva</code></th><td>Chandy-Lakshmi preemptive-resume priority arm: the service of the tagged job itself is inflated by 1/(1-sigma) along with the queued work.</td><td><a class="ref-link" href="bibliography.html#ref-ChaL83">[29]</a></td></tr>
+	<tr><th scope="row"><code>sqni</code></th><td>Square-root noniterative closed form for one queueing station plus one delay.</td><td>-</td></tr>
+	<tr><th scope="row"><code>mvac</code></th><td>Exact mean value analysis by chain: recurs on chains rather than on the population vector, closed single-server product-form only.</td><td><a class="ref-link" href="bibliography.html#ref-CSL89">[36]</a></td></tr>
+	<tr><th scope="row"><code>sqd</code></th><td>Smith Queue Decomposition, the AMVA handler for Blocking-After-Service; runs on the single closed chain and disaggregates back to classes.</td><td>-</td></tr>
+	<tr><th scope="row"><code>mvablo</code></th><td>Akyildiz MVABLO, approximate MVA for closed single-class networks of single-server FCFS exponential queues with Blocking-After-Service (BAS) buffers; requested by name only, other models are refused. Exact MVA while no buffer binds; against CTMC (3-5 stations, N &le; 15) the throughput error has median 7% on cyclic networks with total capacity near 1.5N, while randomly routed networks are underestimated by 28-79%. A blocked job is counted at the station holding it, not at the full destination as in CTMC and JMT.</td><td><a class="ref-link" href="bibliography.html#ref-Aky88">[1]</a></td></tr>
+	<tr><th scope="row"><code>debemva</code></th><td>De Nitto Person&eacute;-Di Lonardo debeMVA: approximate MVA for closed single-class networks with finite Blocking-After-Service buffers, moving the arrival job function and the blocking time upstream of each full station; single-server FCFS exponential queues and delays of any distribution.</td><td><a class="ref-link" href="bibliography.html#ref-dNDL19">[40]</a></td></tr>
+	<tr><th scope="row"><code>oqnrc</code></th><td>Buitenhek-van Houtum-Zijm approximate MVA for open networks with restricted capacity: the stations share one finite capacity region with a global, per-class or partition cap, modelled by token pools and a load-dependent synchronization station, under a uniform WAITQ or DROP rule.</td><td><a class="ref-link" href="bibliography.html#ref-BvHZ97">[18]</a></td></tr>
+	<tr><th scope="row"><code>sjn.mva</code></th><td>Shortest-job-next: the conditional waiting-time equation stepped exactly over the population lattice.</td><td><a class="ref-link" href="bibliography.html#ref-Kant92">[66]</a></td></tr>
+	<tr><th scope="row"><code>sjn.amva</code></th><td>Shortest-job-next closed by a Schweitzer fixed point on the size-resolved queue length.</td><td><a class="ref-link" href="bibliography.html#ref-Kant92">[66]</a></td></tr>
+	<tr><th scope="row"><code>amva.mapqn</code></th><td>Horizontal-cut MVA for one exponential delay and one FCFS queue with MAP service: one linear solve per lattice point.</td><td><a class="ref-link" href="bibliography.html#ref-CasSmi09">[27]</a></td></tr>
+	<tr><th scope="row"><code>qna</code></th><td>Whitt Queueing Network Analyzer: two-moment traffic decomposition of an open network into GI/G/1 queues.</td><td><a class="ref-link" href="bibliography.html#ref-Whi83a">[120]</a></td></tr>
+	<tr><th scope="row"><code>rqna</code></th><td>Robust queueing network analyzer: index-of-dispersion decomposition and robust queueing bounds, the default for bursty (MAP/MMPP) open arrivals.</td><td><a class="ref-link" href="bibliography.html#ref-WhiY22">[122]</a></td></tr>
+	<tr><th scope="row"><code>rqt</code></th><td>Robust queueing theory: polyhedral uncertainty sets and the worst-case system time per node, with the robust Burke calculus for the network.</td><td><a class="ref-link" href="bibliography.html#ref-bandi2015rqt">[8]</a></td></tr>
+	</tbody>
+	</table>
+	<p>Single queueing systems (open, 2 stations, 1 class; <code>Source -&gt; Queue -&gt; Sink</code>):</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Single-queue methods</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>mm1</code></th><td>M/M/1 exact response time.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>mmk</code></th><td>M/M/k exact response time (Erlang C).</td><td>-</td></tr>
+	<tr><th scope="row"><code>gimc</code></th><td>Exact GI/M/c queue: the root of the chain embedded at arrival epochs, its boundary terms and the waiting-time law; renewal arrivals and exponential servers, the <code>default</code> choice for c &gt; 1 on that shape.</td><td><a class="ref-link" href="bibliography.html#ref-Tak62">[115]</a></td></tr>
+	<tr><th scope="row"><code>mmckk</code></th><td>Exact finite-source M/M/c/K/K machine-repair queue with its waiting-time distribution: a delay and one FCFS queue, both exponential, one visit each.</td><td><a class="ref-link" href="bibliography.html#ref-Szt21">[113]</a></td></tr>
+	<tr><th scope="row"><code>mg1kk</code></th><td>Exact finite-source M/G/1/K/K queue: a delay with exponential think time and one single-server FCFS queue with general renewal service, one visit each.</td><td><a class="ref-link" href="bibliography.html#ref-Tak62">[115]</a></td></tr>
+	<tr><th scope="row"><code>ddckk</code></th><td>Exact deterministic finite-source D/D/c/K/K queue, read from its periodic regime: a delay and one FCFS queue with deterministic think and service times.</td><td><a class="ref-link" href="bibliography.html#ref-Szt21">[113]</a></td></tr>
+	<tr><th scope="row"><code>mg1</code>, <code>mgi1</code></th><td>M/G/1 exact response time (Pollaczek-Khinchine).</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gm1</code>, <code>gim1</code></th><td>G/M/1 exact response time: the PH/M/1 sigma root when the arrival law is Markovian, an LST root otherwise.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gig1</code>, <code>gig1.allen</code></th><td>G/G/1 Allen-Cunneen two-moment approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gig1.kingman</code></th><td>Kingman heavy-traffic upper bound on the G/G/1 waiting time.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gig1.heyman</code></th><td>Heyman G/G/1 approximation.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gig1.gelenbe</code></th><td>Gelenbe diffusion approximation with instantaneous-return boundary.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gig1.kimura</code></th><td>Kimura diffusion-interpolation G/G/1 approximation.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gig1.kobayashi</code></th><td>Kobayashi diffusion G/G/1 approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gig1.klb</code></th><td>Kraemer-Langenbach-Belz refinement of Allen-Cunneen; the <code>default</code> choice for G/G/1.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gig1.marchal</code></th><td>Marchal G/G/1 approximation.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>gig1.extremal</code></th><td>Tight two-moment extremal upper bound on the G/G/1 queue.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gigk</code></th><td>G/G/k approximation with the rho-dependent alpha correction; the <code>default</code> choice for k &gt; 1.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gigk.kingman_approx</code></th><td>G/G/k approximation scaling the M/M/k waiting time by (ca^2+cs^2)/2.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gigk.whitt</code></th><td>Whitt (1993) G/G/k refinement.</td><td>-</td></tr>
+	<tr><th scope="row"><code>gigk.diffusion</code></th><td>G/GI/n/m diffusion approximation with asymptotic peakedness; carries a finite buffer.</td><td>-</td></tr>
+	<tr><th scope="row"><code>qed</code></th><td>Halfin-Whitt quality-and-efficiency-driven limit of the M/M/k queue.</td><td>-</td></tr>
+	<tr><th scope="row"><code>erlanga</code></th><td>Erlang A, the exact M/M/s/r+M chain with exponential abandonment; the <code>default</code> choice when the patience law is exponential.</td><td>-</td></tr>
+	<tr><th scope="row"><code>mgisrgi</code></th><td>Whitt M/GI/s/r+GI engineering solution by state-dependent Markovian abandonment; the <code>default</code> choice for a nonexponential patience law.</td><td>-</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="configuration">
+    <h3>Interpreting SJF and tail results</h3>
+    <p>Nonpreemptive SJF uses the configured deterministic, exponential and hyperexponential laws. For a hyperexponential class it splits arrivals by branch and weights the resulting mean sojourn times by the original branch probabilities. The method <code>mg1.sjf.fit</code> evaluates a surrogate law matched to the first two service-time moments. Equal means and variances can conceal different SJF waiting times. Response-time percentiles carry a separate method: <code>service-law</code> uses the configured service distribution at a delay and <code>exponential-fit</code> fits an exponential to the solved mean at a queue.</p>
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-iter_max"><code>iter_max</code></a>, <a href="solver-options.html#option-iter_tol"><code>iter_tol</code></a>.</p>
+	<p>The default convergence tolerance is <code>iter_tol=1e-6</code>. Also see the shared <a href="solver-options.html#config-multiserver">multiserver</a>, <a href="solver-options.html#config-highvar">highvar</a>, <a href="solver-options.html#config-np_priority">np_priority</a> and <a href="solver-options.html#config-fork_join">fork_join</a> settings. For bounds, use <a href="solver-ba.html">BA</a>.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-rqna_alpha"><th scope="row"><code>rqna_alpha</code></th><td><code>true</code></td><td>Robust queueing network analyzer: a switch that applies the splitting correction &alpha;<sub>i,j</sub> (Whitt-You eq. 34) in the traffic variability equations; <code>false</code> drops the term.</td></tr>
+	<tr id="config-rqna_beta"><th scope="row"><code>rqna_beta</code></th><td><code>true</code></td><td>A switch that applies the superposition correction &beta;<sub>i</sub> (Whitt-You eqs. 38-39) in the traffic variability equations; <code>false</code> drops the term.</td></tr>
+	<tr id="config-rqna_feedback_elim"><th scope="row"><code>rqna_feedback_elim</code></th><td><code>true</code></td><td>Eliminate immediate feedback before the RQNA decomposition (Algorithm 2, Section 4.2).</td></tr>
+	<tr id="config-rqt_alpha_a"><th scope="row"><code>rqt_alpha_a</code></th><td>derived</td><td>Robust queueing transform: arrival-side alpha, scalar or per station.</td></tr>
+	<tr id="config-rqt_alpha_s"><th scope="row"><code>rqt_alpha_s</code></th><td>derived</td><td>Service-side alpha of the same, scalar or per station.</td></tr>
+	<tr id="config-rqt_exact"><th scope="row"><code>rqt_exact</code></th><td><code>false</code></td><td>Replace the tabulated adaptation with the exact optimization.</td></tr>
+	<tr id="config-rqt_regime"><th scope="row"><code>rqt_regime</code></th><td><code>'independent'</code></td><td>Which Table 1 adaptation regime is used: <code>'independent'</code>, <code>'normal'</code>, <code>'pareto'</code>.</td></tr>
+	<tr id="config-sjn_lattice_max"><th scope="row"><code>sjn_lattice_max</code></th><td>cap</td><td>The SJN (shortest-job-next) analyzer refuses once its lattice exceeds this many states.</td></tr>
+	<tr id="config-sjn_lfactor"><th scope="row"><code>sjn_lfactor</code></th><td>method default</td><td>Lattice refinement factor of that grid.</td></tr>
+	<tr id="config-sjn_ns"><th scope="row"><code>sjn_ns</code></th><td>method default</td><td>Number of lattice points per dimension.</td></tr>
+	<tr id="config-sjn_umax"><th scope="row"><code>sjn_umax</code></th><td>method default</td><td>Upper truncation of the utilization axis of the same grid.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates solving a simple M/M/1 queue using the MVA solver. The queue has an arrival rate of 0.9 jobs/sec and a service rate of 1.0 jobs/sec.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Create a simple M/M/1 queue
+model = Network('M/M/1 Example');
+source = Source(model, 'Source');
+queue = Queue(model, 'Queue1', SchedStrategy.FCFS);
+sink = Sink(model, 'Sink');
+
+jobclass = OpenClass(model, 'Class1');
+source.setArrival(jobclass, Exp(0.9));
+queue.setService(jobclass, Exp(1.0));
+
+model.link(Network.serialRouting(source, queue, sink));
+
+% Solve with MVA and display average performance metrics
+MVA(model).avgTable()</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>MVA analysis [method: default; type: approximate, deterministic; lang: matlab; env: 2025a] completed in 0.004175s.
+
+ans =
+  2×8 table
+    Station    JobClass    QLen    Util    RespT    ResidT    ArvR    Tput
+    _______    ________    ____    ____    _____    ______    ____    ____
+    Source      Class1      0        0       0         0        0     0.9
+    Queue1      Class1      9      0.9      10        10      0.9     0.9 </pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.lang.*;
+import jline.lang.constant.SchedStrategy;
+import jline.lang.nodes.*;
+import jline.lang.processes.Exp;
+import jline.solvers.NetworkAvgTable;
+import jline.solvers.mva.MVA;
+
+public class MVAExample {
+    public static void main(String[] args) {
+        // Create a simple M/M/1 queue
+        Network model = new Network("M/M/1 Example");
+
+        Source source = new Source(model, "Source");
+        Queue queue = new Queue(model, "Queue1", SchedStrategy.FCFS);
+        Sink sink = new Sink(model, "Sink");
+
+        OpenClass jobclass = new OpenClass(model, "Class1");
+        source.setArrival(jobclass, Exp.fitRate(0.9));
+        queue.setService(jobclass, Exp.fitRate(1.0));
+
+        model.link(Network.serialRouting(source, queue, sink));
+
+        // Solve with MVA and display average performance metrics
+        System.out.println(new MVA(model).avgTable());
+    }
+}</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>MVA analysis [method: default; type: approximate, deterministic; lang: java; env: 17.0.9] completed.
+
+Station    JobClass    QLen    Util    RespT    ResidT    ArvR    Tput
+Source     Class1      0.0     0.0     0.0      0.0       0.0     0.9
+Queue1     Class1      9.0     0.9     10.0     10.0      0.9     0.9</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+# Create a simple M/M/1 queue
+model = Network('M/M/1 Example')
+
+source = Source(model, 'Source')
+queue = Queue(model, 'Queue1', SchedStrategy.FCFS)
+sink = Sink(model, 'Sink')
+
+jobclass = OpenClass(model, 'Class1')
+source.setArrival(jobclass, Exp(0.9))
+queue.setService(jobclass, Exp(1.0))
+
+model.link(Network.serialRouting(source, queue, sink))
+
+# Solve with MVA and display average performance metrics
+print(MVA(model).avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>MVA analysis [method: default; type: approximate, deterministic; lang: python; env: 3.13.7] completed.
+
+  Station  JobClass  QLen  Util  RespT  ResidT  ArvR  Tput
+0  Source    Class1   0.0   0.0    0.0     0.0   0.0   0.9
+1  Queue1    Class1   9.0   0.9   10.0    10.0   0.9   0.9</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Create a simple M/M/1 queue
+    Network model("M/M/1 Example");
+    Source source(model, "Source");
+    Queue queue(model, "Queue1", SchedStrategy::FCFS);
+    Sink sink(model, "Sink");
+
+    OpenClass jobclass(model, "Class1");
+    source.set_arrival(jobclass, Exp(0.9));
+    queue.set_service(jobclass, Exp(1.0));
+
+    model.link(model.serial_routing({source, queue, sink}));
+
+    SolverMVA(model).avg_table().print();
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

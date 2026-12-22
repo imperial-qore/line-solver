@@ -1,0 +1,20 @@
+<map id="line::qn::RrInfo&lt; T &gt;" name="line::qn::RrInfo&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The derived description of an RR station&#39;s quantum block, MATLAB&#39;s rinfo." alt="" coords="801,143,956,169"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="489,117,676,142"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="690,136,801,146,801,152,689,142"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,143,291,169"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="304,148,489,134,489,139,305,153"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="513,220,652,260"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="255,175,283,194,316,210,366,223,418,232,513,239,513,244,417,238,365,229,314,214,280,199,252,179"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="495,16,670,56"/>
+<area shape="poly" id="edge9_Node000006_Node000003" title=" " alt="" coords="259,134,314,108,355,95,389,88,465,72,524,54,525,59,466,77,390,93,357,100,316,113,261,139"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="508,170,657,195"/>
+<area shape="poly" id="edge11_Node000007_Node000003" title=" " alt="" coords="289,169,315,173,415,181,507,182,507,187,415,186,314,179,288,174"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,143,44,169"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,153,161,153,161,159,58,159"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="58,165,162,201,238,226,315,241,390,245,465,241,513,240,513,245,465,247,390,250,314,247,236,231,160,207,56,170"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="53,133,67,126,133,96,187,77,243,63,314,49,407,38,495,33,495,39,408,43,315,55,244,68,189,82,135,101,69,130,55,138"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="665,229,721,219,776,204,819,186,855,166,858,171,822,191,778,209,722,224,666,234"/>
+<area shape="poly" id="edge7_Node000001_Node000006" title=" " alt="" coords="684,42,732,53,778,70,806,86,831,105,868,141,864,145,827,109,803,90,776,74,731,58,683,47"/>
+<area shape="poly" id="edge10_Node000001_Node000007" title=" " alt="" coords="671,178,777,171,810,166,811,171,778,176,671,183"/>
+</map>

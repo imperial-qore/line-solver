@@ -1,0 +1,11 @@
+<map id="include/line/util/error.h" name="include/line/util/error.h">
+<area shape="rect" id="Node000001" title="The exception types the port throws." alt="" coords="107,5,275,31"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,79,76,104"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="168,33,79,75,77,70,166,28"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="100,79,187,104"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="186,33,161,69,156,66,181,30"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="211,79,270,104"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="202,29,227,66,223,69,197,33"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="295,79,355,104"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="214,28,292,70,290,74,212,33"/>
+</map>

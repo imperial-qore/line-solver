@@ -1,0 +1,7 @@
+<map id="line::lal::MAMOptions" name="line::lal::MAMOptions">
+<area shape="rect" id="Node000001" title="The options of SolverMAM on a LAL composition (SolverMAMOptions)." alt="" coords="5,251,167,276"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="43,95,129,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,134,89,250,83,250,83,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="17,5,155,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="89,59,89,94,83,94,83,59"/>
+</map>

@@ -1,0 +1,845 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.snc &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.spn" href="api.spn.html" />
+    <link rel="prev" title="api.sn" href="api.sn.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.snc</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.snc.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.sn.html" class="btn btn-neutral float-left" title="api.sn" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.spn.html" class="btn btn-neutral float-right" title="api.spn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-snc">
+<h1>api.snc<a class="headerlink" href="#api-snc" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.snc">
+<dt class="sig sig-object mat" id="snc_thetaopt">
+<span class="sig-name descname"><span class="pre">snc_thetaopt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fun</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_thetaopt" title="Link to this definition"></a></dt>
+<dd><p>Minimize a Chernoff bound over the free parameter theta</p>
+<p>Every bound in the snc family holds for each theta &gt; 0 for which the arrival MGF is finite and the station is stable, so the reported bound is the infimum over theta. FUN is evaluated on a logarithmic grid, non-finite values (a diverging MGF, an unstable leftover rate) are discarded, and the best grid point is refined by fminbnd in log10(theta). The two-stage search is used because the feasible set is an interval whose endpoints are not known in closed form once envelopes are composed, and a plain fminbnd over the whole range would step into the infeasible region.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>fun</strong> – Handle theta -&gt; scalar objective to minimize</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the search range, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>val</em> – Minimum found, Inf if no feasible theta exists
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">val</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_thetaopt</span><span class="p">(</span><span class="n">fun</span><span class="p">)</span>
+<span class="p">[</span><span class="n">val</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_thetaopt</span><span class="p">(</span><span class="n">fun</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_srv_rate">
+<span class="sig-name descname"><span class="pre">snc_srv_rate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_srv_rate" title="Link to this definition"></a></dt>
+<dd><p>MGF service envelope of a constant-rate work-conserving server</p>
+<p>A work-conserving server of capacity C offers the deterministic service process S(s,t) = C*(t-s), whose exponential-form envelope</p>
+<p>E[exp(-theta*S(s,t))] &lt;= exp(-theta*(rho*(t-s) - sigma))</p>
+<p>holds with rho(theta) = C and sigma(theta) = 0 for every theta &gt; 0. This is the elementary service element of the snc family; a station shared by cross traffic is obtained from it through snc_leftover, and a tandem of stations through snc_conv.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>C</strong> – Server capacity, work per slot</p></li>
+<li><p><strong>theta</strong> – Optional Chernoff parameter, unused</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the service envelope (0 here)
+rho: Rate term of the service envelope, equal to C</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_srv_rate</span><span class="p">(</span><span class="n">C</span><span class="p">)</span>
+<span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_srv_rate</span><span class="p">(</span><span class="n">C</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span><span class="w">   </span><span class="c">% theta ignored, kept for handle</span>
+<span class="w">                                      </span><span class="c">% compatibility</span>
+<span class="n">srv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">@(</span><span class="n">theta</span><span class="p">)</span><span class="w"> </span><span class="n">snc_srv_rate</span><span class="p">(</span><span class="n">C</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_srv_exp">
+<span class="sig-name descname"><span class="pre">snc_srv_exp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_srv_exp" title="Link to this definition"></a></dt>
+<dd><p>MGF service envelope of an exponential server, in job units</p>
+<p>A single server with Exp(MU) service times completes jobs at the epochs of a Poisson process of rate MU while it is busy, so its cumulative service S(s,t) counted in JOBS is Poisson with mean mu*(t-s) and</p>
+<p>log E[exp(-theta*S(s,t))] = mu*(t-s)*(exp(-theta)-1),</p>
+<p>giving the tight envelope rho(theta) = mu*(1-exp(-theta))/theta, sigma = 0.</p>
+<p>THIS IS THE SERVICE ELEMENT TO USE WHENEVER THE WORK UNIT IS THE JOB. Pairing snc_srv_rate with a job-counting arrival envelope would model a server that completes jobs at deterministic intervals, an M/D/1, and would UNDERSTATE the delay of an exponential server rather than bound it. The M/M/1 read with this element instead reproduces both exact decay rates: the backlog bound decays as (lambda/mu)^n in jobs and the delay bound as exp(-(mu-lambda)*d) in time, since the optimal theta tends to log(mu/lambda).</p>
+<p>Job units also compose across hops: a departure envelope from snc_output is a job count and is directly the arrival envelope of the next station, whereas service-time work units differ from station to station.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>mu</strong> – Service rate, jobs per slot</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the service envelope (0 here)
+rho: Rate term of the service envelope, jobs per slot</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_srv_exp</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+<span class="n">srv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">@(</span><span class="n">theta</span><span class="p">)</span><span class="w"> </span><span class="n">snc_srv_exp</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_perc_delay">
+<span class="sig-name descname"><span class="pre">snc_perc_delay</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">eps</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_perc_delay" title="Link to this definition"></a></dt>
+<dd><p>Delay quantile at a prescribed violation probability</p>
+<p>Inverts the delay bound of snc_bound_delay in d: the smallest target for which the bound certifies P{D &gt; d} &lt;= EPS is, at fixed theta,</p>
+<p>d(theta) = (sigmaA + sigmaS - log(eps*(1-exp(-theta*(rhoS-rhoA))))/theta) / rhoS,</p>
+<p>minimized over the feasible thetas. This is the deliverable of the family: a statistical delay guarantee, the quantity an SLA is written against, as opposed to the mean delay returned by the queueing-theoretic solvers.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_rate</p></li>
+<li><p><strong>eps</strong> – Violation probability, 0 &lt; eps &lt; 1</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>d</em> – Delay quantile, slots, Inf if the station is unstable
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">d</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_perc_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="nb">eps</span><span class="p">)</span>
+<span class="p">[</span><span class="n">d</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_perc_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="nb">eps</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_output">
+<span class="sig-name descname"><span class="pre">snc_output</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sigmaA</span></em>, <em class="sig-param"><span class="pre">rhoA</span></em>, <em class="sig-param"><span class="pre">sigmaS</span></em>, <em class="sig-param"><span class="pre">rhoS</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_output" title="Link to this definition"></a></dt>
+<dd><p>Output arrival envelope of a flow leaving a server</p>
+<p>The departures of a flow with arrival envelope (sigmaA,rhoA) from a server with service envelope (sigmaS,rhoS) admit, for independent processes and a stable station rhoA &lt; rhoS, the arrival envelope</p>
+<p>rho = rhoA, sigma = sigmaA + sigmaS - log(1-exp(-theta*(rhoS-rhoA)))/theta.</p>
+<p>The rate is conserved and the server adds burstiness. This is what carries a flow across a feed-forward network one hop at a time; for a tandem traversed by the same flow, snc_conv gives the tighter end-to-end result.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sigmaA,rhoA</strong> – Arrival envelope of the flow entering the server</p></li>
+<li><p><strong>sigmaS,rhoS</strong> – Service envelope of the server</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the departure envelope, Inf if unstable
+rho: Rate term of the departure envelope, equal to rhoA</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_output</span><span class="p">(</span><span class="n">sigmaA</span><span class="p">,</span><span class="n">rhoA</span><span class="p">,</span><span class="n">sigmaS</span><span class="p">,</span><span class="n">rhoS</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. V-A.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_mean_delay">
+<span class="sig-name descname"><span class="pre">snc_mean_delay</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_mean_delay" title="Link to this definition"></a></dt>
+<dd><p>Upper bound on the mean delay from the tail bound</p>
+<p>Integrates the delay tail bound of snc_bound_delay over the whole positive axis, which for a nonnegative delay gives E[D] = int_0^inf P{D&gt;d} dd and hence an upper bound on the MEAN. At fixed theta the bound is K*exp(-a*d) with a = theta*rhoS and</p>
+<p>K = exp(theta*(sigmaA+sigmaS)) / (1-exp(-theta*(rhoS-rhoA))),</p>
+<p>so, clipping the bound at 1 where it exceeds it, the integral is available in CLOSED FORM: (log(K)+1)/a when K &gt;= 1 and K/a otherwise. No quadrature is involved, so the result is a bound and not a bound plus a discretization error; the only numerical step is the minimization over theta.</p>
+<p>This is the entry point SolverBA calls for the ‘snc.upper’ response-time column. IT IS A LOOSE MEAN BOUND AND THAT IS INHERENT: on the M/M/1 read in job units (snc_env_poisson feeding snc_srv_exp) it returns 2.4x the exact 1/(mu-lambda) at rho = 0.1 and 10.4x at rho = 0.95, because the prefactor of the tail bound, not its decay rate, is what dominates an integral over the whole axis. The tail bound it integrates is the sharp object; use snc_perc_delay when the quantile is what matters.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_exp</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>ED</em> – Upper bound on E[D], Inf if no feasible theta exists
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">ED</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_mean_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">)</span>
+<span class="p">[</span><span class="n">ED</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_mean_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_perc_backlog">
+<span class="sig-name descname"><span class="pre">snc_perc_backlog</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">eps</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_perc_backlog" title="Link to this definition"></a></dt>
+<dd><p>Backlog quantile at a prescribed violation probability</p>
+<p>Inverts the backlog bound of snc_bound_backlog in b: the smallest level for which the bound certifies P{B &gt; b} &lt;= EPS is, at fixed theta,</p>
+<p>b(theta) = sigmaA + sigmaS - log(eps*(1-exp(-theta*(rhoS-rhoA))))/theta,</p>
+<p>and the reported quantile is the minimum of b(theta) over the feasible thetas. Note that the minimizing theta differs from the one of the forward bound at a given level, which is why the inversion is done in closed form and re-optimized rather than by a search on snc_bound_backlog.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_rate</p></li>
+<li><p><strong>eps</strong> – Violation probability, 0 &lt; eps &lt; 1</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>b</em> – Backlog quantile, units of work, Inf if the station is unstable
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">b</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_perc_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="nb">eps</span><span class="p">)</span>
+<span class="p">[</span><span class="n">b</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_perc_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="nb">eps</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_leftover">
+<span class="sig-name descname"><span class="pre">snc_leftover</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sigmaS</span></em>, <em class="sig-param"><span class="pre">rhoS</span></em>, <em class="sig-param"><span class="pre">sigmaX</span></em>, <em class="sig-param"><span class="pre">rhoX</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_leftover" title="Link to this definition"></a></dt>
+<dd><p>Leftover service envelope under blind multiplexing</p>
+<p>A server with envelope (sigmaS,rhoS) shared with a cross flow of arrival envelope (sigmaX,rhoX) leaves the flow of interest, under blind (arbitrary) multiplexing, the service process S(s,t)-X(s,t), whose envelope is</p>
+<p>rho = rhoS - rhoX,   sigma = sigmaS + sigmaX.</p>
+<p>The subtraction of the two exponential forms is exact when the two processes are independent; otherwise the pair must be split by Hoelder’s inequality, which this elementary version does not do. A nonpositive rho means the cross traffic can exhaust the server, and the bound functions return a violation probability of 1 in that case rather than a number.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sigmaS</strong> – Burst term of the service envelope</p></li>
+<li><p><strong>rhoS</strong> – Rate term of the service envelope</p></li>
+<li><p><strong>sigmaX</strong> – Burst term of the cross-flow arrival envelope</p></li>
+<li><p><strong>rhoX</strong> – Rate term of the cross-flow arrival envelope</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the leftover service envelope
+rho: Rate term of the leftover service envelope</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_leftover</span><span class="p">(</span><span class="n">sigmaS</span><span class="p">,</span><span class="n">rhoS</span><span class="p">,</span><span class="n">sigmaX</span><span class="p">,</span><span class="n">rhoX</span><span class="p">)</span>
+
+<span class="c">% leftover of a rate-C server shared with a Poisson cross flow, as the</span>
+<span class="c">% service handle expected by snc_bound_delay:</span>
+<span class="k">function</span><span class="w"> </span><span class="p">[</span>s,r<span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="nf">srv</span><span class="p">(</span>theta<span class="p">)</span>
+<span class="w">  </span><span class="p">[</span><span class="n">sX</span><span class="p">,</span><span class="n">rX</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_poisson</span><span class="p">(</span><span class="n">lambdaX</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+<span class="w">  </span><span class="p">[</span><span class="n">sS</span><span class="p">,</span><span class="n">rS</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_srv_rate</span><span class="p">(</span><span class="n">C</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+<span class="w">  </span><span class="p">[</span><span class="n">s</span><span class="p">,</span><span class="n">r</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_leftover</span><span class="p">(</span><span class="n">sS</span><span class="p">,</span><span class="n">rS</span><span class="p">,</span><span class="n">sX</span><span class="p">,</span><span class="n">rX</span><span class="p">);</span>
+<span class="k">end</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. V-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_mean_backlog">
+<span class="sig-name descname"><span class="pre">snc_mean_backlog</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_mean_backlog" title="Link to this definition"></a></dt>
+<dd><p>Upper bound on the mean backlog from the tail bound</p>
+<p>The counterpart of snc_mean_delay for the backlog: integrating the tail bound of snc_bound_backlog gives E[B] = int_0^inf P{B&gt;b} db and hence an upper bound on the mean. At fixed theta the bound is K*exp(-theta*b) with</p>
+<p>K = exp(theta*(sigmaA+sigmaS)) / (1-exp(-theta*(rhoS-rhoA))),</p>
+<p>so the clipped integral is (log(K)+1)/theta when K &gt;= 1 and K/theta otherwise, in closed form. The unit of the answer is the unit of the envelopes: jobs when the pair is snc_env_poisson with snc_srv_exp, units of work when it is snc_env_cpoisson with snc_srv_rate.</p>
+<p>SolverBA does NOT use this for its queue-length column: it applies Little’s law to the response-time bound instead, so that Q and R stay consistent with the exact open-network throughput. The two are close but not identical, since each optimizes its own theta.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_exp</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>EB</em> – Upper bound on E[B], Inf if no feasible theta exists
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">EB</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_mean_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">)</span>
+<span class="p">[</span><span class="n">EB</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_mean_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_env_poisson">
+<span class="sig-name descname"><span class="pre">snc_env_poisson</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_env_poisson" title="Link to this definition"></a></dt>
+<dd><p>MGF arrival envelope of a Poisson flow with unit-size jobs</p>
+<p>Returns the pair (sigma,rho) such that the cumulative arrivals A(s,t) of a Poisson process of rate LAMBDA, each job carrying one unit of work, satisfy the (sigma(theta),rho(theta))-constrained bound</p>
+<p>E[exp(theta*A(s,t))] &lt;= exp(theta*(rho*(t-s) + sigma)),   theta &gt; 0.</p>
+<p>Since log E[exp(theta*A(0,t))] = lambda*t*(exp(theta)-1) exactly, the envelope is tight with a zero burst term:</p>
+<p>rho(theta) = lambda*(exp(theta)-1)/theta,   sigma(theta) = 0.</p>
+<p>Time is slotted with unit slot length, the convention of the whole snc family; rho is therefore work per slot.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – Arrival rate, jobs per slot</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the envelope (0 here)
+rho: Rate term of the envelope, work per slot</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_poisson</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+<span class="n">arv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">@(</span><span class="n">theta</span><span class="p">)</span><span class="w"> </span><span class="n">snc_env_poisson</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span><span class="w">   </span><span class="c">% handle form for the bounds</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_env_map">
+<span class="sig-name descname"><span class="pre">snc_env_map</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">D0</span></em>, <em class="sig-param"><span class="pre">D1</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_env_map" title="Link to this definition"></a></dt>
+<dd><p>MGF arrival envelope of a MAP/MMPP flow with unit-size jobs</p>
+<p>For a Markovian arrival process (D0,D1) counting N(0,t) unit-work jobs,</p>
+<p>E[exp(theta*N(0,t))] = pi*expm((D0+D1*exp(theta))*t)*1.</p>
+<p>Let lambda* be the eigenvalue of maximal real part of A(theta)=D0+D1*e^theta and v&gt;0 its right Perron eigenvector. Bounding 1 &lt;= v/min(v) entrywise and using the nonnegativity of expm(A*t) off the diagonal gives</p>
+<p>rho(theta) = lambda*/theta,   sigma(theta) = log(max(v)/min(v))/theta,</p>
+<p>which is the standard exponential-form envelope of a Markov-modulated source. The burst term is what the modulating chain contributes: it is 0 for a one-phase MAP (Poisson) and grows with the phase disparity of an MMPP.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>D0</strong> – Hidden-transition generator block of the MAP</p></li>
+<li><p><strong>D1</strong> – Arrival-transition block of the MAP</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term contributed by the modulating chain
+rho: Rate term of the envelope, jobs per slot</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_map</span><span class="p">(</span><span class="n">D0</span><span class="p">,</span><span class="n">D1</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+<span class="n">arv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">@(</span><span class="n">theta</span><span class="p">)</span><span class="w"> </span><span class="n">snc_env_map</span><span class="p">(</span><span class="n">D0</span><span class="p">,</span><span class="n">D1</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>C.-S. Chang, “Performance Guarantees in Communication Networks”, Springer,
+2000, Ch. 7 (effective bandwidth of a Markov-modulated source).</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_env_cpoisson">
+<span class="sig-name descname"><span class="pre">snc_env_cpoisson</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_env_cpoisson" title="Link to this definition"></a></dt>
+<dd><p>MGF arrival envelope of a compound Poisson flow with Exp job sizes</p>
+<p>Jobs arrive Poisson at rate LAMBDA and each carries an Exp(MU) amount of work, so the cumulative work A(s,t) is a compound Poisson process with</p>
+<p>log E[exp(theta*A(0,t))] = lambda*t*theta/(mu-theta),   0 &lt; theta &lt; mu,</p>
+<p>giving the tight envelope rho(theta) = lambda/(mu-theta), sigma(theta) = 0. The MGF diverges at theta &gt;= mu, where rho is returned as Inf so that the theta search in snc_thetaopt discards the point.</p>
+<p>Fed to a constant-rate server of rate MU (snc_srv_rate) this is the network calculus model of the M/M/1 queue: the resulting delay bound decays at rate mu-lambda, the exact asymptotic decay rate of the M/M/1 waiting time.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>lambda</strong> – Job arrival rate, jobs per slot</p></li>
+<li><p><strong>mu</strong> – Rate of the Exp job size, so mean work per job is 1/mu</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the envelope (0 here)
+rho: Rate term of the envelope, Inf when theta &gt;= mu</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_cpoisson</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="n">mu</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+<span class="n">arv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">@(</span><span class="n">theta</span><span class="p">)</span><span class="w"> </span><span class="n">snc_env_cpoisson</span><span class="p">(</span><span class="n">lambda</span><span class="p">,</span><span class="n">mu</span><span class="p">,</span><span class="n">theta</span><span class="p">);</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_conv">
+<span class="sig-name descname"><span class="pre">snc_conv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sigma1</span></em>, <em class="sig-param"><span class="pre">rho1</span></em>, <em class="sig-param"><span class="pre">sigma2</span></em>, <em class="sig-param"><span class="pre">rho2</span></em>, <em class="sig-param"><span class="pre">theta</span></em>, <em class="sig-param"><span class="pre">delta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_conv" title="Link to this definition"></a></dt>
+<dd><p>Min-plus convolution of two service envelopes (tandem concatenation)</p>
+<p>Two stations traversed in series offer the flow their min-plus convolution. For independent servers with exponential-form envelopes (sigma1,rho1) and (sigma2,rho2), summing the geometric series over the intermediate epoch gives</p>
+<p>rho = min(rho1,rho2), sigma = sigma1 + sigma2 - log(1-exp(-theta*|rho1-rho2|))/theta.</p>
+<p>This is the pay-bursts-only-once result: the end-to-end burst term grows additively rather than the delay bounds of the two stations being summed.</p>
+<p>The series diverges when rho1 = rho2, so equal rates are handled by shifting the slower server down by DELTA, which is the usual regularization; DELTA then trades rate against burst and can be optimized jointly with theta.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sigma1,rho1</strong> – Envelope of the first station</p></li>
+<li><p><strong>sigma2,rho2</strong> – Envelope of the second station</p></li>
+<li><p><strong>theta</strong> – Chernoff parameter, theta &gt; 0</p></li>
+<li><p><strong>delta</strong> – Optional rate separation used when rho1 = rho2, default</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the concatenated service envelope
+rho: Rate term of the concatenated service envelope</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_conv</span><span class="p">(</span><span class="n">sigma1</span><span class="p">,</span><span class="n">rho1</span><span class="p">,</span><span class="n">sigma2</span><span class="p">,</span><span class="n">rho2</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span>
+<span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_conv</span><span class="p">(</span><span class="n">sigma1</span><span class="p">,</span><span class="n">rho1</span><span class="p">,</span><span class="n">sigma2</span><span class="p">,</span><span class="n">rho2</span><span class="p">,</span><span class="n">theta</span><span class="p">,</span><span class="n">delta</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. V-C.</p>
+<p>Original: F. Ciucu, A. Burchard, J. Liebeherr, “Scaling Properties of
+Statistical End-to-End Bounds in the Network Calculus”, IEEE Trans. on
+Information Theory, 52(6):2300-2312, 2006.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_bound_delay">
+<span class="sig-name descname"><span class="pre">snc_bound_delay</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">d</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_bound_delay" title="Link to this definition"></a></dt>
+<dd><p>Violation probability of a delay target (stochastic network calculus)</p>
+<p>For a flow with arrival envelope (sigmaA,rhoA) served by an element with service envelope (sigmaS,rhoS), the virtual delay D(t) of the stable station rhoA &lt; rhoS obeys, for every theta &gt; 0,</p>
+<p>P{D(t) &gt; d} &lt;= exp(-theta*(rhoS*d-sigmaA-sigmaS)) / (1-exp(-theta*(rhoS-rhoA))),</p>
+<p>the horizontal rather than vertical deviation between the arrival and service envelopes. The returned value is the infimum over theta, clipped at 1. On the M/M/1 parameterization (snc_env_cpoisson feeding snc_srv_rate with C = mu) the optimal theta approaches mu-lambda, so the bound reproduces the exact asymptotic decay rate of the waiting-time tail.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_rate</p></li>
+<li><p><strong>d</strong> – Delay target, slots</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>eps</em> – Upper bound on P{D &gt; d}, in [0,1]
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">eps</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_bound_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">d</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">eps</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_bound_delay</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">d</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_bound_backlog">
+<span class="sig-name descname"><span class="pre">snc_bound_backlog</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">arv</span></em>, <em class="sig-param"><span class="pre">srv</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">thetamax</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_bound_backlog" title="Link to this definition"></a></dt>
+<dd><p>Violation probability of a backlog level (stochastic network calculus)</p>
+<p>For a flow with arrival envelope (sigmaA,rhoA) served by an element with service envelope (sigmaS,rhoS), the backlog B(t) of the stable station rhoA &lt; rhoS obeys, for every theta &gt; 0,</p>
+<p>P{B(t) &gt; b} &lt;= exp(-theta*(b-sigmaA-sigmaS)) / (1-exp(-theta*(rhoS-rhoA))),</p>
+<p>the union bound over the start of the backlogged period summed as a geometric series on the unit-slot time axis. The returned value is the infimum over theta, clipped at 1, and is an upper bound on the tail, never an estimate of it: the decay rate is asymptotically exact and the prefactor is loose.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>arv</strong> – Handle theta -&gt; [sigmaA,rhoA], e.g. an snc_env_* function</p></li>
+<li><p><strong>srv</strong> – Handle theta -&gt; [sigmaS,rhoS], e.g. snc_srv_rate</p></li>
+<li><p><strong>b</strong> – Backlog level, units of work</p></li>
+<li><p><strong>thetamax</strong> – Optional upper end of the theta search, default 1e3</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>eps</em> – Upper bound on P{B &gt; b}, in [0,1]
+theta: Minimizing theta, NaN if no feasible theta exists</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="nb">eps</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_bound_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">b</span><span class="p">)</span>
+<span class="p">[</span><span class="nb">eps</span><span class="p">,</span><span class="n">theta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_bound_backlog</span><span class="p">(</span><span class="n">arv</span><span class="p">,</span><span class="n">srv</span><span class="p">,</span><span class="n">b</span><span class="p">,</span><span class="n">thetamax</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>M. Fidler and A. Rizk, “A Guide to the Stochastic Network Calculus”,
+IEEE Communications Surveys and Tutorials, 17(1):92-105, 2015, Sec. IV-B.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="snc_env_tokenbucket">
+<span class="sig-name descname"><span class="pre">snc_env_tokenbucket</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">r</span></em>, <em class="sig-param"><span class="pre">theta</span></em><span class="sig-paren">)</span><a class="headerlink" href="#snc_env_tokenbucket" title="Link to this definition"></a></dt>
+<dd><p>Deterministic token-bucket arrival envelope</p>
+<p>A flow policed by a (b,r) token bucket satisfies A(s,t) &lt;= b + r*(t-s) with probability one, hence E[exp(theta*A(s,t))] &lt;= exp(theta*(r*(t-s)+b)) for every theta &gt; 0. The envelope is therefore constant in theta:</p>
+<p>sigma(theta) = b,   rho(theta) = r.</p>
+<p>This is the deterministic network calculus arrival curve read as a degenerate MGF envelope, so it can be mixed freely with the stochastic ones.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>b</strong> – Bucket depth, units of work</p></li>
+<li><p><strong>r</strong> – Token rate, work per slot</p></li>
+<li><p><strong>theta</strong> – Optional Chernoff parameter, unused</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>sigma</em> – Burst term of the envelope, equal to b
+rho: Rate term of the envelope, equal to r</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_tokenbucket</span><span class="p">(</span><span class="n">b</span><span class="p">,</span><span class="n">r</span><span class="p">)</span>
+<span class="p">[</span><span class="n">sigma</span><span class="p">,</span><span class="n">rho</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">snc_env_tokenbucket</span><span class="p">(</span><span class="n">b</span><span class="p">,</span><span class="n">r</span><span class="p">,</span><span class="n">theta</span><span class="p">)</span><span class="w">   </span><span class="c">% theta ignored, kept for</span>
+<span class="w">                                               </span><span class="c">% handle compatibility</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>J.-Y. Le Boudec and P. Thiran, “Network Calculus”, LNCS 2050, Springer, 2001.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.sn.html" class="btn btn-neutral float-left" title="api.sn" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.spn.html" class="btn btn-neutral float-right" title="api.spn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

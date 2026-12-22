@@ -1,0 +1,19 @@
+<map id="line::ldes::engine::SpnTransition" name="line::ldes::engine::SpnTransition">
+<area shape="rect" id="Node000001" title="One Transition node." alt="" coords="1253,155,1387,195"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="968,155,1152,195"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1165,173,1253,173,1253,178,1165,178"/>
+<area shape="rect" id="Node000003" href="$structline_1_1ldes_1_1engine_1_1SpnMode.html" title="One mode of a transition, resolved to what the event loop needs." alt="" coords="717,114,851,154"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="865,143,968,159,967,164,864,149"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="317,57,482,83"/>
+<area shape="poly" id="edge10_Node000001_Node000004" title=" " alt="" coords="430,48,465,29,506,14,558,5,599,3,694,14,857,41,1017,79,1157,119,1261,153,1260,158,1155,124,1015,85,856,47,693,19,599,9,559,10,507,19,467,34,432,53"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="496,77,592,90,694,108,718,113,716,118,693,113,591,95,496,83"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,173,135,199"/>
+<area shape="poly" id="edge7_Node000002_Node000005" title=" " alt="" coords="148,184,693,183,968,176,968,182,693,189,148,190"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="86,160,117,126,136,110,157,97,196,82,237,72,316,65,316,70,238,78,198,87,160,102,139,115,120,130,90,164"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="316,111,483,165"/>
+<area shape="poly" id="edge6_Node000007_Node000005" title=" " alt="" coords="148,177,292,160,315,155,316,160,292,165,149,183"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="507,245,693,271"/>
+<area shape="poly" id="edge9_Node000008_Node000005" title=" " alt="" coords="96,206,125,229,160,246,205,259,252,268,347,276,437,275,514,268,514,274,437,280,347,281,251,273,204,264,158,251,122,233,93,211"/>
+<area shape="poly" id="edge5_Node000003_Node000007" title=" " alt="" coords="497,134,717,132,717,137,497,140"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="707,257,821,255,944,246,1111,220,1253,189,1254,194,1112,225,944,251,822,260,707,262"/>
+</map>

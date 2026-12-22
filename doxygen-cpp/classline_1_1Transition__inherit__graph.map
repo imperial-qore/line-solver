@@ -1,0 +1,5 @@
+<map id="line::Transition" name="line::Transition">
+<area shape="rect" id="Node000001" title="Transition(model, name): a Petri&#45;net transition, with its modes declared after it as MATLAB,..." alt="" coords="5,79,123,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Node.html" title="A node of the model: the index it was given, and the model that owns it." alt="" coords="20,5,108,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="67,44,67,79,61,79,61,44"/>
+</map>

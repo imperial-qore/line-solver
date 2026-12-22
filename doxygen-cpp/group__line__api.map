@@ -1,0 +1,36 @@
+<map id="Algorithm layer" name="Algorithm layer">
+<area shape="rect" id="Node000002" href="$group__api__aoi.html" title="Mean, variance and peak age of information for FCFS and LCFS queues, and the MAP&#45;to&#45;PH conversion the..." alt="" coords="221,5,365,45"/>
+<area shape="rect" id="Node000003" href="$group__api__cache.html" title="Miss rates, hit probabilities and normalizing constants of list&#45;based caches: exact recursion,..." alt="" coords="233,70,354,95"/>
+<area shape="rect" id="Node000004" href="$group__api__da.html" title="Drivers that split an integrated cache&#45;queueing model into an isolated cache and a queueing network,..." alt="" coords="177,119,410,145"/>
+<area shape="rect" id="Node000005" href="$group__api__dpfqn.html" title="Normalizing constants of a discrete&#45;time closed cycle of Bernoulli servers." alt="" coords="207,169,380,209"/>
+<area shape="rect" id="Node000006" href="$group__api__dqsys.html" title="Single queues on a slot lattice: the Bernoulli server, Geo/Geo/1 and the batch&#45;arrival Geo^X/Geo/1." alt="" coords="206,233,381,273"/>
+<area shape="rect" id="Node000007" href="$group__api__fes.html" title="Replace a subnetwork by one load&#45;dependent station whose rate table is the throughput of the subnetwo..." alt="" coords="204,297,383,337"/>
+<area shape="rect" id="Node000008" href="$group__api__fj.html" title="Response time of the K&#45;way fork&#45;join queue, order statistics and expected maxima for the common branc..." alt="" coords="242,362,345,387"/>
+<area shape="rect" id="Node000009" href="$group__api__infer.html" title="Demand and parameter estimation from measurements: maximum likelihood, fluid likelihood,..." alt="" coords="230,411,357,437"/>
+<area shape="rect" id="Node000010" href="$group__api__lossn.html" title="Blocking probabilities of a Kelly loss network: the Erlang fixed point, the Manjunath&#45;Sikdar residue,..." alt="" coords="212,461,375,486"/>
+<area shape="rect" id="Node000011" href="$group__api__lqn.html" title="Algorithms over the layered structure itself, as opposed to the per&#45;layer networks the LN solver buil..." alt="" coords="192,511,395,551"/>
+<area shape="rect" id="Node000012" href="$group__api__lti.html" title="Numerical inversion of a Laplace transform by the Euler, Talbot and Gaver&#45;Stehfest methods." alt="" coords="218,575,369,615"/>
+<area shape="rect" id="Node000013" href="$group__api__mam.html" title="MAPs, marked MAPs, MMPPs and phase&#45;type distributions: moments, transformations, superposition,..." alt="" coords="202,639,385,679"/>
+<area shape="rect" id="Node000014" href="$group__api__mapqn.html" title="Networks whose arrival or service processes are MAPs, solved by approximate MVA and by the quasi&#45;redu..." alt="" coords="204,703,383,743"/>
+<area shape="rect" id="Node000015" href="$group__api__mc.html" title="CTMC and DTMC algorithms: state&#45;space generation, stationary and transient distributions,..." alt="" coords="218,767,369,793"/>
+<area shape="rect" id="Node000016" href="$group__api__mdd.html" title="Quasi&#45;reduced ordered multi&#45;valued decision diagrams, and the closed&#45;network and loss&#45;network solves ..." alt="" coords="200,817,387,842"/>
+<area shape="rect" id="Node000017" href="$group__api__me.html" title="Maximum&#45;entropy solutions of open and closed multiclass queueing networks." alt="" coords="205,866,382,891"/>
+<area shape="rect" id="Node000018" href="$group__api__mmdp.html" title="The MMDP used as the input process of a fluid queue." alt="" coords="176,916,411,956"/>
+<area shape="rect" id="Node000019" href="$group__api__moment.html" title="Conversions between the moment families of a random variable – raw, central, factorial,..." alt="" coords="214,980,373,1020"/>
+<area shape="rect" id="Node000020" href="$group__api__npfqn.html" title="Networks outside BCMP: blocking, traffic&#45;variability decomposition, queue decomposition and Lyapunov ..." alt="" coords="192,1044,395,1084"/>
+<area shape="rect" id="Node000021" href="$group__api__perm.html" title="Exact and approximate matrix permanents – Ryser, Sinkhorn, Bethe, saddle&#45;point and sampling – for the..." alt="" coords="219,1109,367,1134"/>
+<area shape="rect" id="Node000022" href="$group__api__pfqn.html" title="The largest domain: exact and approximate mean value analysis, normalizing constants (convolution,..." alt="" coords="208,1159,379,1199"/>
+<area shape="rect" id="Node000023" href="$group__api__polling.html" title="Mean delay of exhaustive, gated and limited polling with switchover times." alt="" coords="202,1223,385,1249"/>
+<area shape="rect" id="Node000024" href="$group__api__qsys.html" title="One station in isolation, from M/M/1 to MAP/G/1/K: exact results, two&#45;moment approximations,..." alt="" coords="201,1273,386,1313"/>
+<area shape="rect" id="Node000025" href="$group__api__retrieval.html" title="Caches whose misses are served by a retrieval system, so a request that arrives during a fetch is a d..." alt="" coords="215,1337,372,1377"/>
+<area shape="rect" id="Node000026" href="$group__api__sim.html" title="What a simulation run&#39;s samples support: steady&#45;state quantile confidence intervals,..." alt="" coords="212,1402,375,1427"/>
+<area shape="rect" id="Node000027" href="$group__api__sn.html" title="Operations on the sn structure itself – property detection, chains and visits, state handling,..." alt="" coords="195,1451,392,1477"/>
+<area shape="rect" id="Node000028" href="$group__api__snc.html" title="MGF arrival and service envelopes, min&#45;plus convolution, and the backlog and delay violation probabil..." alt="" coords="220,1501,367,1541"/>
+<area shape="rect" id="Node000029" href="$group__api__spn.html" title="Product&#45;form and linear&#45;programming bounds for stochastic Petri nets." alt="" coords="216,1565,371,1605"/>
+<area shape="rect" id="Node000030" href="$group__api__sum.html" title="The summation method (SUM) and its extension (ESUM) for closed networks, including non&#45;product&#45;form s..." alt="" coords="197,1630,390,1655"/>
+<area shape="rect" id="Node000031" href="$group__api__sym.html" title="The symbolic engine behind the exact&#45;arithmetic solvers, including the SymEngine and line&#45;sage&#45;rest b..." alt="" coords="217,1680,370,1720"/>
+<area shape="rect" id="Node000032" href="$group__api__trace.html" title="Statistics of a measured trace – moments, autocorrelation, indices of dispersion, binning and countin..." alt="" coords="213,1745,374,1770"/>
+<area shape="rect" id="Node000033" href="$group__api__wf.html" title="Detection and collapse of workflow patterns, and the complexity measures reported for them." alt="" coords="208,1794,379,1819"/>
+<area shape="rect" id="Node000034" href="$group__api__wfn.html" title="Workflow nets (van der Aalst): places, transitions, arcs and resources, the WF&#45;net and soundness chec..." alt="" coords="217,1843,369,1869"/>
+<area shape="rect" id="Node000001" title="line/api – the numerical algorithms, one directory and one namespace per domain, mirroring matlab/src..." alt="" coords="5,923,128,949"/>
+</map>

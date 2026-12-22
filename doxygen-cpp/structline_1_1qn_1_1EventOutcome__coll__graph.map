@@ -1,0 +1,13 @@
+<map id="line::qn::EventOutcome&lt; T &gt;" name="line::qn::EventOutcome&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What one event produces at one node: the successor rows, their rates and their probabilities,..." alt="" coords="85,348,297,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,217,180,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="119,266,184,346,180,350,115,270"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="73,5,112,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="92,45,86,101,87,165,93,217,87,218,82,165,81,101,86,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="165,101,295,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="122,36,215,99,212,103,119,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="153,128,131,138,113,152,104,167,98,184,94,217,89,217,93,183,99,165,109,149,129,134,151,123"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="204,217,379,257"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="254,135,264,149,280,184,290,216,285,218,275,186,260,152,250,138"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="269,270,203,350,199,346,265,266"/>
+</map>

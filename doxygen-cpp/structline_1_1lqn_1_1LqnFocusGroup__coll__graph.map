@@ -1,0 +1,17 @@
+<map id="line::lqn::LqnFocusGroup" name="line::lqn::LqnFocusGroup">
+<area shape="rect" id="Node000001" title="One dependency group and its aggregate task." alt="" coords="115,405,296,431"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="112,241,299,266"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="208,280,208,405,203,405,203,280"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="56,153,36,180,20,213,9,255,11,272,20,293,33,314,50,333,90,364,132,387,170,403,168,408,130,392,87,368,47,337,29,317,15,296,6,274,4,254,15,211,31,178,52,150"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="99,149,195,239,191,242,95,153"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="175,116,305,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="236,155,211,241,206,240,230,154"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="323,241,488,266"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="304,144,342,163,362,181,379,202,402,239,397,242,374,205,358,185,338,168,302,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="221,13,259,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="243,52,243,116,237,116,237,52"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="390,278,344,329,282,384,237,408,234,403,278,379,340,326,386,275"/>
+</map>

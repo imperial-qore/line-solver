@@ -1,0 +1,18 @@
+<map id="line::ldes::engine::LnResult" name="line::ldes::engine::LnResult">
+<area shape="rect" id="Node000001" title="The layered result: per element, the mean measures." alt="" coords="1067,375,1200,415"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="706,195,877,221"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="891,221,969,244,1008,261,1044,282,1069,303,1091,327,1123,373,1119,376,1087,330,1066,307,1041,286,1005,266,967,249,890,226"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="311,195,446,221"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="460,205,706,205,706,211,460,211"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="704,245,879,285"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="859,288,1080,372,1078,377,857,293"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="296,358,461,383"/>
+<area shape="poly" id="edge9_Node000001_Node000005" title=" " alt="" coords="438,384,560,414,632,427,704,437,791,443,878,437,977,424,1066,407,1067,412,978,429,879,443,791,448,704,443,631,433,559,419,437,389"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="461,382,513,386,570,383,627,371,654,361,678,347,687,338,690,327,693,315,702,302,730,283,733,288,706,306,698,317,695,329,692,341,682,351,656,366,628,376,571,388,513,391,460,388"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,358,135,383"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="118,351,158,340,307,312,457,292,704,268,704,273,458,297,308,317,159,345,119,356"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="148,368,296,368,296,373,148,373"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="493,501,680,526"/>
+<area shape="poly" id="edge8_Node000008_Node000006" title=" " alt="" coords="124,385,159,396,368,454,535,498,534,503,366,459,158,401,122,390"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="694,524,784,528,878,521,963,504,998,491,1041,468,1080,441,1111,413,1115,417,1083,446,1044,473,1001,496,965,509,879,527,784,534,693,530"/>
+</map>

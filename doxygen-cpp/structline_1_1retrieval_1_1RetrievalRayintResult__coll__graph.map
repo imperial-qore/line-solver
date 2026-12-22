@@ -1,0 +1,9 @@
+<map id="line::retrieval::RetrievalRayintResult&lt; T &gt;" name="line::retrieval::RetrievalRayintResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Outcome of the expansion." alt="" coords="5,231,181,271"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="10,95,49,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="26,134,24,169,27,188,33,205,43,218,55,229,52,233,39,222,28,208,21,189,19,170,21,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="114,95,201,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="155,134,146,170,130,208,113,232,109,229,126,205,141,168,150,133"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="88,5,227,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="160,59,160,94,155,94,155,59"/>
+</map>

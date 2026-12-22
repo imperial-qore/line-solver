@@ -1,0 +1,7 @@
+api.spn
+=======
+
+.. mat:automodule:: api.spn
+   :members:
+   :undoc-members:
+   :show-inheritance:

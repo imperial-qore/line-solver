@@ -1,0 +1,9 @@
+<map id="line::trace::MtraceMeanResult&lt; T &gt;" name="line::trace::MtraceMeanResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of mtrace_mean." alt="" coords="5,293,260,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="58,197,207,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="135,237,135,293,130,293,130,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="68,101,197,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="135,141,135,197,130,197,130,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="113,5,152,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="135,45,135,101,130,101,130,45"/>
+</map>

@@ -1,0 +1,17 @@
+<map id="line::SymbolicSolution" name="line::SymbolicSolution">
+<area shape="rect" id="Node000001" title="getSymbolicSolution: the stationary law as a function of the rate symbols." alt="" coords="107,365,274,391"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="97,221,284,246"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="193,260,193,365,188,365,188,260"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="59,154,45,175,34,201,29,228,34,254,61,291,95,322,132,346,164,363,162,367,129,350,92,326,57,295,30,256,24,228,29,199,41,173,55,151"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="96,150,134,186,176,219,173,223,130,190,93,153"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="161,116,290,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="219,155,197,221,192,220,214,154"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="308,221,473,246"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="283,143,324,163,359,191,384,219,380,222,355,195,321,168,280,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="206,13,245,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="228,52,228,116,223,116,223,52"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="370,257,322,299,261,344,218,367,215,363,259,339,318,295,367,253"/>
+</map>

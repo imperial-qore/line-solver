@@ -1,0 +1,7 @@
+<map id="line::jmt::JmtMeasure" name="line::jmt::JmtMeasure">
+<area shape="rect" id="Node000001" title="One &lt;measure&gt; of a JMT result document, by its attributes." alt="" coords="5,251,168,276"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="43,95,130,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,134,89,250,84,250,84,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="17,5,156,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="89,59,89,94,84,94,84,59"/>
+</map>

@@ -1,0 +1,20 @@
+<map id="line::qn::PollingInfo&lt; T &gt;" name="line::qn::PollingInfo&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Port of State.pollingInfo: the derived description of a polling controller." alt="" coords="785,262,971,287"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="508,322,657,347"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="634,348,696,359,729,358,761,352,791,339,820,321,862,285,866,290,823,325,794,344,762,357,729,364,695,364,633,354"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,279,291,305"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="278,306,315,315,416,327,508,332,508,337,415,332,314,320,277,311"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="489,234,676,259"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="304,281,465,261,498,257,499,262,466,267,305,286"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="513,149,652,189"/>
+<area shape="poly" id="edge8_Node000006_Node000003" title=" " alt="" coords="255,269,314,239,355,226,389,221,423,217,465,208,529,187,531,192,466,213,423,222,390,226,356,231,316,244,258,274"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="495,396,670,436"/>
+<area shape="poly" id="edge11_Node000007_Node000003" title=" " alt="" coords="251,312,281,337,316,359,348,370,393,381,496,400,495,405,392,386,346,375,314,364,277,342,248,316"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,279,44,305"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,289,161,289,161,295,58,295"/>
+<area shape="poly" id="edge7_Node000006_Node000004" title=" " alt="" coords="53,269,67,262,133,232,187,213,314,185,418,172,513,167,513,172,419,177,315,191,189,218,135,237,69,266,55,274"/>
+<area shape="poly" id="edge10_Node000007_Node000004" title=" " alt="" coords="58,304,169,350,241,375,315,395,408,408,495,413,495,419,407,414,314,400,240,380,167,355,55,309"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="642,228,700,221,731,220,762,224,813,240,855,259,853,264,811,245,761,229,731,226,700,226,643,234"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="613,138,644,114,682,94,722,85,743,86,763,94,787,110,808,131,841,178,863,225,875,261,870,262,858,227,836,181,804,134,783,114,760,98,742,92,723,90,684,99,647,119,616,142"/>
+<area shape="poly" id="edge9_Node000001_Node000007" title=" " alt="" coords="684,425,723,420,760,408,798,382,829,348,853,314,868,286,873,289,858,316,834,351,802,386,763,413,724,426,684,430"/>
+</map>

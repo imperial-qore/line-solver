@@ -1,0 +1,35 @@
+<map id="include/line/api/da/da_fpi.h" name="include/line/api/da/da_fpi.h">
+<area shape="rect" id="Node000001" title="Damped fixed&#45;point iteration, the shared driver of the decomposition algorithms." alt="" coords="350,5,491,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="379,174,441,199"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="412,47,402,69,394,94,394,129,402,161,397,162,389,129,389,93,397,67,407,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,174,76,199"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="350,35,246,55,190,72,137,96,93,129,59,165,56,161,89,125,134,91,188,67,244,49,349,30"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="572,93,659,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="468,43,575,86,573,91,466,48"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="683,93,742,119"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="492,43,671,90,669,96,491,48"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="100,174,160,199"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="350,39,239,62,190,77,158,95,148,110,140,126,133,161,128,160,135,125,143,107,155,91,188,72,237,56,349,34"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="767,93,829,119"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="492,37,754,91,753,96,491,42"/>
+<area shape="rect" id="Node000008" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="403,93,547,119"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="436,44,462,80,457,84,432,47"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="169,93,286,119"/>
+<area shape="poly" id="edge14_Node000001_Node000014" title=" " alt="" coords="375,48,269,91,267,86,373,43"/>
+<area shape="poly" id="edge8_Node000008_Node000002" title=" " alt="" coords="468,121,431,165,426,161,464,117"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="295,174,354,199"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="454,121,360,170,358,165,452,116"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="639,167,794,207"/>
+<area shape="poly" id="edge10_Node000008_Node000010" title=" " alt="" coords="511,116,647,160,645,165,510,121"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="818,167,973,207"/>
+<area shape="poly" id="edge11_Node000008_Node000011" title=" " alt="" coords="542,116,805,164,804,169,541,121"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="997,167,1196,207"/>
+<area shape="poly" id="edge12_Node000008_Node000012" title=" " alt="" coords="548,114,561,116,771,139,984,164,984,169,770,144,560,121,547,120"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="466,167,615,207"/>
+<area shape="poly" id="edge13_Node000008_Node000013" title=" " alt="" coords="487,117,518,154,514,158,483,121"/>
+<area shape="poly" id="edge15_Node000014_Node000003" title=" " alt="" coords="201,121,81,171,79,166,199,116"/>
+<area shape="poly" id="edge18_Node000014_Node000006" title=" " alt="" coords="215,121,157,167,153,163,211,117"/>
+<area shape="poly" id="edge17_Node000014_Node000009" title=" " alt="" coords="243,117,301,163,298,167,240,121"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="184,174,271,199"/>
+<area shape="poly" id="edge16_Node000014_Node000015" title=" " alt="" coords="230,119,230,160,225,160,225,119"/>
+</map>

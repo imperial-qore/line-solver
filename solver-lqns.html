@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - LQNS Solver Documentation" />
+	<meta name="keywords" content="LINE solver, LQNS, Layered Queueing Network Solver, qnsolver" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>LQNS Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>LQNS (Layered Queueing Network Solver)</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#qnsolver">qnsolver</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The LQNS wrapper integrates the Layered Queueing Network Solver developed by the RADS group at Carleton University. LINE automatically exports network models to LQNS format, invokes the external LQNS tool, and imports the results back into the LINE data structures. The same solver also accepts an ordinary (nonlayered) <code>Network</code>, which it analyzes with <code>qnsolver</code>, the product-form queueing network tool of the same suite, in the way JMT hosts both JSIM and JMVA. This <a href="#qnsolver">qnsolver path</a> replaces the former standalone QNS solver.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>LQNS methods and aliases on a LayeredNetwork</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Run <code>lqns</code> with <code>-Pstop-on-message-loss=false</code>.</td></tr>
+	<tr><th scope="row"><code>lqns</code></th><td>The same as <code>default</code>, asked for by name.</td></tr>
+	<tr><th scope="row"><code>srvn</code></th><td><code>lqns -Playering=srvn</code>: the SRVN layering strategy.</td></tr>
+	<tr><th scope="row"><code>exactmva</code></th><td><code>lqns -Pmva=exact</code>: exact MVA inside the layer solves.</td></tr>
+	<tr><th scope="row"><code>srvn.exactmva</code></th><td>Both of the above: SRVN layering with exact MVA.</td></tr>
+	<tr><th scope="row"><code>sim</code>, <code>lqsim</code></th><td><code>lqsim</code>, the LQN discrete-event simulator, at <code>options.samples</code> run length.</td></tr>
+	<tr><th scope="row"><code>lqns.default</code></th><td>Plain <code>lqns</code> with no LINE pragmas at all, i.e. the defaults of the tool itself.</td></tr>
+	</tbody>
+	</table>
+	<p>The multiserver approximation passed as <code>-Pmultiserver=</code> comes from <code>options.config.multiserver</code> (<code>rolia</code> when left at <code>default</code>): <code>conway</code> <a class="ref-link" href="bibliography.html#ref-Con89">[35]</a>, <a class="ref-link" href="bibliography.html#ref-SouM87">[43]</a>, <code>reiser</code> <a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a>, <code>rolia</code> in its per-class Rolia-Franks form <a class="ref-link" href="bibliography.html#ref-Rol92">[104]</a>, <a class="ref-link" href="bibliography.html#ref-Franks1996">[51]</a>, <code>zhou</code> <a class="ref-link" href="bibliography.html#ref-ZhoS21">[125]</a>, <a class="ref-link" href="bibliography.html#ref-Woo22">[126]</a>, <code>suri</code> <a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a> or <code>schmidt</code> <a class="ref-link" href="bibliography.html#ref-Sch97">[108]</a>.</p>
+	</div>
+
+	<div class="solver-section" id="qnsolver">
+	<h3>Methods on a Network (qnsolver)</h3>
+	<p>When the model is a flat <code>Network</code>, the method names select the multiserver approximation <code>qnsolver -m</code> (or, on a closed non-product-form model, <code>lqns</code> through QN2LQN) will use. Product-form or open models are written as a JMVA document and solved by <code>qnsolver</code>; closed non-product-form models are converted to a layered network with QN2LQN and solved by <code>lqns</code>. The <code>qns</code> methods are refused on a <code>LayeredNetwork</code>, and the layered methods above are not offered on a <code>Network</code>. Results are labelled with the method name, e.g. <code>qns.conway</code>, or <code>default/qns.rolia</code> when <code>default</code> is asked. Use <code>SolverLQNS.hasQnsolver()</code> to check that the <code>qnsolver</code> binary is available. Under AUTO these methods belong to the <code>lqns</code> family (<code>lqns.qns.conway</code>, ...); on the command line they are <code>line-cli -s lqns --method qns.conway</code>.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>LQNS methods on a Network</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code>, <code>qns</code></th><td>The <code>rolia</code> multiserver approximation below.</td><td>-</td></tr>
+	<tr><th scope="row"><code>qns.conway</code></th><td>Conway multiserver approximation for chain-dependent FCFS queues, built on the multinomial all-servers-busy probability of de Souza e Silva and Muntz.</td><td><a class="ref-link" href="bibliography.html#ref-Con89">[35]</a>, <a class="ref-link" href="bibliography.html#ref-SouM87">[43]</a></td></tr>
+	<tr><th scope="row"><code>qns.rolia</code></th><td>Rolia multiserver approximation, in the per-class Rolia-Franks form that LQNS implements.</td><td><a class="ref-link" href="bibliography.html#ref-Rol92">[104]</a>, <a class="ref-link" href="bibliography.html#ref-RolS95">[105]</a>, <a class="ref-link" href="bibliography.html#ref-Franks1996">[51]</a></td></tr>
+	<tr><th scope="row"><code>qns.zhou</code></th><td>Zhou arrival-theorem binomial (AB) multiserver approximation, with class merging for multiple classes.</td><td><a class="ref-link" href="bibliography.html#ref-ZhoS21">[125]</a>, <a class="ref-link" href="bibliography.html#ref-Woo22">[126]</a></td></tr>
+	<tr><th scope="row"><code>qns.suri</code></th><td>Suri-Sahu-Vernon multiserver approximation; refused on the qnsolver path where a multiserver station is present, since <code>qnsolver -m</code> does not know it.</td><td><a class="ref-link" href="bibliography.html#ref-SurSV07">[112]</a></td></tr>
+	<tr><th scope="row"><code>qns.reiser</code></th><td>Reiser-Lavenberg MVA with load-dependent marginal probabilities, exact for a product-form multiserver station.</td><td><a class="ref-link" href="bibliography.html#ref-ReiL80">[99]</a>, <a class="ref-link" href="bibliography.html#ref-Rei81">[97]</a></td></tr>
+	<tr><th scope="row"><code>qns.schmidt</code></th><td>Schmidt multiserver approximation for class-dependent exponential servers; same restriction as <code>qns.suri</code>.</td><td><a class="ref-link" href="bibliography.html#ref-Sch97">[108]</a></td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-samples"><code>samples</code></a>, <a href="solver-options.html#option-keep"><code>keep</code></a>, <a href="solver-options.html#option-timeout"><code>timeout</code></a>.</p>
+	<p>The wrapper uses local <code>lqns</code>/<code>lqsim</code> binaries unless <code>config.remote</code> selects the LQNS REST service. <code>config.multiserver='default'</code> resolves to <code>rolia</code>. On a <code>Network</code> the local <code>qnsolver</code> binary is required (and <code>lqns</code> for the closed non-product-form fallback). <code>container</code> is ignored by LQNS, lqsim and qnsolver.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-remote"><th scope="row"><code>remote</code></th><td><code>false</code></td><td>LQNS: solve through the lqns-rest service instead of the local binary.</td></tr>
+	<tr id="config-remote_url"><th scope="row"><code>remote_url</code></th><td><code>'http://localhost:29202'</code></td><td>URL of that service. The default is the host port LINE allocates to lqns-rest; when nothing answers there, an lqns-rest verified on the former default 8080 is used with a warning.</td></tr>
+	<tr id="config-multiserver"><th scope="row"><code>multiserver</code></th><td><code>'default'</code></td><td>On a LayeredNetwork: the multiserver approximation passed through to <code>lqns</code> (<code>-Pmultiserver=</code>). On a Network it is derived from the <code>qns</code> method name, overriding a supplied configuration value (<code>default</code> resolves to <code>rolia</code>), and passed as <code>qnsolver -m</code> when multiserver stations are present, or as <code>lqns -Pmultiserver=</code> on the closed non-product-form fallback.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates the LQNS solver integration with the external Layered Queueing Network Solver on a two-tier client-database model, in which a reference task of clients makes synchronous calls to an entry of a database task. The unique feature of LQNS is its integration with the external LQNS tool from Carleton University, which LINE automatically invokes by exporting the model, running LQNS, and importing the results.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Two-tier client-database layered network
+model = LayeredNetwork('ClientDBSystem');
+
+% Processors
+P1 = Processor(model, 'ClientProcessor', 1, SchedStrategy.PS);
+P2 = Processor(model, 'DBProcessor', 1, SchedStrategy.PS);
+
+% Tasks: 10 clients (reference task) with 5 s think time, and a database task
+T1 = Task(model, 'ClientTask', 10, SchedStrategy.REF).on(P1);
+T1.setThinkTime(Exp.fitMean(5.0));
+T2 = Task(model, 'DBTask', Inf, SchedStrategy.INF).on(P2);
+
+% Entries
+E1 = Entry(model, 'ClientEntry').on(T1);
+E2 = Entry(model, 'DBEntry').on(T2);
+
+% Activities: the client works 1 s and makes 2.5 DB calls on average
+A1 = Activity(model, 'ClientActivity', Exp.fitMean(1.0)).on(T1);
+A1.boundTo(E1).synchCall(E2, 2.5);
+A2 = Activity(model, 'DBActivity', Exp.fitMean(0.8)).on(T2);
+A2.boundTo(E2).repliesTo(E2);
+
+% Solve with the external LQNS tool
+LQNS(model).avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Two-tier client-database layered network
+LayeredNetwork model = new LayeredNetwork("ClientDBSystem");
+
+// Processors
+Processor P1 = new Processor(model, "ClientProcessor", 1, SchedStrategy.PS);
+Processor P2 = new Processor(model, "DBProcessor", 1, SchedStrategy.PS);
+
+// Tasks: 10 clients (reference task) with 5 s think time, and a database task
+Task T1 = new Task(model, "ClientTask", 10, SchedStrategy.REF).on(P1);
+T1.setThinkTime(Exp.fitMean(5.0));
+Task T2 = new Task(model, "DBTask", Integer.MAX_VALUE, SchedStrategy.INF).on(P2);
+
+// Entries
+Entry E1 = new Entry(model, "ClientEntry").on(T1);
+Entry E2 = new Entry(model, "DBEntry").on(T2);
+
+// Activities: the client works 1 s and makes 2.5 DB calls on average
+Activity A1 = new Activity(model, "ClientActivity", Exp.fitMean(1.0)).on(T1);
+A1.boundTo(E1).synchCall(E2, 2.5);
+Activity A2 = new Activity(model, "DBActivity", Exp.fitMean(0.8)).on(T2);
+A2.boundTo(E2).repliesTo(E2);
+
+// Solve with the external LQNS tool
+new LQNS(model).getLNAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Two-tier client-database layered network
+from line_solver import *
+
+model = LayeredNetwork('ClientDBSystem')
+
+# Processors
+P1 = Processor(model, 'ClientProcessor', 1, SchedStrategy.PS)
+P2 = Processor(model, 'DBProcessor', 1, SchedStrategy.PS)
+
+# Tasks: 10 clients (reference task) with 5 s think time, and a database task
+T1 = Task(model, 'ClientTask', 10, SchedStrategy.REF).on(P1)
+T1.set_think_time(Exp.fit_mean(5.0))
+T2 = Task(model, 'DBTask', float('inf'), SchedStrategy.INF).on(P2)
+
+# Entries
+E1 = Entry(model, 'ClientEntry').on(T1)
+E2 = Entry(model, 'DBEntry').on(T2)
+
+# Activities: the client works 1 s and makes 2.5 DB calls on average
+A1 = Activity(model, 'ClientActivity', Exp.fit_mean(1.0)).on(T1)
+A1.bound_to(E1).synch_call(E2, 2.5)
+A2 = Activity(model, 'DBActivity', Exp.fit_mean(0.8)).on(T2)
+A2.bound_to(E2).replies_to(E2)
+
+# Solve with the external LQNS tool
+print(LQNS(model).avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+		<h4>Output:</h4>
+		<pre>LQNS command: lqns -Pmultiserver=rolia -Pstop-on-message-loss=false -x /tmp/lqns_rea8bztl/model.lqnx
+LQNS analysis [method: default; type: approximate, deterministic; lang: python; env: 3.14.10] completed in 0.028713s.
+Node             NodeType     QLen     Util   RespT  ResidT  ArvR     Tput
+ClientProcessor  Processor     NaN  0.49696     NaN     NaN   NaN      NaN
+DBProcessor      Processor     NaN  0.99392     NaN     NaN   NaN      NaN
+ClientTask       RefTask    7.5152  0.49696     NaN  1.7158   NaN  0.49696
+DBTask           Task       6.6626  0.99392     NaN  5.3627   NaN   1.2424
+ClientEntry      Entry      7.5152  0.49696  15.122     NaN   NaN  0.49696
+DBEntry          Entry      6.6626  0.99392  5.3627     NaN   NaN   1.2424
+ClientActivity   Activity   7.5152  0.49696  15.122  1.7158   NaN  0.49696
+DBActivity       Activity   6.6626  0.99392  5.3627  5.3627   NaN   1.2424</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cmath&gt;
+#include &lt;cstdio&gt;
+#include &lt;limits&gt;
+#include "line/lang/lqn/lqn_builder.h"
+#include "line/solvers/wrappers/lqns/solver_lqns.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Two-tier client-database layered network
+    lqn::LqnBuilder&lt;double&gt; b;
+
+    // Processors
+    b.processor("ClientProcessor", 1.0, SchedStrategy::PS);
+    b.processor("DBProcessor", 1.0, SchedStrategy::PS);
+
+    // Tasks: 10 clients (reference task) with 5 s think time, and a database task
+    b.task("ClientTask", 10.0, SchedStrategy::REF, "ClientProcessor");
+    b.think_time("ClientTask", Distrib&lt;double&gt;::exp_mean(5.0));
+    b.task("DBTask", std::numeric_limits&lt;double&gt;::infinity(), SchedStrategy::INF, "DBProcessor");
+
+    // Entries
+    b.entry("ClientEntry", "ClientTask");
+    b.entry("DBEntry", "DBTask");
+
+    // Activities: the client works 1 s and makes 2.5 DB calls on average
+    b.activity("ClientActivity", Distrib&lt;double&gt;::exp_mean(1.0), "ClientTask");
+    b.bound_to("ClientActivity", "ClientEntry");
+    b.sync_call("ClientActivity", "DBEntry", 2.5);
+    b.activity("DBActivity", Distrib&lt;double&gt;::exp_mean(0.8), "DBTask");
+    b.bound_to("DBActivity", "DBEntry");
+    b.replies_to("DBActivity", "DBEntry");
+
+    // Solve with the external LQNS tool (needs lqns on the PATH)
+    lqns::LqnsOptions opt;  // method "default"
+    lqns::SolverLQNS&lt;double&gt; solver(b.model(), opt);
+    const lqns::LqnsSolution&lt;double&gt; sol = solver.get_ensemble_avg();
+    const lqn::LqnStruct&lt;double&gt;&amp; sn = solver.get_struct();
+    for (std::size_t i = 1; i &lt;= sn.nidx; ++i)
+        std::printf("%-16s QLen=%-10g Util=%-10g RespT=%-10g Tput=%g\n", sn.names[i].c_str(),
+                    sol.defined_Q[i] ? sol.QN[i] : NAN, sol.defined_U[i] ? sol.UN[i] : NAN,
+                    sol.defined_R[i] ? sol.RN[i] : NAN, sol.defined_T[i] ? sol.TN[i] : NAN);
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="example-section">
+	<h3>Example: a Network through qnsolver</h3>
+	<p>This example solves a simple open tandem queueing network (not layered) with the qnsolver path of the LQNS solver.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Create an open queueing network (tandem queues)
+model = Network('qnsolver Example');
+
+source = Source(model, 'Source');
+queue1 = Queue(model, 'Queue1', SchedStrategy.FCFS);
+queue2 = Queue(model, 'Queue2', SchedStrategy.FCFS);
+sink = Sink(model, 'Sink');
+
+jobclass = OpenClass(model, 'Class1');
+
+source.setArrival(jobclass, Exp(0.7));
+queue1.setService(jobclass, Exp(1.0));
+queue2.setService(jobclass, Exp(1.5));
+
+P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, source, queue1, 1.0);
+P.set(jobclass, jobclass, queue1, queue2, 1.0);
+P.set(jobclass, jobclass, queue2, sink, 1.0);
+model.link(P);
+
+LQNS(model, 'qns').avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">// Create an open queueing network (tandem queues)
+Network model = new Network("qnsolver Example");
+
+Source source = new Source(model, "Source");
+Queue queue1 = new Queue(model, "Queue1", SchedStrategy.FCFS);
+Queue queue2 = new Queue(model, "Queue2", SchedStrategy.FCFS);
+Sink sink = new Sink(model, "Sink");
+
+OpenClass jobclass = new OpenClass(model, "Class1");
+
+source.setArrival(jobclass, new Exp(0.7));
+queue1.setService(jobclass, new Exp(1.0));
+queue2.setService(jobclass, new Exp(1.5));
+
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, source, queue1, 1.0);
+P.set(jobclass, jobclass, queue1, queue2, 1.0);
+P.set(jobclass, jobclass, queue2, sink, 1.0);
+model.link(P);
+
+new LQNS(model, "qns").getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python"># Create an open queueing network (tandem queues)
+from line_solver import *
+
+model = Network("qnsolver Example")
+
+source = Source(model, "Source")
+queue1 = Queue(model, "Queue1", SchedStrategy.FCFS)
+queue2 = Queue(model, "Queue2", SchedStrategy.FCFS)
+sink = Sink(model, "Sink")
+
+jobclass = OpenClass(model, "Class1")
+
+source.set_arrival(jobclass, Exp(0.7))
+queue1.set_service(jobclass, Exp(1.0))
+queue2.set_service(jobclass, Exp(1.5))
+
+P = model.init_routing_matrix()
+P.set(jobclass, jobclass, source, queue1, 1.0)
+P.set(jobclass, jobclass, queue1, queue2, 1.0)
+P.set(jobclass, jobclass, queue2, sink, 1.0)
+model.link(P)
+
+print(LQNS(model, method='qns').avg_table())</code></pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+#include "line/solvers/wrappers/lqns/lqns_qnsolver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Create an open queueing network (tandem queues)
+    Network model("qnsolver Example");
+
+    Source source(model, "Source");
+    Queue queue1(model, "Queue1", SchedStrategy::FCFS);
+    Queue queue2(model, "Queue2", SchedStrategy::FCFS);
+    Sink sink(model, "Sink");
+
+    OpenClass jobclass(model, "Class1");
+    source.set_arrival(jobclass, Exp(0.7));
+    queue1.set_service(jobclass, Exp(1.0));
+    queue2.set_service(jobclass, Exp(1.5));
+
+    Routing P = model.init_routing_matrix();
+    P.set(jobclass, jobclass, source, queue1, 1.0);
+    P.set(jobclass, jobclass, queue1, queue2, 1.0);
+    P.set(jobclass, jobclass, queue2, sink, 1.0);
+    model.link(P);
+
+    // Solve through qnsolver (needs qnsolver on the PATH)
+    const auto&amp; sn = model.get_struct();
+    lqns::QnsOptions opt;
+    opt.method = "qns";
+    const auto res = lqns::solve_network_run_analyzer(sn, opt);
+    for (std::size_t i = 0; i &lt; sn.nstations; ++i)
+        std::printf("%-8s QLen=%g Util=%g RespT=%g Tput=%g\n", sn.stations[i].name.c_str(),
+                    res.QN(i, 0), res.UN(i, 0), res.RN(i, 0), res.TN(i, 0));
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

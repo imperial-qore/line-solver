@@ -1,0 +1,14 @@
+<map id="line::mapqn::MapqnParams&lt; T &gt;" name="line::mapqn::MapqnParams&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Parameters of a MAP queueing network for the QR bounds." alt="" coords="5,348,243,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="55,225,193,250"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="127,264,127,348,121,348,121,264"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="75,101,205,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="113,137,102,152,98,172,103,192,118,223,113,226,97,194,93,172,98,150,109,134"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="217,217,356,257"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="154,137,172,169,188,191,227,215,225,220,185,195,168,172,150,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="121,5,159,31"/>
+<area shape="poly" id="edge7_Node000001_Node000004" title=" " alt="" coords="117,42,90,69,66,103,54,133,49,158,45,218,43,238,45,257,58,284,76,309,112,346,108,350,72,312,54,287,40,258,37,238,40,217,44,157,49,131,62,100,85,65,113,38"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="143,45,143,101,137,101,137,45"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="173,27,215,43,262,69,306,104,325,125,340,150,346,172,340,195,319,219,315,216,335,192,341,172,335,152,321,128,303,108,259,73,212,48,171,32"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="252,268,141,350,138,346,249,264"/>
+</map>

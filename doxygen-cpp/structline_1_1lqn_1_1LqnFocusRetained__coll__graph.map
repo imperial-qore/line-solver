@@ -1,0 +1,16 @@
+<map id="line::lqn::LqnFocusRetained" name="line::lqn::LqnFocusRetained">
+<area shape="rect" id="Node000001" title="OM and FM metrics of the retained tasks, entries and hosts." alt="" coords="108,448,308,473"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="16,212,203,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="122,250,206,447,201,449,117,252"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="74,155,75,171,78,187,96,210,92,214,74,189,69,172,69,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="193,116,322,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="210,149,172,168,123,214,119,210,169,163,207,144"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="227,212,392,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="275,152,282,164,306,210,301,213,278,167,270,154"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="238,13,277,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="260,52,260,116,255,116,255,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="309,252,293,333,276,380,253,426,228,450,225,446,249,422,272,378,288,331,304,251"/>
+</map>

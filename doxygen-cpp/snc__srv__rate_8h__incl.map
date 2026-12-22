@@ -1,0 +1,17 @@
+<map id="include/line/api/snc/snc_srv_rate.h" name="include/line/api/snc/snc_srv_rate.h">
+<area shape="rect" id="Node000001" title="MGF service envelope of a constant&#45;rate work&#45;conserving server." alt="" coords="106,5,253,45"/>
+<area shape="rect" id="Node000002" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="5,93,183,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="160,48,119,86,115,82,157,44"/>
+<area shape="rect" id="Node000004" href="$error_8h.html" title="The exception types the port throws." alt="" coords="223,93,341,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="206,43,258,83,254,87,203,48"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="33,167,120,192"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="94,120,85,154,80,153,89,118"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="144,167,215,192"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="267,121,209,161,206,156,264,116"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="239,167,325,192"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="285,119,285,153,279,153,279,119"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="350,167,409,192"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="299,117,354,156,351,160,296,121"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="433,167,493,192"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="312,116,422,159,420,164,310,121"/>
+</map>

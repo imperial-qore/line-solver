@@ -1,0 +1,19 @@
+<map id="line::qsys::QsysResT&lt; T &gt;" name="line::qsys::QsysResT&lt; T &gt;">
+<area shape="rect" id="Node000001" title="MATLAB&#39;s res struct: named measures in insertion order, plus res.analyzer." alt="" coords="5,547,200,572"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="213,421,368,476"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="235,485,124,549,121,544,232,481"/>
+<area shape="rect" id="Node000003" href="$structline_1_1qsys_1_1QsysResFieldT.html" title=" " alt="" coords="201,311,380,351"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="293,365,293,421,288,421,288,365"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="110,101,197,127"/>
+<area shape="poly" id="edge10_Node000001_Node000004" title=" " alt="" coords="106,134,79,148,54,167,36,190,29,218,29,450,36,479,51,506,70,528,89,545,86,549,67,532,46,509,31,481,24,450,24,217,31,187,51,163,76,144,104,130"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="188,132,225,159,257,196,271,226,281,257,291,310,286,311,276,258,266,228,252,199,221,163,185,136"/>
+<area shape="rect" id="Node000009" href="$structline_1_1qsys_1_1QsysResFieldT.html" title="One measure of a res struct: a scalar or a row vector." alt="" coords="64,199,243,239"/>
+<area shape="poly" id="edge7_Node000009_Node000004" title=" " alt="" coords="156,140,156,199,151,199,151,140"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="283,101,448,127"/>
+<area shape="poly" id="edge4_Node000003_Node000006" title=" " alt="" coords="366,141,358,188,344,241,326,280,306,312,302,309,321,277,339,239,353,187,360,140"/>
+<area shape="poly" id="edge8_Node000009_Node000006" title=" " alt="" coords="330,135,193,201,191,196,328,130"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="361,5,490,31"/>
+<area shape="poly" id="edge9_Node000002_Node000007" title=" " alt="" coords="455,37,469,53,484,81,488,113,488,332,485,353,477,371,465,387,449,401,410,422,369,436,367,431,408,417,446,396,461,383,472,369,480,351,483,332,483,113,479,83,464,56,451,41"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="400,41,386,56,375,80,370,102,365,101,370,78,382,53,396,37"/>
+<area shape="poly" id="edge6_Node000003_Node000009" title=" " alt="" coords="167,250,178,269,191,285,229,308,226,313,188,289,173,272,163,253"/>
+</map>

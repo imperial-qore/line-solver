@@ -1,0 +1,32 @@
+<map id="include/line/api/cache/cache_cost.h" name="include/line/api/cache/cache_cost.h">
+<area shape="rect" id="Node000001" title="Mean per&#45;list storage cost of a cache with item sizes, and the screen for promotion paths that storag..." alt="" coords="147,5,309,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="225,416,295,441"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="166,48,114,71,62,103,41,123,23,146,12,172,8,200,8,283,14,315,29,341,53,363,82,381,114,395,148,406,212,419,211,424,147,411,113,400,79,386,49,367,25,344,9,317,3,284,3,200,7,170,19,143,37,120,59,99,111,66,164,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="398,343,461,368"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="310,31,344,39,379,51,412,68,441,91,461,116,475,139,484,162,488,186,484,236,469,296,461,315,450,333,445,330,456,313,464,294,479,235,483,186,479,163,471,141,457,119,437,95,409,73,377,56,343,44,309,36"/>
+<area shape="rect" id="Node000004" href="$cache__prob__erec_8h.html" title="Exact per&#45;item hit and miss probabilities of a multi&#45;list cache." alt="" coords="272,93,427,133"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="256,43,313,83,310,88,253,48"/>
+<area shape="rect" id="Node000006" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="485,343,629,368"/>
+<area shape="poly" id="edge20_Node000001_Node000006" title=" " alt="" coords="310,27,352,34,395,46,437,65,474,91,497,118,516,149,531,181,542,215,555,279,559,329,554,329,549,279,536,216,526,183,511,151,493,121,470,95,434,69,393,51,351,39,309,33"/>
+<area shape="rect" id="Node000013" href="$error_8h.html" title="The exception types the port throws." alt="" coords="99,343,216,368"/>
+<area shape="poly" id="edge21_Node000001_Node000013" title=" " alt="" coords="222,47,186,141,166,204,152,270,151,300,154,329,149,330,146,301,147,269,161,203,181,139,217,45"/>
+<area shape="rect" id="Node000016" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="195,269,325,295"/>
+<area shape="poly" id="edge22_Node000001_Node000016" title=" " alt="" coords="231,45,236,122,248,221,256,255,250,257,243,222,231,123,226,46"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="405,131,499,170,550,196,596,226,634,258,658,294,663,312,663,331,656,351,643,370,620,387,586,400,495,418,395,427,310,430,309,425,395,422,494,413,584,395,618,382,639,366,652,348,657,330,658,313,653,296,630,262,593,230,547,201,497,175,403,136"/>
+<area shape="poly" id="edge5_Node000004_Node000003" title=" " alt="" coords="391,131,419,152,441,180,453,219,454,260,449,299,441,330,435,329,443,298,449,260,448,220,436,183,415,156,388,136"/>
+<area shape="rect" id="Node000005" href="$cache__erec_8h.html" title="Exact recursive normalizing constant of a multi&#45;list cache model." alt="" coords="272,181,427,221"/>
+<area shape="poly" id="edge6_Node000004_Node000005" title=" " alt="" coords="352,134,352,167,347,167,347,134"/>
+<area shape="poly" id="edge17_Node000004_Node000006" title=" " alt="" coords="394,131,430,152,465,179,495,217,519,257,551,329,546,331,514,260,490,220,461,183,427,156,392,136"/>
+<area shape="poly" id="edge18_Node000004_Node000013" title=" " alt="" coords="310,136,272,158,230,188,192,225,176,247,164,270,157,300,157,329,151,329,152,299,159,268,172,244,188,222,226,184,269,153,307,131"/>
+<area shape="poly" id="edge19_Node000004_Node000016" title=" " alt="" coords="311,136,283,156,262,183,256,200,254,219,257,255,251,256,249,219,251,199,258,180,280,152,308,131"/>
+<area shape="poly" id="edge7_Node000005_Node000002" title=" " alt="" coords="352,222,349,256,340,296,311,357,279,406,275,403,306,355,335,294,343,256,346,221"/>
+<area shape="poly" id="edge8_Node000005_Node000003" title=" " alt="" coords="362,221,419,329,414,331,357,223"/>
+<area shape="poly" id="edge9_Node000005_Node000006" title=" " alt="" coords="377,219,532,332,529,337,374,224"/>
+<area shape="poly" id="edge10_Node000005_Node000013" title=" " alt="" coords="273,220,225,240,204,254,185,271,169,299,162,329,156,328,164,297,181,268,200,250,223,235,271,216"/>
+<area shape="poly" id="edge12_Node000005_Node000016" title=" " alt="" coords="329,224,285,262,282,258,326,220"/>
+<area shape="poly" id="edge11_Node000013_Node000002" title=" " alt="" coords="175,366,233,406,230,410,172,370"/>
+<area shape="poly" id="edge13_Node000016_Node000002" title=" " alt="" coords="263,295,263,402,257,402,257,295"/>
+<area shape="poly" id="edge14_Node000016_Node000003" title=" " alt="" coords="288,292,390,335,388,340,286,297"/>
+<area shape="poly" id="edge15_Node000016_Node000006" title=" " alt="" coords="308,292,497,337,495,342,307,297"/>
+<area shape="poly" id="edge16_Node000016_Node000013" title=" " alt="" coords="245,297,187,337,184,332,242,292"/>
+</map>

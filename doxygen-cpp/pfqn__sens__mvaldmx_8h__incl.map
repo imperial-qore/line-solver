@@ -1,0 +1,49 @@
+<map id="include/line/api/pfqn/pfqn_sens_mvaldmx.h" name="include/line/api/pfqn/pfqn_sens_mvaldmx.h">
+<area shape="rect" id="Node000001" title="Exact queue&#45;length variances and covariances of a mixed open/closed product&#45;form network with limited..." alt="" coords="285,5,458,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="244,335,315,361"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="285,37,214,52,138,79,101,98,68,122,39,150,17,183,10,199,8,214,10,228,16,241,39,265,71,285,110,303,152,317,231,336,230,341,151,322,108,308,69,290,35,269,12,244,5,229,3,214,5,197,12,180,35,146,65,118,99,94,135,75,212,47,284,32"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="180,255,243,280"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="359,47,263,183,227,244,222,241,259,180,355,44"/>
+<area shape="rect" id="Node000004" href="$pfqn__sens__ldmx__ec_8h.html" title="Effective capacity terms of the mixed load&#45;dependent MVA of Bruell&#45;Balbo&#45;Afshari, together with their..." alt="" coords="409,93,545,133"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="397,44,445,83,442,87,393,48"/>
+<area shape="rect" id="Node000005" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="646,255,790,280"/>
+<area shape="poly" id="edge24_Node000001_Node000005" title=" " alt="" coords="459,39,524,59,556,73,586,91,627,126,662,167,709,241,704,244,657,170,623,130,583,95,554,78,522,64,458,44"/>
+<area shape="rect" id="Node000012" href="$error_8h.html" title="The exception types the port throws." alt="" coords="505,255,622,280"/>
+<area shape="poly" id="edge25_Node000001_Node000012" title=" " alt="" coords="459,34,487,42,514,54,539,70,559,92,570,110,576,129,582,170,579,210,573,242,568,241,574,209,576,170,571,131,565,112,555,95,535,75,512,59,485,47,458,39"/>
+<area shape="rect" id="Node000015" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="309,181,440,207"/>
+<area shape="poly" id="edge26_Node000001_Node000015" title=" " alt="" coords="375,46,377,168,371,168,369,46"/>
+<area shape="rect" id="Node000017" href="$population_8h.html" title="Population&#45;vector enumeration and combinatorics." alt="" coords="27,181,183,207"/>
+<area shape="poly" id="edge27_Node000001_Node000017" title=" " alt="" coords="307,48,255,68,204,96,159,133,124,172,120,169,155,130,201,91,252,63,305,43"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="481,133,480,165,476,204,464,245,443,282,322,333,320,328,439,278,460,243,471,203,475,164,475,133"/>
+<area shape="poly" id="edge5_Node000004_Node000003" title=" " alt="" coords="410,135,354,155,298,184,261,214,231,246,227,242,257,210,295,179,351,150,408,130"/>
+<area shape="poly" id="edge6_Node000004_Node000005" title=" " alt="" coords="508,131,690,245,687,249,506,136"/>
+<area shape="poly" id="edge13_Node000004_Node000012" title=" " alt="" coords="490,133,553,241,548,244,486,135"/>
+<area shape="poly" id="edge18_Node000004_Node000015" title=" " alt="" coords="454,136,402,175,399,171,450,131"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="1192,335,1255,361"/>
+<area shape="poly" id="edge7_Node000005_Node000006" title=" " alt="" coords="791,269,969,286,1076,302,1180,325,1188,328,1186,333,1179,331,1075,307,969,291,790,275"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="534,335,593,361"/>
+<area shape="poly" id="edge8_Node000005_Node000007" title=" " alt="" coords="697,283,600,331,598,327,694,278"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="1280,328,1434,368"/>
+<area shape="poly" id="edge9_Node000005_Node000008" title=" " alt="" coords="791,272,1000,291,1267,325,1266,331,1000,296,790,277"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="617,328,772,368"/>
+<area shape="poly" id="edge10_Node000005_Node000009" title=" " alt="" coords="717,281,707,315,702,314,712,279"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="796,328,995,368"/>
+<area shape="poly" id="edge11_Node000005_Node000010" title=" " alt="" coords="745,278,842,320,839,325,743,282"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="1018,328,1168,368"/>
+<area shape="poly" id="edge12_Node000005_Node000011" title=" " alt="" coords="775,277,1005,325,1004,330,774,283"/>
+<area shape="poly" id="edge14_Node000012_Node000002" title=" " alt="" coords="510,283,423,303,327,331,320,333,319,328,325,325,422,298,509,277"/>
+<area shape="poly" id="edge16_Node000012_Node000007" title=" " alt="" coords="566,280,566,321,561,321,561,280"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="423,335,510,361"/>
+<area shape="poly" id="edge15_Node000012_Node000013" title=" " alt="" coords="551,282,493,329,490,325,548,278"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="339,335,399,361"/>
+<area shape="poly" id="edge17_Node000012_Node000014" title=" " alt="" coords="533,283,411,330,407,332,405,327,409,326,531,278"/>
+<area shape="poly" id="edge19_Node000015_Node000002" title=" " alt="" coords="358,209,332,229,309,256,294,289,286,322,280,321,289,287,304,253,328,225,354,205"/>
+<area shape="poly" id="edge21_Node000015_Node000003" title=" " alt="" coords="349,209,252,251,250,247,347,204"/>
+<area shape="poly" id="edge22_Node000015_Node000005" title=" " alt="" coords="430,204,650,249,649,254,429,209"/>
+<area shape="poly" id="edge23_Node000015_Node000012" title=" " alt="" coords="406,204,521,247,519,252,404,209"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="319,255,430,280"/>
+<area shape="poly" id="edge20_Node000015_Node000016" title=" " alt="" coords="377,207,377,241,372,241,372,207"/>
+<area shape="poly" id="edge28_Node000017_Node000002" title=" " alt="" coords="114,205,136,240,169,278,206,305,243,327,241,331,203,310,166,282,132,243,109,208"/>
+<area shape="poly" id="edge29_Node000017_Node000003" title=" " alt="" coords="124,204,184,245,181,249,121,209"/>
+<area shape="poly" id="edge30_Node000017_Node000012" title=" " alt="" coords="179,204,492,252,491,258,178,209"/>
+</map>

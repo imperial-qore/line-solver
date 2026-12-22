@@ -1,0 +1,16 @@
+<map id="line::lal::QueueTable" name="line::lal::QueueTable">
+<area shape="rect" id="Node000001" title=" " alt="" coords="43,311,198,336"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="139,200,278,240"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="185,253,133,312,129,309,181,249"/>
+<area shape="rect" id="Node000003" href="$structline_1_1lal_1_1QueueRow.html" title="One row of getQueueTable(): Agent, QLen, Busy, Util, ArvR, Tput, RespT." alt="" coords="115,101,263,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="196,140,208,199,202,200,191,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="84,5,171,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="145,41,183,100,179,103,140,44"/>
+<area shape="rect" id="Node000008" href="$structline_1_1lal_1_1TableAttrs.html" title="The attrs of a LAL result table." alt="" coords="5,151,148,176"/>
+<area shape="poly" id="edge7_Node000008_Node000004" title=" " alt="" coords="101,41,90,56,81,81,77,107,78,151,73,151,72,107,76,79,85,53,97,38"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="287,101,416,127"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="329,138,277,178,241,202,238,198,274,174,325,134"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="332,5,371,31"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="354,45,354,101,349,101,349,45"/>
+<area shape="poly" id="edge6_Node000001_Node000008" title=" " alt="" coords="82,189,91,239,118,310,113,312,86,241,77,190"/>
+</map>

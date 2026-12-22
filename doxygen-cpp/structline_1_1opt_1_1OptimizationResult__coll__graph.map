@@ -1,0 +1,23 @@
+<map id="line::opt::OptimizationResult" name="line::opt::OptimizationResult">
+<area shape="rect" id="Node000001" title=" " alt="" coords="863,103,1071,129"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="505,5,668,45"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="683,35,760,49,839,67,937,101,935,106,838,72,758,54,682,40"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="163,77,298,102"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="282,70,323,59,417,42,505,30,506,36,418,47,325,64,283,75"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="505,69,668,109"/>
+<area shape="poly" id="edge6_Node000006_Node000003" title=" " alt="" coords="312,87,505,87,505,92,312,92"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,25,44,50"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,43,180,74,179,79,56,48"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,105,44,130"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="57,110,163,96,164,101,58,116"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="166,131,295,157"/>
+<area shape="poly" id="edge9_Node000008_Node000005" title=" " alt="" coords="55,135,69,140,118,148,166,148,166,154,117,153,67,145,53,140"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="682,93,863,106,862,111,681,99"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="504,134,669,159"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="683,142,838,132,887,126,888,131,839,137,683,147"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="309,142,504,143,504,149,309,147"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="543,186,630,211"/>
+<area shape="poly" id="edge10_Node000001_Node000009" title=" " alt="" coords="644,195,736,188,787,180,838,169,894,149,941,126,943,131,896,154,839,175,788,186,737,193,644,200"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="161,181,300,221"/>
+<area shape="poly" id="edge11_Node000009_Node000010" title=" " alt="" coords="314,198,543,196,543,202,314,203"/>
+</map>

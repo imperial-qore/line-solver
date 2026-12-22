@@ -1,0 +1,7 @@
+lang.+State
+===========
+
+.. mat:automodule:: lang.+State
+   :members:
+   :undoc-members:
+   :show-inheritance:

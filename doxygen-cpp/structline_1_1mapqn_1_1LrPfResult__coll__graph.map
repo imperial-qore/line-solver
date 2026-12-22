@@ -1,0 +1,9 @@
+<map id="line::mapqn::LrPfResult&lt; T &gt;" name="line::mapqn::LrPfResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of mapqn_bnd_lr_pf, mirroring the MATLAB result struct." alt="" coords="5,191,216,216"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="42,95,81,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="60,133,60,150,65,165,75,178,88,188,85,193,71,182,60,168,55,151,55,133"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="118,95,205,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="152,134,134,168,120,192,116,189,130,165,147,131"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="92,5,231,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="164,59,164,94,159,94,159,59"/>
+</map>

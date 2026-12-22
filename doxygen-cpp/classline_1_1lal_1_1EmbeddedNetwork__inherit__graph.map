@@ -1,0 +1,5 @@
+<map id="line::lal::EmbeddedNetwork" name="line::lal::EmbeddedNetwork">
+<area shape="rect" id="Node000001" title="A LINE Network embedded as one agent per node (EmbeddedNetwork)." alt="" coords="5,79,208,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1lal_1_1EmbeddedPart.html" title="An embedded LINE model seen by the LAL core (Python&#39;s EmbeddedNetwork / EmbeddedEnvironment duck type..." alt="" coords="21,5,193,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="109,44,109,79,104,79,104,44"/>
+</map>

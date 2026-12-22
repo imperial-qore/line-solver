@@ -1,0 +1,493 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Choosing the Right Solver &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Solver Reference" href="solver_reference.html" />
+    <link rel="prev" title="Quick Start Guide" href="quickstart.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../generated/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Choosing the Right Solver</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/pages/choosing_solver.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="quickstart.html" class="btn btn-neutral float-left" title="Quick Start Guide" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solver_reference.html" class="btn btn-neutral float-right" title="Solver Reference" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="choosing-the-right-solver">
+<h1>Choosing the Right Solver<a class="headerlink" href="#choosing-the-right-solver" title="Link to this heading"></a></h1>
+<section id="ask-the-model">
+<h2>Ask the model<a class="headerlink" href="#ask-the-model" title="Link to this heading"></a></h2>
+<p>The guidelines below say what each solver is <em>for</em>. To find out what a
+particular model can actually be solved with, ask the model:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">T</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">findSolver</span><span class="p">()</span>                <span class="o">%</span> <span class="n">every</span> <span class="p">(</span><span class="n">solver</span><span class="p">,</span> <span class="n">method</span><span class="p">)</span> <span class="n">pair</span> <span class="n">that</span> <span class="n">runs</span>
+<span class="n">T</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">findSolver</span><span class="p">(</span><span class="s1">'cdf'</span><span class="p">)</span>           <span class="o">%</span> <span class="o">...</span> <span class="n">that</span> <span class="n">returns</span> <span class="n">a</span> <span class="n">passage</span><span class="o">-</span><span class="n">time</span> <span class="n">law</span>
+<span class="n">T</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">findSolver</span><span class="p">(</span><span class="s1">'getCdfRespT'</span><span class="p">)</span>   <span class="o">%</span> <span class="n">the</span> <span class="n">same</span> <span class="n">question</span><span class="p">,</span> <span class="n">asked</span> <span class="n">by</span> <span class="n">accessor</span>
+<span class="n">T</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">findSolver</span><span class="p">(</span><span class="s1">''</span><span class="p">,</span> <span class="n">true</span><span class="p">)</span>        <span class="o">%</span> <span class="n">also</span> <span class="n">the</span> <span class="n">pairs</span> <span class="n">refused</span><span class="p">,</span> <span class="ow">and</span> <span class="n">why</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">findMethod</span></code> and <code class="docutils literal notranslate"><span class="pre">help</span></code> are aliases. The result is a table with one row per
+pair and the columns</p>
+<dl>
+<dt><code class="docutils literal notranslate"><span class="pre">Solver</span></code></dt><dd><p>the method family: <code class="docutils literal notranslate"><span class="pre">mva</span></code>, <code class="docutils literal notranslate"><span class="pre">ctmc</span></code>, <code class="docutils literal notranslate"><span class="pre">ldes</span></code>, …</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Method</span></code></dt><dd><p>the method name to pass as a solver method, e.g. <code class="docutils literal notranslate"><span class="pre">mva.exact</span></code>, so a row can be
+acted on directly:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">T</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">findSolver</span><span class="p">(</span><span class="s1">'cdf'</span><span class="p">);</span>
+<span class="n">solver</span> <span class="o">=</span> <span class="n">LINE</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">T</span><span class="o">.</span><span class="n">Method</span><span class="p">{</span><span class="mi">1</span><span class="p">});</span>
+</pre></div>
+</div>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Runnable</span></code></dt><dd><p>whether the model passes that method’s own support gate</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Class</span></code></dt><dd><p><code class="docutils literal notranslate"><span class="pre">exact</span></code>, <code class="docutils literal notranslate"><span class="pre">approx</span></code>, <code class="docutils literal notranslate"><span class="pre">bound</span></code> or <code class="docutils literal notranslate"><span class="pre">simulation</span></code>. Exactness is claimed of
+the <strong>model</strong>, not of the algorithm in the abstract: <code class="docutils literal notranslate"><span class="pre">mva.exact</span></code> reports
+<code class="docutils literal notranslate"><span class="pre">exact</span></code> on a product-form network and <code class="docutils literal notranslate"><span class="pre">approx</span></code> on one without a
+product-form solution.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Metrics</span></code></dt><dd><p>the measure groups the family can report: <code class="docutils literal notranslate"><span class="pre">avg</span></code>, <code class="docutils literal notranslate"><span class="pre">tran</span></code>, <code class="docutils literal notranslate"><span class="pre">cdf</span></code>,
+<code class="docutils literal notranslate"><span class="pre">prob</span></code>, <code class="docutils literal notranslate"><span class="pre">tranprob</span></code>, <code class="docutils literal notranslate"><span class="pre">sample</span></code>, <code class="docutils literal notranslate"><span class="pre">cache</span></code>, <code class="docutils literal notranslate"><span class="pre">loss</span></code>, <code class="docutils literal notranslate"><span class="pre">orbit</span></code>,
+<code class="docutils literal notranslate"><span class="pre">moment</span></code>, <code class="docutils literal notranslate"><span class="pre">sens</span></code>. This is what the first argument filters on.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">Reason</span></code></dt><dd><p>empty on a runnable row, otherwise the features that caused the refusal, so
+a refusal says what to change.</p>
+</dd>
+</dl>
+<p>The same report is available from the command line as
+<code class="docutils literal notranslate"><span class="pre">line-cli</span> <span class="pre">-f</span> <span class="pre">model.json</span> <span class="pre">--find-solver</span></code> (and <code class="docutils literal notranslate"><span class="pre">--find-solver-all</span></code> to keep the
+refused pairs).</p>
+</section>
+<section id="selection-guidelines">
+<h2>Selection Guidelines<a class="headerlink" href="#selection-guidelines" title="Link to this heading"></a></h2>
+<p>Use <strong>AUTO</strong> (or <strong>LINE</strong>) when:</p>
+<ul class="simple">
+<li><p>You want LINE to automatically select the best solver for your model</p></li>
+<li><p>You are not sure which solver is most appropriate</p></li>
+<li><p>The model may change and you want adaptive solver selection</p></li>
+</ul>
+<p>Use <strong>AG</strong> when:</p>
+<ul class="simple">
+<li><p>You have a Markovian network with synchronization or G-network negative customers/signals</p></li>
+<li><p>You want reversed-rate product-form (RCAT/INAP) approximations</p></li>
+</ul>
+<p>Use <strong>BA</strong> when:</p>
+<ul class="simple">
+<li><p>You want guaranteed upper/lower performance bounds rather than point approximations</p></li>
+<li><p>You are running fast capacity-planning sweeps or optimization loops</p></li>
+</ul>
+<p>Use <strong>CTMC</strong> when:</p>
+<ul class="simple">
+<li><p>You need exact solutions for a Markovian model</p></li>
+<li><p>The model is small to medium-sized (&lt;6000 states)</p></li>
+<li><p>You need detailed state probabilities, reward analysis, or transient analysis</p></li>
+<li><p>Precision is more important than speed</p></li>
+</ul>
+<p>Use <strong>FLD</strong> (alias <code class="docutils literal notranslate"><span class="pre">SolverFluid</span></code>) when:</p>
+<ul class="simple">
+<li><p>You have a large-scale model where CTMC would have too many states</p></li>
+<li><p>The model has many jobs or uses PS/INF/DPS scheduling</p></li>
+<li><p>Approximate solutions with fast ODE/DAE computation are acceptable</p></li>
+<li><p>You need transient analysis or passage-time distributions for large models</p></li>
+</ul>
+<p>Use <strong>LDES</strong> when:</p>
+<ul class="simple">
+<li><p>Your model uses non-Markovian distributions, heterogeneous servers, finite capacity regions, balking/retrials, or Petri-net transitions</p></li>
+<li><p>You want fast native discrete-event simulation with automatic MSER-5 warmup filtering and batch-means/spectral confidence intervals</p></li>
+<li><p>You want to warm-start simulation from an analytical solver via <code class="docutils literal notranslate"><span class="pre">initFromSolver</span></code></p></li>
+</ul>
+<p>Use <strong>JMT</strong> when:</p>
+<ul class="simple">
+<li><p>You want external discrete-event simulation cross-validation against Java Modelling Tools</p></li>
+<li><p>You need JSIM model export/import</p></li>
+</ul>
+<p>Use <strong>MAM</strong> when:</p>
+<ul class="simple">
+<li><p>You have open Markovian systems with MAP/BMAP/PH arrivals and service</p></li>
+<li><p>You need exact or matrix-analytic solutions for infinite state-space QBD/M/G/1-type models</p></li>
+</ul>
+<p>Use <strong>MVA</strong> when:</p>
+<ul class="simple">
+<li><p>You have a closed, open, or mixed product-form queueing network</p></li>
+<li><p>You need fast exact or approximate (AMVA) solutions for medium to large models</p></li>
+<li><p>Mean performance metrics are sufficient</p></li>
+</ul>
+<p>Use <strong>NC</strong> when:</p>
+<ul class="simple">
+<li><p>You need state probabilities or normalizing constants for closed networks</p></li>
+<li><p>The model is product-form and you prefer exact, asymptotic (RD/NRP), or sampling-based methods</p></li>
+</ul>
+<p>Use <strong>SSA</strong> when:</p>
+<ul class="simple">
+<li><p>You need sample paths with detailed Markovian phase information</p></li>
+<li><p>You want tau-leaping or next-reaction stochastic simulation</p></li>
+</ul>
+<p>Use <strong>UQ</strong> (or <strong>POST</strong>) when:</p>
+<ul class="simple">
+<li><p>Model parameters are uncertain and specified as <code class="docutils literal notranslate"><span class="pre">Prior</span></code> distributions over discrete alternatives</p></li>
+</ul>
+</section>
+<section id="performance-considerations">
+<h2>Performance Considerations<a class="headerlink" href="#performance-considerations" title="Link to this heading"></a></h2>
+<p><strong>Speed (fastest to slowest):</strong></p>
+<ol class="arabic simple">
+<li><p>BA (closed-form bounds), MVA (approximate methods)</p></li>
+<li><p>NC (sampling/asymptotic methods), AG, FLD</p></li>
+<li><p>MAM (for QBD models)</p></li>
+<li><p>CTMC (small models)</p></li>
+<li><p>LDES, SSA, JMT (simulation)</p></li>
+</ol>
+<p><strong>Accuracy (most accurate to approximate):</strong></p>
+<ol class="arabic simple">
+<li><p>CTMC (exact for Markovian models)</p></li>
+<li><p>MAM (exact for QBD models)</p></li>
+<li><p>NC with exact methods, MVA with exact methods</p></li>
+<li><p>NC with sampling, MVA approximations, AG</p></li>
+<li><p>FLD approximations</p></li>
+<li><p>BA (certified lower/upper bounds)</p></li>
+<li><p>LDES / JMT / SSA (simulation - statistical accuracy)</p></li>
+</ol>
+<p><strong>Scalability (supports largest models):</strong></p>
+<ol class="arabic simple">
+<li><p>BA, FLD, MVA (approximate)</p></li>
+<li><p>LDES, SSA, JMT (simulation)</p></li>
+<li><p>NC (with sampling/asymptotic expansions), AG</p></li>
+<li><p>MAM (for QBD structure)</p></li>
+<li><p>CTMC (limited by state space)</p></li>
+</ol>
+</section>
+<section id="see-also">
+<h2>See Also<a class="headerlink" href="#see-also" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="solver_reference.html"><span class="doc">Solver Reference</span></a> - Complete solver method reference</p></li>
+<li><p><a class="reference internal" href="quickstart.html"><span class="doc">Quick Start</span></a> - Getting started with LINE solvers</p></li>
+<li><p><a class="reference internal" href="examples.html"><span class="doc">Examples</span></a> - Example models using different solvers</p></li>
+</ul>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="quickstart.html" class="btn btn-neutral float-left" title="Quick Start Guide" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solver_reference.html" class="btn btn-neutral float-right" title="Solver Reference" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

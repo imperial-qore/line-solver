@@ -1,0 +1,10 @@
+<map id="line::mam::LdqbdMphcBlocks&lt; T &gt;" name="line::mam::LdqbdMphcBlocks&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The three block lists of a level&#45;dependent QBD, as ldqbd takes them." alt="" coords="5,348,256,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="61,197,200,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="133,251,133,348,128,348,128,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="111,5,150,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="130,45,125,101,126,153,131,197,125,197,121,153,120,101,125,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="203,101,333,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="160,36,253,99,250,103,157,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="243,137,158,199,155,195,240,133"/>
+</map>

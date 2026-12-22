@@ -1,0 +1,15 @@
+<map id="include/line/api/wfn/wfn_place.h" name="include/line/api/wfn/wfn_place.h">
+<area shape="rect" id="Node000001" title="A place of a WorkflowNet." alt="" coords="45,5,194,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,167,76,192"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="112,47,55,155,51,153,107,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="101,167,159,192"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="123,46,131,153,126,153,118,46"/>
+<area shape="rect" id="Node000004" href="$error_8h.html" title="The exception types the port throws." alt="" coords="157,93,274,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="144,43,192,82,189,87,141,48"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="188,121,83,164,81,159,186,116"/>
+<area shape="poly" id="edge6_Node000004_Node000003" title=" " alt="" coords="203,121,156,160,153,156,200,117"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="184,167,271,192"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="220,119,226,153,220,154,215,119"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="295,167,355,192"/>
+<area shape="poly" id="edge7_Node000004_Node000006" title=" " alt="" coords="234,116,297,157,294,161,231,121"/>
+</map>

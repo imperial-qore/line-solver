@@ -1,0 +1,32 @@
+<map id="line::fluid::petri::PetriMode" name="line::fluid::petri::PetriMode">
+<area shape="rect" id="Node000001" title="One firing mode of one transition, with its arcs and its firing process." alt="" coords="891,424,1011,464"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="597,25,684,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="698,26,739,24,785,28,829,40,850,51,869,65,888,92,904,132,928,237,943,345,951,424,945,424,938,345,923,238,899,134,883,94,865,69,847,55,827,45,784,33,739,29,698,31"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,17,300,57"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="314,35,597,35,597,40,314,40"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="547,194,734,219"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="713,189,751,187,792,189,832,199,868,218,891,239,910,265,924,293,934,323,947,379,951,423,946,424,942,380,929,324,919,295,905,268,887,243,865,222,830,204,791,195,751,192,713,195"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="166,383,295,409"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="244,370,277,328,298,306,323,287,377,259,436,238,493,223,547,213,548,219,495,228,437,243,379,264,325,292,302,310,281,331,249,373"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="558,301,723,326"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="262,374,291,359,323,347,383,332,445,322,557,312,558,317,446,327,384,337,325,352,293,364,265,379"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="571,358,710,383"/>
+<area shape="poly" id="edge11_Node000010_Node000005" title=" " alt="" coords="309,386,324,385,571,371,571,376,324,391,309,392"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="547,421,734,461"/>
+<area shape="poly" id="edge13_Node000011_Node000005" title=" " alt="" coords="268,412,295,424,325,433,381,443,440,447,547,447,547,452,439,452,381,448,323,439,293,429,266,417"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="541,497,740,551"/>
+<area shape="poly" id="edge15_Node000012_Node000005" title=" " alt="" coords="245,420,275,473,298,498,325,518,378,537,433,546,489,546,541,542,541,547,489,552,433,551,376,542,323,522,294,502,271,476,240,423"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="553,576,728,616"/>
+<area shape="poly" id="edge17_Node000013_Node000005" title=" " alt="" coords="238,422,246,463,262,512,287,559,305,580,325,596,342,604,364,608,422,612,489,610,553,604,553,610,489,615,422,618,364,614,340,609,323,601,301,584,283,562,257,514,241,464,232,423"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,383,44,409"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="58,393,166,393,166,399,58,399"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="705,328,741,343,765,360,793,371,816,376,839,381,868,391,922,421,919,426,866,396,838,386,814,381,791,376,763,365,739,348,703,333"/>
+<area shape="rect" id="Node000008" href="$classline_1_1Matrix.html" title=" " alt="" coords="555,641,726,666"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="730,664,765,664,800,660,834,650,865,634,885,617,901,596,924,549,938,502,945,464,950,465,943,503,929,551,905,599,888,620,868,638,836,655,801,665,765,670,730,670"/>
+<area shape="rect" id="Node000009" href="$classline_1_1Matrix.html" title=" " alt="" coords="163,641,298,666"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="312,651,555,651,555,656,312,656"/>
+<area shape="poly" id="edge10_Node000001_Node000010" title=" " alt="" coords="685,386,765,413,829,427,891,436,890,441,829,432,763,419,683,391"/>
+<area shape="poly" id="edge12_Node000001_Node000011" title=" " alt="" coords="731,461,764,467,815,471,866,467,891,461,892,467,867,472,815,476,764,472,730,467"/>
+<area shape="poly" id="edge14_Node000001_Node000012" title=" " alt="" coords="753,522,810,515,866,500,898,483,926,462,929,466,901,488,868,505,811,520,754,527"/>
+<area shape="poly" id="edge16_Node000001_Node000013" title=" " alt="" coords="742,589,805,576,836,565,865,550,889,531,909,508,937,463,942,466,913,511,893,535,868,554,838,570,807,581,743,594"/>
+</map>

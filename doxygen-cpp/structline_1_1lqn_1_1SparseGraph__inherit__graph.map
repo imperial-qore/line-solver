@@ -1,0 +1,5 @@
+<map id="line::lqn::SparseGraph&lt; T &gt;" name="line::lqn::SparseGraph&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A sparse square matrix over element indices, held as a dense vector of rows with an explicit nonzero ..." alt="" coords="5,5,208,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1lqn_1_1SparseGraph.html" title=" " alt="" coords="24,101,189,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="109,45,109,101,104,101,104,45"/>
+</map>

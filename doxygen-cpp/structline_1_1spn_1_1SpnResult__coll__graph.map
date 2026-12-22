@@ -1,0 +1,15 @@
+<map id="line::spn::SpnResult&lt; T &gt;" name="line::spn::SpnResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Descriptor, diagram and metadata returned together." alt="" coords="5,427,193,452"/>
+<area shape="rect" id="Node000002" href="$structline_1_1mdd_1_1MddStruct.html" title="Plain&#45;array export of an MDD, the input contract of mdd_mcd." alt="" coords="21,331,178,356"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,370,102,426,97,426,97,370"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="9,168,147,193"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="84,207,100,330,95,331,79,207"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="103,5,232,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="114,39,95,56,82,84,76,115,79,168,73,168,71,115,76,83,91,53,111,35"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="160,219,343,259"/>
+<area shape="poly" id="edge7_Node000006_Node000004" title=" " alt="" coords="168,44,170,91,174,118,182,143,206,184,234,217,230,220,201,187,177,145,169,119,165,92,163,45"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="335,103,509,143"/>
+<area shape="poly" id="edge6_Node000007_Node000004" title=" " alt="" coords="210,33,376,100,374,105,208,38"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="214,268,118,333,115,328,211,264"/>
+<area shape="poly" id="edge5_Node000006_Node000007" title=" " alt="" coords="384,153,281,221,278,216,381,148"/>
+</map>

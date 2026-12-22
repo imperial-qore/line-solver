@@ -1,0 +1,19 @@
+<map id="include/line/api/snc/snc_env_poisson.h" name="include/line/api/snc/snc_env_poisson.h">
+<area shape="rect" id="Node000001" title="MGF arrival envelope of a Poisson flow with unit&#45;size jobs." alt="" coords="107,5,255,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,68,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="147,48,71,89,69,84,145,43"/>
+<area shape="rect" id="Node000003" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="92,93,269,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="183,46,183,79,178,79,178,46"/>
+<area shape="rect" id="Node000005" href="$error_8h.html" title="The exception types the port throws." alt="" coords="310,93,427,119"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="227,43,329,85,327,90,225,48"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="120,167,207,192"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="180,120,172,154,167,153,175,118"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="231,167,301,192"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="354,121,296,161,293,156,351,116"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="325,167,412,192"/>
+<area shape="poly" id="edge6_Node000005_Node000007" title=" " alt="" coords="371,119,371,153,366,153,366,119"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="437,167,495,192"/>
+<area shape="poly" id="edge7_Node000005_Node000008" title=" " alt="" coords="386,117,440,156,437,160,383,121"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="520,167,580,192"/>
+<area shape="poly" id="edge8_Node000005_Node000009" title=" " alt="" coords="399,116,509,159,507,164,397,121"/>
+</map>

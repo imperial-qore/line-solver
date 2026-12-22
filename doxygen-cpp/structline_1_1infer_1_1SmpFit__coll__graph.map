@@ -1,0 +1,21 @@
+<map id="line::infer::SmpFit" name="line::infer::SmpFit">
+<area shape="rect" id="Node000001" title="What infer_smp returns." alt="" coords="295,479,432,504"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="281,116,368,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="342,153,347,165,358,210,366,258,372,350,371,428,367,479,362,478,365,428,366,350,360,258,353,211,342,166,337,155"/>
+<area shape="rect" id="Node000005" href="$structline_1_1infer_1_1SmpArc.html" title="One fitted transition." alt="" coords="157,272,300,297"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="306,153,296,167,286,189,282,208,277,227,266,249,245,273,241,270,261,247,272,225,276,206,281,187,292,164,301,150"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="255,5,394,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="327,59,327,116,322,116,322,59"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="159,368,298,408"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="262,415,310,453,346,476,343,481,307,457,259,419"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="231,311,231,368,226,368,226,311"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="89,116,254,141"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="179,154,191,198,208,247,222,270,217,273,204,249,185,200,174,155"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="43,13,172,38"/>
+<area shape="poly" id="edge8_Node000004_Node000007" title=" " alt="" coords="88,50,56,88,25,138,15,165,9,193,10,220,19,247,50,288,90,321,133,347,174,366,172,370,131,351,87,325,46,291,14,249,5,221,4,193,10,164,21,136,52,85,84,46"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="124,48,166,114,162,117,120,51"/>
+<area shape="rect" id="Node000009" href="$classline_1_1Matrix.html" title=" " alt="" coords="401,375,571,401"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="463,412,379,481,376,477,460,407"/>
+<area shape="rect" id="Node000010" href="$classline_1_1Matrix.html" title=" " alt="" coords="419,272,553,297"/>
+<area shape="poly" id="edge10_Node000009_Node000010" title=" " alt="" coords="489,311,489,375,483,375,483,311"/>
+</map>

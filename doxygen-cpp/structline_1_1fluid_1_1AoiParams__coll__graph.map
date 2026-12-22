@@ -1,0 +1,13 @@
+<map id="line::fluid::AoiParams" name="line::fluid::AoiParams">
+<area shape="rect" id="Node000001" title="The (tau, T) / (sigma, S) pairs and the preemption probability." alt="" coords="107,313,266,339"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="5,197,176,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="111,232,179,311,175,315,107,235"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="23,101,158,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="93,141,93,197,88,197,88,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="200,197,365,223"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="266,235,199,315,195,311,262,232"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="218,101,347,127"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="285,141,285,197,280,197,280,141"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="263,5,302,31"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="285,45,285,101,280,101,280,45"/>
+</map>

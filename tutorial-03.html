@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 3: Machine Interference Problem" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, closed networks" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 3: Machine Interference Problem - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html" selected="selected">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-02.html">&larr; Prev: Tutorial 02</a></span><span class="nav-next"><a href="tutorial-04.html">Next: Tutorial 04 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-03" class="tutorial-section">
+	<h2>Tutorial 3: Machine Interference Problem</h2>
+	<p class="tutorial-subtitle">The machine interference problem (also known as the repairmen problem) is a classic closed queueing network. A set of machines alternate between working (in a delay node) and being repaired (in a queue with multiple servers). This example demonstrates closed queueing networks and CTMC analysis.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut03_repairmen_network.png" alt="Machine Interference Problem Network Diagram" style="max-width: 300px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Example 3: Machine interference problem
+model = Network('MRP');
+%% Block 1: nodes
+delay = Delay(model,'WorkingState');
+queue = Queue(model, 'RepairQueue', SchedStrategy.FCFS);
+queue.setNumberOfServers(2);
+%% Block 2: classes
+cclass = ClosedClass(model, 'Machines', 3, delay);
+delay.setService(cclass, Exp(0.5));
+queue.setService(cclass, Exp(4.0));
+%% Block 3: topology
+model.link(Network.serialRouting(delay,queue));
+%% Block 4: solution
+solver = CTMC(model);
+ctmcAvgTable = solver.avgTable()
+
+StateSpace = solver.stateSpace()
+InfGen = full(solver.generator())
+CTMC.printInfGen(InfGen,StateSpace)</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+model = Network('MRP')
+# Block 1: nodes
+delay = Delay(model, 'WorkingState')
+queue = Queue(model, 'RepairQueue', SchedStrategy.FCFS)
+queue.set_number_of_servers(2)
+# Block 2: classes
+cclass = ClosedClass(model, 'Machines', 3, delay)
+delay.set_service(cclass, Exp(0.5))
+queue.set_service(cclass, Exp(4.0))
+# Block 3: topology
+model.link(Network.serial_routing(delay, queue))
+# Block 4: solution
+solver = CTMC(model)
+ctmcAvgTable = solver.avg_table()
+
+stateSpace, nodeStateSpace = solver.state_space()
+infGen, eventFilt = solver.generator()
+CTMC.print_inf_gen(infGen, stateSpace)</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.lang.ClosedClass;
+import jline.lang.nodes.Delay;
+import jline.solvers.NetworkAvgTable;
+import jline.solvers.ctmc.CTMC;
+import jline.util.matrix.Matrix;
+
+Network model = new Network("MRP");
+Delay delay = new Delay(model, "WorkingState");
+Queue queue = new Queue(model, "RepairQueue", SchedStrategy.FCFS);
+queue.setNumberOfServers(2);
+
+ClosedClass closedClass = new ClosedClass(model, "Machines", 3, delay);
+delay.setService(closedClass, new Exp(0.5));
+queue.setService(closedClass, new Exp(4.0));
+model.link(Network.serialRouting(delay, queue));
+
+CTMC solver = new CTMC(model);
+NetworkAvgTable ctmcAvgTable = solver.avgTable();
+ctmcAvgTable.print();
+Matrix stateSpace = solver.stateSpace().stateSpace;
+Matrix infGen = solver.generator().infGen;
+stateSpace.print();
+infGen.print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/solvers/ctmc/solver_ctmc_analyzer.h"
+#include "line/solvers/ctmc/solver_ctmc_getters.h"
+
+const double S = 2, N = 3;
+Network model("MRP");
+Delay delay(model, "WorkingState");
+Queue queue(model, "RepairQueue", SchedStrategy::FCFS);
+queue.set_number_of_servers(S);
+ClosedClass cclass(model, "Machines", N, delay);
+delay.set_service(cclass, Exp(0.5));
+queue.set_service(cclass, Exp(4.0));
+
+Routing P;
+P.set(delay, queue, 1.0);
+P.set(queue, delay, 1.0);
+model.link(P);
+
+ctmc::CtmcOptions opt;
+const mva::AvgResult&lt;double&gt; res =
+    ctmc::solver_ctmc_run_analyzer(model.get_struct(), opt);
+const ctmc::CtmcStateSpace&lt;double&gt; space =
+    ctmc::ctmc_get_state_space(model.get_struct(), opt);
+const ctmc::CtmcGenerator&lt;double&gt; gen =
+    ctmc::ctmc_get_generator(model.get_struct(), opt);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<pre>ctmcAvgTable =
+      Station       JobClass     QLen       Util       RespT     ResidT      ArvR      Tput
+    ____________    ________    _______    _______    _______    _______    ______    ______
+    WorkingState    Machines     2.6648     2.6648          2          2    1.3324    1.3324
+    RepairQueue     Machines    0.33516    0.16655    0.25154    0.25154    1.3324    1.3324
+
+StateSpace =
+     0     1     2
+     1     0     2
+     2     0     1
+     3     0     0
+
+InfGen =
+   -8.0000    8.0000         0         0
+    0.5000   -8.5000    8.0000         0
+         0    1.0000   -5.0000    4.0000
+         0         0    1.5000   -1.5000
+
+[0 1 2]->[1 0 2]: 8.000000
+[1 0 2]->[0 1 2]: 0.500000
+[1 0 2]->[2 0 1]: 8.000000
+[2 0 1]->[1 0 2]: 1.000000
+[2 0 1]->[3 0 0]: 4.000000
+[3 0 0]->[2 0 1]: 1.500000</pre>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html" selected="selected">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-02.html">&larr; Prev: Tutorial 02</a></span><span class="nav-next"><a href="tutorial-04.html">Next: Tutorial 04 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

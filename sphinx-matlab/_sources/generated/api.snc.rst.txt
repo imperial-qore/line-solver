@@ -1,0 +1,7 @@
+api.snc
+=======
+
+.. mat:automodule:: api.snc
+   :members:
+   :undoc-members:
+   :show-inheritance:

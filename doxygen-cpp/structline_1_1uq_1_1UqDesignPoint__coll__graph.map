@@ -1,0 +1,11 @@
+<map id="line::uq::UqDesignPoint&lt; T &gt;" name="line::uq::UqDesignPoint&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One design point: a concrete distribution for every Prior, and its weight." alt="" coords="5,328,217,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="144,5,183,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="157,44,141,93,126,151,118,218,114,328,109,328,113,217,121,150,136,92,152,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="127,217,282,257"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="168,44,179,126,202,217,196,218,174,127,163,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="257,101,387,127"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="196,35,304,99,301,103,193,40"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="180,269,124,330,120,326,176,266"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="303,139,225,219,221,215,299,135"/>
+</map>

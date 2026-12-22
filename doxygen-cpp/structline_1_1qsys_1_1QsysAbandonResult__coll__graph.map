@@ -1,0 +1,10 @@
+<map id="line::qsys::QsysAbandonResult&lt; T &gt;" name="line::qsys::QsysAbandonResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Steady&#45;state measures of a multiserver queue with customer abandonment." alt="" coords="5,553,265,579"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="116,5,155,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="132,44,121,93,113,151,107,262,113,373,124,477,136,553,131,553,119,478,107,374,101,262,107,150,116,92,127,43"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="181,101,311,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="161,38,234,99,231,103,158,42"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="173,397,338,423"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="240,435,147,555,142,551,236,432"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="250,141,250,151,258,397,252,397,245,151,244,141"/>
+</map>

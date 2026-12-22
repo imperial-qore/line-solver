@@ -1,0 +1,11 @@
+<map id="line::spn::SpnMetrics&lt; T &gt;" name="line::spn::SpnMetrics&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The stationary measures of Sec." alt="" coords="5,308,200,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="123,5,162,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="139,45,123,113,109,198,105,260,105,308,100,308,100,260,104,197,118,112,134,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="119,197,294,237"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="146,44,149,83,159,126,176,164,195,196,191,199,171,166,153,128,144,84,140,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="237,101,366,127"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="175,35,283,99,280,103,173,40"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="179,249,116,310,113,306,176,245"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="283,139,226,199,223,195,279,135"/>
+</map>

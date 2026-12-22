@@ -1,0 +1,20 @@
+<map id="line::lqn::srvn_detail::Work" name="line::lqn::srvn_detail::Work">
+<area shape="rect" id="Node000001" title="An entry phase or an activity: the s, c, f, Z, M values and the calls." alt="" coords="1279,131,1433,171"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="193,142,280,167"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="257,130,291,98,338,64,392,37,422,28,453,25,1108,25,1142,28,1176,37,1240,64,1294,98,1334,128,1330,133,1291,102,1237,69,1175,42,1142,34,1108,31,453,31,423,34,394,42,340,68,295,102,261,134"/>
+<area shape="rect" id="Node000004" href="$structline_1_1lqn_1_1srvn__detail_1_1Val.html" title="A number as written: its source spelling and its value." alt="" coords="363,142,545,167"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="294,152,362,152,362,157,294,157"/>
+<area shape="rect" id="Node000006" href="$structline_1_1lqn_1_1srvn__detail_1_1Call.html" title=" " alt="" coords="663,192,817,232"/>
+<area shape="poly" id="edge7_Node000006_Node000002" title=" " alt="" coords="268,173,311,200,363,220,442,233,522,236,597,232,662,224,663,229,598,237,522,241,441,238,362,225,309,204,265,178"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,135,144,175"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="157,152,193,152,193,157,157,157"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="559,152,1279,148,1279,154,559,157"/>
+<area shape="poly" id="edge8_Node000006_Node000004" title=" " alt="" coords="502,169,570,189,663,204,662,209,569,195,500,175"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="1021,192,1192,232"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="1205,200,1254,189,1312,168,1314,173,1255,195,1206,205"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="831,209,1021,209,1021,215,831,215"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="675,283,805,309"/>
+<area shape="poly" id="edge9_Node000005_Node000007" title=" " alt="" coords="818,288,905,277,997,257,1066,230,1068,234,998,263,906,283,819,293"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="435,286,473,311"/>
+<area shape="poly" id="edge10_Node000007_Node000008" title=" " alt="" coords="487,296,675,294,675,299,487,301"/>
+</map>

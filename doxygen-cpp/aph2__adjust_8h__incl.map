@@ -1,0 +1,31 @@
+<map id="include/line/api/mam/aph2_adjust.h" name="include/line/api/mam/aph2_adjust.h">
+<area shape="rect" id="Node000001" title="Nearest APH(2)&#45;feasible values of the second and third moments (matlab/lib/m3a/m3a/aph2/aph2_adjust...." alt="" coords="331,5,489,45"/>
+<area shape="rect" id="Node000002" href="$map__fit__detail_8h.html" title="Scalar helpers shared by the MAP/PH moment&#45;matching headers." alt="" coords="329,93,491,133"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="413,46,413,79,407,79,407,46"/>
+<area shape="rect" id="Node000004" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="465,181,609,207"/>
+<area shape="poly" id="edge15_Node000001_Node000004" title=" " alt="" coords="448,43,478,64,505,92,525,130,535,167,530,168,520,132,501,95,475,68,445,48"/>
+<area shape="rect" id="Node000010" href="$error_8h.html" title="The exception types the port throws." alt="" coords="194,181,311,207"/>
+<area shape="poly" id="edge16_Node000001_Node000010" title=" " alt="" coords="380,48,349,69,320,95,290,133,267,170,263,168,285,130,316,92,346,65,377,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="379,262,441,287"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="413,133,413,248,407,248,407,133"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="442,131,508,172,505,176,439,136"/>
+<area shape="poly" id="edge10_Node000002_Node000010" title=" " alt="" coords="373,136,289,177,287,173,371,131"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="519,209,442,257,439,252,517,205"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="295,262,354,287"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="502,209,368,257,363,259,361,254,366,252,500,204"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="639,255,794,295"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="564,204,662,247,660,252,562,209"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="818,255,973,295"/>
+<area shape="poly" id="edge7_Node000004_Node000007" title=" " alt="" coords="589,204,805,251,804,256,588,209"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="997,255,1196,295"/>
+<area shape="poly" id="edge8_Node000004_Node000008" title=" " alt="" coords="609,202,984,252,983,257,609,207"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="466,255,615,295"/>
+<area shape="poly" id="edge9_Node000004_Node000009" title=" " alt="" coords="540,207,542,241,536,241,535,207"/>
+<area shape="poly" id="edge13_Node000010_Node000005" title=" " alt="" coords="265,205,307,250,303,253,261,209"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="5,262,76,287"/>
+<area shape="poly" id="edge11_Node000010_Node000011" title=" " alt="" coords="221,209,88,257,83,259,81,254,86,252,219,204"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="100,262,187,287"/>
+<area shape="poly" id="edge12_Node000010_Node000012" title=" " alt="" coords="238,209,172,256,169,252,235,205"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="211,262,271,287"/>
+<area shape="poly" id="edge14_Node000010_Node000013" title=" " alt="" coords="254,207,247,249,242,248,248,206"/>
+</map>

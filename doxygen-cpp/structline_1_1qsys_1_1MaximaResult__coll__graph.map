@@ -1,0 +1,9 @@
+<map id="line::qsys::MaximaResult&lt; T &gt;" name="line::qsys::MaximaResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Two&#45;moment description of a maximum." alt="" coords="5,271,229,296"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="25,95,63,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="40,133,33,188,36,218,48,245,60,259,77,268,74,273,57,263,43,248,31,219,28,188,34,133"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="149,95,235,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="194,134,187,189,179,219,165,248,153,262,139,273,136,269,149,258,160,245,174,218,182,188,189,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="123,5,261,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="195,59,195,94,189,94,189,59"/>
+</map>

@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Shared Solver Options Documentation" />
+	<meta name="keywords" content="LINE solver, shared solver options, configuration, defaults" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Shared Solver Options - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>Shared Solver Options</h2>
+
+	<p>This reference documents the MATLAB LINE options interface. The top-level fields belong to <code>options</code>; shared and solver-specific settings belong to <code>options.config</code>. Defaults are MATLAB defaults unless indicated otherwise. A field affects only the solvers and methods that read it.</p>
+	<p><a href="#usage">Usage</a> &middot; <a href="#top-level">Top-level options</a> &middot; <a href="#shared-config">Shared configuration</a> &middot; <a href="#fixed-point">Fixed-point driver</a> &middot; <a href="#ode-integrators">ODE integrators</a> &middot; <a href="#solver-specific">Solver-specific options</a></p>
+	<div class="solver-section" id="usage">
+	<h3>Set options</h3>
+	<p>Start from the solver defaults and pass an options struct to configure any field in this reference. Name/value pairs also work for registered keys such as <code>method</code> and <code>iter_tol</code>. <code>Solver.mergeOptions</code> merges partial <code>config</code> and <code>odesolvers</code> structs, preserving their other defaults.</p>
+	<p>The MATLAB dotted shorthand is supported for <code>config.eventcache</code>, <code>config.warmupfrac</code>, <code>config.highvar</code>, <code>config.multiserver</code>, <code>config.np_priority</code>, <code>config.replications</code> and <code>config.fork_join</code>. Set other configuration fields directly on the struct, for example <code>opt.config.mem_tol = 1e-8</code>. Likewise, set <code>events</code>, <code>ctmc_max_states</code>, <code>replications</code>, <code>rest_url</code> and <code>rewardIterations</code> on the struct; these fields are read by solvers but are not registered as name/value keys.</p>
+	<div class="code-block">
+	<button class="copy-button">Copy</button>
+	<pre><code class="language-matlab">% model is an existing Network; choose a method compatible with it.
+solver = SolverMVA(model, 'method', 'amva', ...
+    'iter_tol', 1e-8, 'config.multiserver', 'conway');
+
+% The equivalent struct style:
+opt = SolverOptions('MVA');
+opt.method = 'amva';
+opt.iter_tol = 1e-8;
+opt.config.multiserver = 'conway';
+solver = SolverMVA(model, opt);
+solver.listValidMethods()
+
+% AUTO accepts family-qualified method names:
+solver = LINE(model, 'method', 'nc.comom');</code></pre>
+	</div>
+	<p><code>unset</code>, <code>derived</code>, <code>cap</code> and <code>method default</code> mean that the consumer supplies a model- or method-dependent value; they are not literal option values. Fields marked internal carry state between solver passes and are normally left alone.</p>
+	</div>
+
+	<div class="solver-section" id="top-level">
+	<h3>Top-level options</h3>
+	<table class="algorithm-table solver-reference">
+	<caption>Fields of options</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="option-cache"><th scope="row"><code>cache</code></th><td><code>true</code></td><td>Reuse the stored average results on a repeat <code>getAvg</code>; <code>false</code> re-solves every call.</td></tr>
+	<tr id="option-config"><th scope="row"><code>config</code></th><td><code>struct()</code></td><td>Per-solver sub-struct; shared fields are below and specialized fields are on each solver page.</td></tr>
+	<tr id="option-confint"><th scope="row"><code>confint</code></th><td><code>false</code></td><td>Confidence intervals for simulation solvers: <code>true</code> means 95%, a number in (0,1) is the level itself.</td></tr>
+	<tr id="option-ctmc_max_states"><th scope="row"><code>ctmc_max_states</code></th><td><code>3e6</code></td><td>Hard cap on the generated CTMC state space; <code>State.spaceGenerator</code> refuses above it and says to raise this.</td></tr>
+	<tr id="option-cutoff"><th scope="row"><code>cutoff</code></th><td><code>Inf</code> (CTMC: <code>10</code>)</td><td>Per-class truncation of an open or mixed queue-length dimension when a finite state space is needed.</td></tr>
+	<tr id="option-events"><th scope="row"><code>events</code></th><td><code>NaN</code></td><td>Simulation budget counted in events rather than samples; <code>NaN</code> leaves the budget to <code>samples</code>.</td></tr>
+	<tr id="option-force"><th scope="row"><code>force</code></th><td><code>false</code></td><td>Bypass the state-space size controls and solve anyway.</td></tr>
+	<tr id="option-init_sol"><th scope="row"><code>init_sol</code></th><td><code>[]</code></td><td>Initial state or initial queue lengths to start the solver from, in station-major order.</td></tr>
+	<tr id="option-init_jobs"><th scope="row"><code>init_jobs</code></th><td><code>[]</code></td><td>LDES only: job-level initial state, one row per job <code>[station, class, remaining, elapsed, qage, sage, order, id]</code> with 1-based station and class indexes; takes precedence over <code>init_sol</code> and implies <code>track_jobs</code>.</td></tr>
+	<tr id="option-iter_max"><th scope="row"><code>iter_max</code></th><td><code>1000</code> (ENV/AG/MAM <code>100</code>, FLD/LN <code>200</code>, UQ <code>1</code>)</td><td>Maximum iterations of the outer fixed point of the solver.</td></tr>
+	<tr id="option-iter_tol"><th scope="row"><code>iter_tol</code></th><td><code>1e-4</code> (MVA/BA <code>1e-6</code>, LN <code>5e-3</code>)</td><td>Convergence tolerance that stops that fixed point.</td></tr>
+	<tr id="option-keep"><th scope="row"><code>keep</code></th><td><code>true</code> (LDES <code>false</code>)</td><td>Keep the intermediate files a subprocess wrapper writes (JMT, LQNS); <code>false</code> deletes the folder afterwards.</td></tr>
+	<tr id="option-lang"><th scope="row"><code>lang</code></th><td><code>'matlab'</code> (LDES <code>'java'</code>)</td><td>Which backend runs the solver: <code>'matlab'</code>, <code>'java'</code> (JLINE), <code>'python'</code> (native line_solver) or <code>'cpp'</code>.  The MATLAB session can override the default with LINEDefaultLang / LINE_DEFAULT_LANG.</td></tr>
+	<tr id="option-level"><th scope="row"><code>level</code></th><td><code>2</code></td><td>BA only: hierarchy level of <code>pbh</code>, <code>bjbh</code>, <code>cbh</code>, and <code>sib</code>.</td></tr>
+	<tr id="option-method"><th scope="row"><code>method</code></th><td><code>'default'</code></td><td>The algorithm to run; each solver page lists its accepted names and aliases.</td></tr>
+	<tr id="option-odesolvers"><th scope="row"><code>odesolvers</code></th><td>5 handles</td><td>The ODE integrators the fluid solver reaches: fast, accurate, fast stiff, accurate stiff (LSODA) and DAE.</td></tr>
+	<tr id="option-replications"><th scope="row"><code>replications</code></th><td>unset</td><td>LDES and JMT: independent replications, overriding <code>config.replications</code>.</td></tr>
+	<tr id="option-rest_url"><th scope="row"><code>rest_url</code></th><td><code>''</code></td><td>LDES and JMT: URL of a REST engine to solve on instead of a local binary.</td></tr>
+	<tr id="option-rewardIterations"><th scope="row"><code>rewardIterations</code></th><td><code>1000</code></td><td>CTMC only: value iterations used to compute a reward measure.</td></tr>
+	<tr id="option-samples"><th scope="row"><code>samples</code></th><td><code>1e4</code> (NC <code>1e5</code>, LDES <code>2e5</code>, UQ <code>11</code>)</td><td>Sampling budget, read differently per consumer: JMT max samples, SSA fired transitions, LDES completions, NC importance-sampling draws.  UQ uses nodes per continuous Prior or the Monte Carlo design size.</td></tr>
+	<tr id="option-seed"><th scope="row"><code>seed</code></th><td><code>randi([1,1e6])</code></td><td>RNG seed of every stochastic path, so a run is reproducible when pinned.</td></tr>
+	<tr id="option-stiff"><th scope="row"><code>stiff</code></th><td><code>true</code></td><td>Use the stiff ODE integrator slot rather than the nonstiff one.</td></tr>
+	<tr id="option-timeout"><th scope="row"><code>timeout</code></th><td><code>Inf</code></td><td>Wall-clock budget in seconds; the solver aborts once <code>lineTimeoutExceeded</code> fires.</td></tr>
+	<tr id="option-timespan"><th scope="row"><code>timespan</code></th><td><code>[Inf,Inf]</code> (FLD/SSA <code>[0,Inf]</code>)</td><td>Time horizon of the analysis; a finite pair asks for a transient rather than a steady state.</td></tr>
+	<tr id="option-timestep"><th scope="row"><code>timestep</code></th><td><code>[]</code></td><td>Fixed output step of a transient; empty lets the integrator or the grid choose.</td></tr>
+	<tr id="option-tol"><th scope="row"><code>tol</code></th><td><code>1e-4</code></td><td>Tolerance for everything that is not the outer iteration (linear solves, comparisons, closures).</td></tr>
+	<tr id="option-track_jobs"><th scope="row"><code>track_jobs</code></th><td><code>false</code></td><td>LDES only: return the final job-level state and the job departures (<code>getFinalJobs</code>); implied by <code>init_jobs</code>.</td></tr>
+	<tr id="option-verbose"><th scope="row"><code>verbose</code></th><td>session level</td><td>Console verbosity, inherited from <code>GlobalConstants.Verbose</code>; <code>VerboseLevel.DEBUG</code> turns on the solver console.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="shared-config">
+	<h3>Shared configuration</h3>
+	<p>These <code>options.config</code> fields are read by more than one solver or during model preparation. Values such as <code>multiserver</code> can have a different interpretation in an external-tool wrapper; consult its page.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Shared fields of options.config</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-aoi_preemption"><th scope="row"><code>aoi_preemption</code></th><td>unset</td><td>Age-of-information analysis: override the preemption (or replacement) probability instead of deriving it from the model.</td></tr>
+	<tr id="config-compress"><th scope="row"><code>compress</code></th><td><code>'default'</code></td><td>Whether merged MMAP traffic is compressed or left at full order (<code>'none'</code>). <code>'default'</code>, <code>'mixture'</code> and <code>'mixture.order1'</code> are the same order-1 mixture compression (SolverMAM's <code>dec.mmap</code> passes <code>'mixture.order1'</code>).</td></tr>
+	<tr id="config-fj_warmstart"><th scope="row"><code>fj_warmstart</code></th><td><code>true</code></td><td>Start the fork-join fixed point from the previous iterate rather than cold.</td></tr>
+	<tr id="config-fork_join"><th scope="row"><code>fork_join</code></th><td><code>'default'</code></td><td>Fork-join response-time approximation: <code>'default'</code>/<code>'fjt'</code>/<code>'mmt'</code> is Marie-Makowski-Towsley, <code>'ht'</code>/<code>'heidelberger-trivedi'</code> is Heidelberger-Trivedi.</td></tr>
+	<tr id="config-hide_immediate"><th scope="row"><code>hide_immediate</code></th><td><code>true</code></td><td>Stochastically complement immediate (infinite-rate) coordinates out of the event set instead of integrating or enumerating them.</td></tr>
+	<tr id="config-highvar"><th scope="row"><code>highvar</code></th><td><code>'default'</code> (NC <code>'interp'</code>)</td><td>Residence-time correction under high service variability: <code>'hvmva'</code> is the high-SCV AMVA form, <code>'interp'</code> the NC interpolation.</td></tr>
+	<tr id="config-map_env"><th scope="row"><code>map_env</code></th><td><code>'auto'</code></td><td>What a solver that cannot consume a MAP/MMPP/MMAP does with one: <code>'auto'</code> approximates it as a random environment, <code>'off'</code> rejects the model.</td></tr>
+	<tr id="config-map_env_method"><th scope="row"><code>map_env_method</code></th><td><code>'auto'</code></td><td>Coupling used by that approximation: <code>'meanfield'</code> (transient-capable solvers), <code>'dec'</code> (slow, accurate), <code>'avg'</code> (fast).</td></tr>
+	<tr id="config-map_env_maxstages"><th scope="row"><code>map_env_maxstages</code></th><td><code>64</code></td><td>Cap on the product of the phase orders the environment construction may build.</td></tr>
+	<tr id="config-merge"><th scope="row"><code>merge</code></th><td><code>'default'</code></td><td>How per-class MMAP streams are merged at a class switch; <code>'default'</code>/<code>'super'</code> is the marked superposition.</td></tr>
+	<tr id="config-multiserver"><th scope="row"><code>multiserver</code></th><td><code>'default'</code></td><td>Multiserver AMVA approximation: <code>'default'</code>/<code>'seidmann'</code>, <code>'softmin'</code>, <code>'suri'</code>, <code>'conway'</code>, <code>'erlang'</code>, <code>'krzesinski'</code>.</td></tr>
+	<tr id="config-nonmkv"><th scope="row"><code>nonmkv</code></th><td><code>'bernstein'</code></td><td>How a non-Markovian distribution is turned into a phase-type one: <code>'bernstein'</code> fits, <code>'none'</code> refuses.</td></tr>
+	<tr id="config-nonmkvorder"><th scope="row"><code>nonmkvorder</code></th><td><code>20</code></td><td>Number of phases that approximation is allowed.</td></tr>
+	<tr id="config-np_priority"><th scope="row"><code>np_priority</code></th><td><code>'default'</code></td><td>Non-preemptive priority scaling at HOL stations: <code>'default'</code>/<code>'cl'</code> is Chandy-Lakshmi in Eager-Lipscomb form, <code>'shadow'</code> is the Sevcik shadow server.</td></tr>
+	<tr id="config-num_cdf_pts"><th scope="row"><code>num_cdf_pts</code></th><td><code>200</code></td><td>Number of points at which a response-time CDF is evaluated.</td></tr>
+	<tr id="config-phfit"><th scope="row"><code>phfit</code></th><td><code>'cme'</code></td><td>Fitting target when a general distribution is replaced: <code>'cme'</code> (matrix exponential, exact two moments) or <code>'ph'</code> for solvers that cannot consume one.</td></tr>
+	<tr id="config-preserveDet"><th scope="row"><code>preserveDet</code></th><td><code>false</code></td><td>Keep a deterministic service time deterministic instead of fitting it, for exact MAP/D/c analysis.</td></tr>
+	<tr id="config-state_space_gen"><th scope="row"><code>state_space_gen</code></th><td>CTMC <code>'full'</code>, SSA <code>'none'</code></td><td>How the state space is built: <code>'full'</code> enumerates the product space, <code>'reachable'</code> only what is reachable (required by fork-join), <code>'none'</code> builds none.</td></tr>
+	<tr id="config-symbolic"><th scope="row"><code>symbolic</code></th><td><code>'auto'</code></td><td>Symbolic backend: <code>'auto'</code> discovers a line-sage-rest service or falls back to the toolbox, or give the service URL directly.</td></tr>
+	<tr id="config-symbolic_timeout"><th scope="row"><code>symbolic_timeout</code></th><td><code>300</code></td><td>Seconds allowed per symbolic request.</td></tr>
+	<tr id="config-timescale"><th scope="row"><code>timescale</code></th><td><code>'auto'</code></td><td>Whether the model is read on a continuous or a slot lattice: <code>'auto'</code>, <code>'discrete'</code>, <code>'continuous'</code>.</td></tr>
+	<tr id="config-transform"><th scope="row"><code>transform</code></th><td><code>'none'</code></td><td>Model transformation run before solving: <code>'chains'</code> collapses each chain onto one class, <code>'lc'</code> is Birman-Kogan load concealment.</td></tr>
+	<tr id="config-transform_depth"><th scope="row"><code>transform_depth</code></th><td><code>0</code></td><td>Recursion guard on that driver; a transformed submodel carries depth+1 and cannot reenter it.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="fixed-point">
+	<h3>Fixed-point driver (da_fpi)</h3>
+	<p>These <code>options.config</code> fields control the damped iterator shared by decomposition-aggregation and loss-network routines.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Fixed-point fields of options.config</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-da_damping"><th scope="row"><code>da_damping</code></th><td><code>1</code></td><td>Underrelaxation factor in (0,1] applied to each fixed-point update; 1 is undamped.</td></tr>
+	<tr id="config-da_miniter"><th scope="row"><code>da_miniter</code></th><td><code>1</code></td><td>Iterations performed before the convergence test is allowed to stop the loop.</td></tr>
+	<tr id="config-da_nanstop"><th scope="row"><code>da_nanstop</code></th><td><code>false</code></td><td>Stop on a NaN convergence measure when true. When false, a NaN measure does not stop the iteration; the iteration limit still applies.</td></tr>
+	<tr id="config-da_norm"><th scope="row"><code>da_norm</code></th><td><code>@(d) max(abs(d(:)))</code></td><td>Convergence measure: by default the maximum absolute iterate difference. Supply a one-argument handle on the difference, such as <code>@(d) norm(d,1)</code>, or a two-argument handle on the new and reference iterates.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="ode-integrators">
+	<h3>ODE integrators</h3>
+	<p>These function handles belong to <code>options.odesolvers</code>, separate from <code>config</code>. The fluid solver selects a slot according to the method, stiffness and accuracy requirements.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Fields of options.odesolvers</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="odesolvers-fastOdeSolver"><th scope="row"><code>fastOdeSolver</code></th><td><code>@ode23</code></td><td>Fast nonstiff ODE slot.</td></tr>
+	<tr id="odesolvers-accurateOdeSolver"><th scope="row"><code>accurateOdeSolver</code></th><td><code>@ode113</code></td><td>Accurate nonstiff ODE slot.</td></tr>
+	<tr id="odesolvers-fastStiffOdeSolver"><th scope="row"><code>fastStiffOdeSolver</code></th><td><code>@ode23s</code></td><td>Fast stiff ODE slot.</td></tr>
+	<tr id="odesolvers-accurateStiffOdeSolver"><th scope="row"><code>accurateStiffOdeSolver</code></th><td><code>@lsoda_accurate_stiff</code></td><td>Accurate stiff ODE slot; the default fluid path uses LSODA.</td></tr>
+	<tr id="odesolvers-daeSolver"><th scope="row"><code>daeSolver</code></th><td><code>@ode15s</code></td><td>Integrator for the fluid DAE method. Set to <code>@rodas</code> for the vendored RODAS implementation used by the other native backends.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="solver-section" id="solver-specific">
+	<h3>Solver-specific options</h3>
+	<p><a href="solver-auto.html">AUTO</a> &middot; <a href="solver-mva.html">MVA</a> &middot; <a href="solver-nc.html">NC</a> &middot; <a href="solver-ctmc.html">CTMC</a> &middot; <a href="solver-fld.html">FLD</a> &middot; <a href="solver-mam.html">MAM</a> &middot; <a href="solver-ag.html">AG</a> &middot; <a href="solver-ssa.html">SSA</a> &middot; <a href="solver-ba.html">BA</a> &middot; <a href="solver-ln.html">LN</a> &middot; <a href="solver-env.html">ENV</a> &middot; <a href="solver-uq.html">UQ</a> &middot; <a href="solver-jmt.html">JMT</a> &middot; <a href="solver-lqns.html">LQNS</a> &middot; <a href="solver-ldes.html">LDES</a></p>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

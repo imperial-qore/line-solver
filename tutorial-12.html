@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 12: Random Environments" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, random environments, ENV" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 12: Random Environments - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html" selected="selected">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-11.html">&larr; Prev: Tutorial 11</a></span><span class="nav-next"><a href="tutorial-13.html">Next: Tutorial 13 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-12" class="tutorial-section">
+	<h2>Tutorial 12: Random Environments</h2>
+	<p class="tutorial-subtitle">This example demonstrates how to model a queueing system operating in a random environment, where system parameters change according to an underlying environmental process. A server alternates between "Fast" and "Slow" modes with different service rates.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut12_env_network.png" alt="Random Environment Network Diagram" style="max-width: 400px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">warning off;
+
+% Example 11: Random environments and ENV solver
+%% Block 1: Create base network model
+baseModel = Network('BaseModel');
+delay = Delay(baseModel, 'ThinkTime');
+queue = Queue(baseModel, 'Server', SchedStrategy.FCFS);
+
+N = 5;
+jobclass = ClosedClass(baseModel, 'Jobs', N, delay);
+delay.setService(jobclass, Exp(1.0));
+queue.setService(jobclass, Exp(2.0));
+baseModel.link(Network.serialRouting(delay, queue));
+
+%% Block 2: Create the random environment
+env = Environment('ServerModes');
+
+% Stage 1: Fast mode (service rate = 4.0)
+fastModel = baseModel.copy();
+fastQueue = fastModel.getNodeByName('Server');
+fastQueue.setService(fastModel.classes{1}, Exp(4.0));
+env.addStage('Fast', 'operational', fastModel);
+
+% Stage 2: Slow mode (service rate = 1.0)
+slowModel = baseModel.copy();
+slowQueue = slowModel.getNodeByName('Server');
+slowQueue.setService(slowModel.classes{1}, Exp(1.0));
+env.addStage('Slow', 'degraded', slowModel);
+
+% Define transitions
+env.addTransition('Fast', 'Slow', Exp(0.5));
+env.addTransition('Slow', 'Fast', Exp(1.0));
+
+%% Block 3: Solve using SolverENV
+env.init();
+solverFactory = @(m) FLD(m);
+envSolver = ENV(env, solverFactory);
+envAvgTable = envSolver.getAvgTable()</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import Network, ClosedClass, Delay, Queue
+from line_solver import Environment, ENV, FLD, MVA
+from line_solver.constants import SchedStrategy
+from line_solver.distributions import Exp
+
+# Block 1: Create base network model
+base_model = Network('BaseModel')
+delay = Delay(base_model, 'ThinkTime')
+queue = Queue(base_model, 'Server', SchedStrategy.FCFS)
+
+N = 5
+jobclass = ClosedClass(base_model, 'Jobs', N, delay)
+delay.setService(jobclass, Exp(1.0))
+queue.setService(jobclass, Exp(2.0))
+base_model.link(Network.serialRouting(delay, queue))
+
+# Block 2: Create the random environment
+env = Environment('ServerModes', 2)
+
+# Stage 0: Fast mode (service rate = 4.0)
+fast_model = base_model.copy()
+fast_queue = fast_model.getNodeByName('Server')
+fast_queue.setService(fast_model.classes[0], Exp(4.0))
+env.addStage(0, 'Fast', 'operational', fast_model)
+
+# Stage 1: Slow mode (service rate = 1.0)
+slow_model = base_model.copy()
+slow_queue = slow_model.getNodeByName('Server')
+slow_queue.setService(slow_model.classes[0], Exp(1.0))
+env.addStage(1, 'Slow', 'degraded', slow_model)
+
+# Define transitions
+env.addTransition(0, 1, Exp(0.5))  # Fast -> Slow
+env.addTransition(1, 0, Exp(1.0))  # Slow -> Fast
+
+# Block 3: Solve using SolverENV
+env_solver = ENV(env, lambda m: FLD(m))
+env_avg_table = env_solver.getAvgTable()
+print(env_avg_table)</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.lang.ClosedClass;
+import jline.lang.Environment;
+import jline.lang.nodes.Delay;
+import jline.solvers.env.ENV;
+import jline.solvers.fluid.FLD;
+
+Network baseModel = new Network("BaseModel");
+Delay delay = new Delay(baseModel, "ThinkTime");
+Queue queue = new Queue(baseModel, "Fast/Slow Server", SchedStrategy.FCFS);
+ClosedClass jobclass = new ClosedClass(baseModel, "Jobs", 5, delay, 0);
+delay.setService(jobclass, new Exp(1.0));
+queue.setService(jobclass, new Exp(2.0));
+baseModel.link(Network.serialRouting(delay, queue));
+
+Environment env = new Environment("ServerModes", 2);
+Network fastModel = baseModel.copy();
+((Queue) fastModel.getNodeByName("Fast/Slow Server"))
+        .setService(fastModel.getClasses().get(0), new Exp(4.0));
+env.addStage(0, "Fast", "operational", fastModel);
+Network slowModel = baseModel.copy();
+((Queue) slowModel.getNodeByName("Fast/Slow Server"))
+        .setService(slowModel.getClasses().get(0), new Exp(1.0));
+env.addStage(1, "Slow", "degraded", slowModel);
+env.addTransition(0, 1, new Exp(0.5));
+env.addTransition(1, 0, new Exp(1.0));
+
+ENV envSolver = new ENV(env, m -&gt; new FLD(m));
+envSolver.getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/environment.h"
+#include "line/solvers/env/env_dispatch.h"
+
+Network baseModel("BaseModel");
+const std::size_t delay = baseModel.add_delay("ThinkTime");
+const std::size_t queue =
+    baseModel.add_queue("Fast/Slow Server", SchedStrategy::FCFS);
+const std::size_t jobclass = baseModel.add_closed_class("Jobs", 5, delay);
+baseModel.set_service(delay, jobclass, Exp(1.0));
+baseModel.set_service(queue, jobclass, Exp(2.0));
+Routing P;
+P.set(delay, queue, 1.0);
+P.set(queue, delay, 1.0);
+baseModel.link(P);
+
+env::Environment&lt;double&gt; environment("ServerModes", 2);
+Network fastModel = baseModel;
+fastModel.set_service(queue, jobclass, Exp(4.0));
+environment.set_stage(0, "Fast", "operational", fastModel.get_struct());
+Network slowModel = baseModel;
+slowModel.set_service(queue, jobclass, Exp(1.0));
+environment.set_stage(1, "Slow", "degraded", slowModel.get_struct());
+environment.add_transition(0, 1, Exp(0.5));
+environment.add_transition(1, 0, Exp(1.0));
+
+env::EnvOptions opt;
+const env::EnvAnalyzerSolution&lt;double&gt; res =
+    env::solver_env(environment, opt);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<pre>envAvgTable =
+  2x6 table
+     Station     JobClass     QLen      Util      RespT      Tput
+    _________    ________    ______    ______    _______    ______
+    ThinkTime      Jobs      2.9966    2.9966          1    2.9966
+    Server         Jobs      2.0034         1    0.66779         3</pre>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html" selected="selected">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-11.html">&larr; Prev: Tutorial 11</a></span><span class="nav-next"><a href="tutorial-13.html">Next: Tutorial 13 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

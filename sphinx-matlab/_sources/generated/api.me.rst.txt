@@ -1,0 +1,7 @@
+api.me
+======
+
+.. mat:automodule:: api.me
+   :members:
+   :undoc-members:
+   :show-inheritance:

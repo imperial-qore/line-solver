@@ -1,0 +1,5 @@
+<map id="line::qn::Network&lt; T &gt;" name="line::qn::Network&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A queueing network under construction." alt="" coords="5,5,176,31"/>
+<area shape="rect" id="Node000002" href="$classline_1_1qn_1_1Network.html" title=" " alt="" coords="19,101,163,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="93,45,93,101,88,101,88,45"/>
+</map>

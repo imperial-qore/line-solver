@@ -1,0 +1,880 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.UQ &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.wrappers.JMT" href="solvers.wrappers.JMT.html" />
+    <link rel="prev" title="solvers.TR" href="solvers.TR.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.UQ</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.UQ.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.TR.html" class="btn btn-neutral float-left" title="solvers.TR" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.wrappers.JMT.html" class="btn btn-neutral float-right" title="solvers.wrappers.JMT" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-uq">
+<h1>solvers.UQ<a class="headerlink" href="#solvers-uq" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-solvers.UQ">
+<dt class="sig sig-object mat" id="UQ">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">UQ</span></span><a class="headerlink" href="#UQ" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">EnsembleSolver</span></code></p>
+<p>UQ Solver wrapper for models with Prior distributions</p>
+<p>UQ detects Prior distributions in a model, expands the model
+into a family of concrete networks (one per Prior alternative), solves
+each using the specified solver, and aggregates results using prior
+probabilities as weights.</p>
+<p>&#64;brief Solver wrapper for Bayesian-style uncertainty analysis</p>
+<p>Key characteristics:
+- Detects and expands Prior distributions in models
+- Orchestrates multiple solver runs
+- Aggregates results with prior-weighted expectations
+- Provides posterior distribution access
+- Reports the support-only (interval) range through getInterval, which</p>
+<blockquote>
+<div><p>ignores the weights and keeps only the endpoints of each Prior</p>
+</div></blockquote>
+<p>Example:
+&#64;code
+model = Network(‘UncertainService’);
+source = Source(model, ‘Source’);
+queue = Queue(model, ‘Queue’, SchedStrategy.FCFS);
+sink = Sink(model, ‘Sink’);</p>
+<p>class = OpenClass(model, ‘Jobs’);
+source.setArrival(class, Exp(1.0));
+queue.setService(class, Prior({Exp(1), Exp(2)}, [0.5, 0.5]));</p>
+<p>model.link(model.serialRouting(source, queue, sink));</p>
+<p>post = UQ(model, &#64;SolverMVA);
+avgTable = post.getAvgTable();            % Prior-weighted expectations
+postTable = post.getPosteriorTable();     % Per-alternative results
+postDist = post.getPosteriorDist(‘R’, queue, class); % Response time distribution
+ival = post.getIntervalTable();           % Support-only range, no weights
+&#64;endcode</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.UQ">
+<span class="sig-name descname"><span class="pre">UQ</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">solverFactory</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.UQ" title="Link to this definition"></a></dt>
+<dd><p>UQ Create a UQ solver wrapper</p>
+<p>&#64;brief Creates a UQ wrapper for uncertainty analysis
+&#64;param model Network model (may contain Prior distributions)
+&#64;param solverFactory Function handle: &#64;(m) SolverXXX(m) or solver class name
+&#64;param varargin Optional solver options
+&#64;return self UQ instance</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.MaxDesignPoints">
+<span class="sig-name descname"><span class="pre">MaxDesignPoints</span></span><a class="headerlink" href="#UQ.MaxDesignPoints" title="Link to this definition"></a></dt>
+<dd><p>Cap on the tensor-product design size. A design point is one full
+solver run, so this bounds the cost of a quadrature design over
+several Priors; beyond it the Monte Carlo design is the right tool.</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.aggregatedResult">
+<span class="sig-name descname"><span class="pre">aggregatedResult</span></span><a class="headerlink" href="#UQ.aggregatedResult" title="Link to this definition"></a></dt>
+<dd><p>Prior-weighted aggregate metrics</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.design">
+<span class="sig-name descname"><span class="pre">design</span></span><a class="headerlink" href="#UQ.design" title="Link to this definition"></a></dt>
+<dd><p>.weight and .dists (one per Prior)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Struct array of design points</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.originalModel">
+<span class="sig-name descname"><span class="pre">originalModel</span></span><a class="headerlink" href="#UQ.originalModel" title="Link to this definition"></a></dt>
+<dd><p>Reference to original model with Prior</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.priorInfo">
+<span class="sig-name descname"><span class="pre">priorInfo</span></span><a class="headerlink" href="#UQ.priorInfo" title="Link to this definition"></a></dt>
+<dd><p>Struct array with Prior detection info, one entry per Prior</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="UQ.solverFactory">
+<span class="sig-name descname"><span class="pre">solverFactory</span></span><a class="headerlink" href="#UQ.solverFactory" title="Link to this definition"></a></dt>
+<dd><p>&#64;(model) SolverXXX(model)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Function handle to create solvers</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.aggregateResults">
+<span class="sig-name descname"><span class="pre">aggregateResults</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.aggregateResults" title="Link to this definition"></a></dt>
+<dd><p>AGGREGATERESULTS Compute prior-weighted aggregate metrics</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.analyze">
+<span class="sig-name descname"><span class="pre">analyze</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">it</span></em>, <em class="sig-param"><span class="pre">e</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.analyze" title="Link to this definition"></a></dt>
+<dd><p>ANALYZE Run solver for ensemble model e</p>
+<p>&#64;param it Iteration number
+&#64;param e Ensemble model index
+&#64;return result Solver result structure
+&#64;return runtime Solver execution time</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.buildDesign">
+<span class="sig-name descname"><span class="pre">buildDesign</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.buildDesign" title="Link to this definition"></a></dt>
+<dd><p>BUILDDESIGN Reduce the detected Priors to weighted design points</p>
+<p>Each design point assigns one concrete Distribution to every
+Prior in the model and carries the weight of that joint
+assignment. Discrete and quadrature designs take the tensor
+product of the per-Prior alternatives, so their weights are the
+products of the marginal weights: this is the product-density
+case of the joint f(theta_1,…,theta_l) in Trivedi and Bobbio
+(2017), Eq. (3.67), and assumes the Priors are independent.
+Monte Carlo instead draws all Priors jointly, so its cost is
+independent of the number of Priors.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.converged">
+<span class="sig-name descname"><span class="pre">converged</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">it</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.converged" title="Link to this definition"></a></dt>
+<dd><p>CONVERGED Check convergence</p>
+<p>UQ converges after the first iteration (it &gt;= 1).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.defaultOptions">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">defaultOptions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.defaultOptions" title="Link to this definition"></a></dt>
+<dd><p>DEFAULTOPTIONS Return default options</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.detectPriors">
+<span class="sig-name descname"><span class="pre">detectPriors</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.detectPriors" title="Link to this definition"></a></dt>
+<dd><p>DETECTPRIORS Find Prior distributions in the model</p>
+<p>Scans all nodes for Prior distributions and stores location info.
+Currently supports only a single Prior in the model.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.finish">
+<span class="sig-name descname"><span class="pre">finish</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.finish" title="Link to this definition"></a></dt>
+<dd><p>FINISH Finalization (no-op for UQ)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getAvg">
+<span class="sig-name descname"><span class="pre">getAvg</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getAvg" title="Link to this definition"></a></dt>
+<dd><p>GETAVG Return prior-weighted average metrics</p>
+<p>Returns aggregated metrics weighted by prior probabilities.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getAvgTable">
+<span class="sig-name descname"><span class="pre">getAvgTable</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getAvgTable" title="Link to this definition"></a></dt>
+<dd><p>GETAVGTABLE Return prior-weighted average table</p>
+<p>Returns a table of aggregated metrics weighted by prior probabilities.
+The result recorder captures the returned table together with the solver
+that produced it – see LineResultRecorder. Recording an ensemble here
+rather than in the member solver it delegates to is what keeps an
+AUTO/LN/ENV/UQ answer from being filed under the member’s name.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getAvgTable_impl">
+<span class="sig-name descname"><span class="pre">getAvgTable_impl</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getAvgTable_impl" title="Link to this definition"></a></dt>
+<dd><p>GETAVGTABLE_IMPL Implementation of GETAVGTABLE; see the wrapper above.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getCredibleInterval">
+<span class="sig-name descname"><span class="pre">getCredibleInterval</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">metric</span></em>, <em class="sig-param"><span class="pre">station</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">level</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getCredibleInterval" title="Link to this definition"></a></dt>
+<dd><p>CI = GETCREDIBLEINTERVAL(METRIC, STATION, CLASS, LEVEL)
+Equal-tailed credible interval from the weighted empirical CDF.</p>
+<p>&#64;param metric Metric name (‘Q’,’U’,’R’,’T’,’A’,’W’)
+&#64;param station Station object or index
+&#64;param class Class object or index
+&#64;param level Coverage level in (0,1), default 0.95
+&#64;return ci Two-element vector [lower, upper]</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getEnsembleAvg">
+<span class="sig-name descname"><span class="pre">getEnsembleAvg</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getEnsembleAvg" title="Link to this definition"></a></dt>
+<dd><p>GETENSEMBLEAVG Get per-model average metrics</p>
+<p>Returns cell arrays with metrics from each ensemble model.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.getFeatureSet">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getFeatureSet</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getFeatureSet" title="Link to this definition"></a></dt>
+<dd><p>GETFEATURESET Return supported features</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getInterval">
+<span class="sig-name descname"><span class="pre">getInterval</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getInterval" title="Link to this definition"></a></dt>
+<dd><p>IVAL = GETINTERVAL()
+Range of every metric over the support of the Priors.</p>
+<p>This drops the weights and keeps only the endpoints, which is
+the epistemic case in which the modeller can bound a parameter
+but not distribute it. Two regimes, distinguished by ival.exact:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>exact = true   The model is a single-class closed product-form</dt><dd><p>network with load-independent single-server
+queues and delays, so pfqn_mva_interval returns
+the exact hull of MVA over the whole demand box
+by the monotonicity of Luthi and Haring (1998).
+No ensemble run is needed and the interval is
+attained, not sampled.</p>
+</dd>
+<dt>exact = false  Fallback: the range across the design points</dt><dd><p>that were actually solved. For a discrete Prior
+this is again exact, because the design visits
+the whole support; for a continuous one it is an
+INNER approximation of the true range, since a
+quadrature node is not an endpoint of the
+support. It is therefore not an enclosure.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>The interval is conditional on the true parameters lying inside
+the Prior supports. It is not a bound on the exact solution of
+the network and must not be composed with SolverBA brackets.</p>
+<dl class="simple">
+<dt>&#64;return ival Struct with fields Q, U, R, T, W of size</dt><dd><p>nstations x nclasses x 2, the trailing index
+selecting the lower and the upper endpoint, plus X
+and Rtot (1 x 2, exact path only), exact (logical)
+and method (char).</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getIntervalTable">
+<span class="sig-name descname"><span class="pre">getIntervalTable</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getIntervalTable" title="Link to this definition"></a></dt>
+<dd><p>ITABLE = GETINTERVALTABLE()
+Tabular form of getInterval, two columns per metric.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getMoments">
+<span class="sig-name descname"><span class="pre">getMoments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">metric</span></em>, <em class="sig-param"><span class="pre">station</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getMoments" title="Link to this definition"></a></dt>
+<dd><p>[M, V] = GETMOMENTS(METRIC, STATION, CLASS)
+Weighted mean and variance of a metric over the design.</p>
+<p>The mean is the unconditional expectation of Trivedi and Bobbio
+(2017), Eq. (3.68); the variance is the second moment of the
+same weighting, as derived for the cold-standby case in their
+Sec. 8.5.1. Both are exact for a discrete Prior and quadrature-
+or sample-approximate for a continuous one.</p>
+<p>&#64;param metric Metric name (‘Q’,’U’,’R’,’T’,’A’,’W’)
+&#64;param station Station object or index
+&#64;param class Class object or index
+&#64;return m Weighted mean
+&#64;return v Weighted variance</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getNumAlternatives">
+<span class="sig-name descname"><span class="pre">getNumAlternatives</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getNumAlternatives" title="Link to this definition"></a></dt>
+<dd><p>N = GETNUMALTERNATIVES()
+Return number of design points (1 if no Prior)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getNumberOfModels">
+<span class="sig-name descname"><span class="pre">getNumberOfModels</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getNumberOfModels" title="Link to this definition"></a></dt>
+<dd><p>E = GETNUMBEROFMODELS()
+Return number of ensemble models (design points)</p>
+<p>Overrides EnsembleSolver to return count based on the design,
+since ensemble is not populated until init().</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getPosteriorDist">
+<span class="sig-name descname"><span class="pre">getPosteriorDist</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">metric</span></em>, <em class="sig-param"><span class="pre">station</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getPosteriorDist" title="Link to this definition"></a></dt>
+<dd><p>GETPOSTERIORDIST Return empirical distribution of a metric</p>
+<p>Returns an EmpiricalCDF object representing the posterior
+distribution of the specified metric across Prior alternatives.</p>
+<p>&#64;param metric Metric name: ‘Q’, ‘U’, ‘R’, ‘T’, ‘A’, ‘W’
+&#64;param station Station node or station index
+&#64;param class JobClass object or class index
+&#64;return empDist EmpiricalCDF object</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getPosteriorTable">
+<span class="sig-name descname"><span class="pre">getPosteriorTable</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getPosteriorTable" title="Link to this definition"></a></dt>
+<dd><p>GETPOSTERIORTABLE Return table with per-alternative results</p>
+<p>Returns a table showing metrics for each Prior alternative
+along with its probability.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getProbabilities">
+<span class="sig-name descname"><span class="pre">getProbabilities</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getProbabilities" title="Link to this definition"></a></dt>
+<dd><p>PROBS = GETPROBABILITIES()
+Return vector of design-point weights</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getSamples">
+<span class="sig-name descname"><span class="pre">getSamples</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">metric</span></em>, <em class="sig-param"><span class="pre">station</span></em>, <em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getSamples" title="Link to this definition"></a></dt>
+<dd><p>[VALS, W] = GETSAMPLES(METRIC, STATION, CLASS)
+Per-design-point metric values and their weights.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getStruct">
+<span class="sig-name descname"><span class="pre">getStruct</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getStruct" title="Link to this definition"></a></dt>
+<dd><p>GETSTRUCT Return model structure</p>
+<p>Returns the structure of the original model.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getUQMethod">
+<span class="sig-name descname"><span class="pre">getUQMethod</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getUQMethod" title="Link to this definition"></a></dt>
+<dd><p>METHOD = GETUQMETHOD()
+Resolve the discretization method from the solver options.</p>
+<p>‘default’ keeps the historical behaviour: discrete Priors are
+expanded as given, continuous Priors are discretized by
+quadrature. The name table is RESOLVEUQMETHOD, shared with the
+gate so the two cannot disagree on a method name.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.getUQNodes">
+<span class="sig-name descname"><span class="pre">getUQNodes</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.getUQNodes" title="Link to this definition"></a></dt>
+<dd><p>N = GETUQNODES()
+Number of nodes per continuous Prior, from options.samples.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.hasPriorDistribution">
+<span class="sig-name descname"><span class="pre">hasPriorDistribution</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.hasPriorDistribution" title="Link to this definition"></a></dt>
+<dd><p>HASPRIOR = HASPRIORDISTRIBUTION()
+Return true if model contains a Prior distribution</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.init">
+<span class="sig-name descname"><span class="pre">init</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.init" title="Link to this definition"></a></dt>
+<dd><p>INIT Initialize the UQ solver</p>
+<p>Expands the model into a family of concrete models,
+one for each Prior alternative.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.intervalByMVA">
+<span class="sig-name descname"><span class="pre">intervalByMVA</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.intervalByMVA" title="Link to this definition"></a></dt>
+<dd><p>IVAL = INTERVALBYMVA()
+Exact hull through pfqn_mva_interval. The demand box is the
+nominal demand vector with the prior-carrying stations widened
+to the range of mean service times over the Prior support.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.intervalBySampling">
+<span class="sig-name descname"><span class="pre">intervalBySampling</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.intervalBySampling" title="Link to this definition"></a></dt>
+<dd><p>IVAL = INTERVALBYSAMPLING()
+Range of each metric across the design points that were solved.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.iterate">
+<span class="sig-name descname"><span class="pre">iterate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.iterate" title="Link to this definition"></a></dt>
+<dd><p>ITERATE Run the ensemble, narrating the run on the console</p>
+<p>Solver console: UQ drives an ensemble of alternative models and
+does not pass through runAnalyzerChecks. Every entry point
+(runAnalyzer, getAvg, getAvgTable) reaches the analysis through
+iterate, so the run is opened here. The guard must live until
+this function returns.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.listValidMethods">
+<span class="sig-name descname"><span class="pre">listValidMethods</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.listValidMethods" title="Link to this definition"></a></dt>
+<dd><p>LISTVALIDMETHODS Return valid methods
+The names and their order are this solver’s row of the method
+registry (doc/line-methods.json, lineMethodRegistry).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.modelHasPrior">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">modelHasPrior</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.modelHasPrior" title="Link to this definition"></a></dt>
+<dd><p>TF = MODELHASPRIOR(MODEL)
+True when the model carries an uncertain parameter, i.e. when a
+service or arrival process is a Prior and the model therefore
+expands into one instance per design point. SolverAUTO asks the
+same question through this method, so the constructor’s routing
+and this gate cannot disagree.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.post">
+<span class="sig-name descname"><span class="pre">post</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">it</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.post" title="Link to this definition"></a></dt>
+<dd><p>POST Post-iteration operations</p>
+<p>Aggregates results from all ensemble models using prior weights.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.pre">
+<span class="sig-name descname"><span class="pre">pre</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">it</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.pre" title="Link to this definition"></a></dt>
+<dd><p>PRE Pre-iteration operations (no-op for UQ)
+UQ only needs a single iteration</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.priorMeanRange">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">priorMeanRange</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">prior</span></em>, <em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.priorMeanRange" title="Link to this definition"></a></dt>
+<dd><p>[LO, UP] = PRIORMEANRANGE(PRIOR, N)
+Range of the mean of a Prior over its alternatives.</p>
+<p>Exact for a discrete Prior, whose alternatives are the support.
+A continuous Prior is first discretized on N quadrature nodes,
+so the range is that of the discretized support: an unbounded
+parameter density is never reached at its tails.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.qualifiesForIntervalMVA">
+<span class="sig-name descname"><span class="pre">qualifiesForIntervalMVA</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#UQ.qualifiesForIntervalMVA" title="Link to this definition"></a></dt>
+<dd><p>[OK, WHY] = QUALIFIESFORINTERVALMVA()
+Whether the monotonicity theorems behind pfqn_mva_interval hold
+for this model. WHY names the first violated condition.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.resolveClassIndex">
+<span class="sig-name descname"><span class="pre">resolveClassIndex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">class</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.resolveClassIndex" title="Link to this definition"></a></dt>
+<dd><p>K = RESOLVECLASSINDEX(CLASS)
+Accept a JobClass object or a numeric index.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.resolveStationIndex">
+<span class="sig-name descname"><span class="pre">resolveStationIndex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">station</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.resolveStationIndex" title="Link to this definition"></a></dt>
+<dd><p>IST = RESOLVESTATIONINDEX(STATION)
+Accept a Station object or a numeric index.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.resolveUQMethod">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">resolveUQMethod</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.resolveUQMethod" title="Link to this definition"></a></dt>
+<dd><p>METHOD = RESOLVEUQMETHOD(NAME)
+The design a method name selects: ‘default’, ‘dd’ and
+‘quad’ are the tensor-product (quadrature) design, and
+‘mc’ the sampled one. One table for getUQMethod and the
+gate, so the two cannot disagree on a name.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.runAnalyzer">
+<span class="sig-name descname"><span class="pre">runAnalyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.runAnalyzer" title="Link to this definition"></a></dt>
+<dd><p>RUNANALYZER Run the UQ analysis</p>
+<p>&#64;param options Solver options (optional)
+&#64;return runtime Total runtime in seconds</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.supports">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">supports</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.supports" title="Link to this definition"></a></dt>
+<dd><p>SUPPORTS Check if model is supported</p>
+<p>A MODEL WITH NO UNCERTAIN PARAMETER IS NOT A UQ MODEL. This
+returned true unconditionally, which made UQ claim every model in
+the language: SolverAUTO.listValidMethods offered every ‘uq.*’
+method name on an ordinary network, whose posterior is a single design
+point equal to the point estimate the inner solver already
+returns. The JAR (SolverUQ.supports -&gt; detectPrior() != null) and
+native python (hasPriorDistribution) have always gated it this
+way, so this closes an m/j/p divergence rather than tightening a
+rule the other two share.</p>
+<p>The feature set stays the answer to a DIFFERENT question and is
+returned unchanged: what UQ itself consumes is the Prior, while
+every other feature is the INNER solver’s to accept or refuse, on
+a model from which the Prior has already been removed.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.supportsModelMethod">
+<span class="sig-name descname"><span class="pre">supportsModelMethod</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.supportsModelMethod" title="Link to this definition"></a></dt>
+<dd><p>[BOOL, REASON] = SUPPORTSMODELMETHOD(METHOD)</p>
+<p>UQ’s refusal IN ITS OWN WORDS, which the base gate cannot supply
+here. That one falls back to SUPPORTS(MODEL), which answers with
+a bare logical, and a caller left to reconstruct a reason from
+the feature set gets a list of every feature the model uses: this
+class’s set declares the Prior UQ ITSELF consumes, every other
+feature being the inner solver’s to accept (see SUPPORTS), so
+comparing it against a model answers a question nobody asked.</p>
+<p>The rule is the one SUPPORTS states: a model with no uncertain
+parameter is not a UQ model. On top of it, the tensor-product
+design of the discrete/quadrature methods must fit
+MaxDesignPoints, a rule buildDesign used to state alone on the
+run path; ‘mc’ has no such cap.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="UQ.tensorDesignRefusal">
+<span class="sig-name descname"><span class="pre">tensorDesignRefusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">counts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.tensorDesignRefusal" title="Link to this definition"></a></dt>
+<dd><p>[OK, REASON] = TENSORDESIGNREFUSAL(COUNTS)
+Whether the tensor-product design of the discrete/quadrature
+methods fits MaxDesignPoints. COUNTS, the per-Prior alternative
+counts, is derived from the Priors when omitted. Asked by
+supportsModelMethod, so model.help refuses ‘quad’ on a
+model whose Priors multiply out past the cap and still offers
+‘mc’, and by buildDesign, so the run raises the same
+sentence.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="UQ.unrankIndex">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">unrankIndex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">i</span></em>, <em class="sig-param"><span class="pre">counts</span></em><span class="sig-paren">)</span><a class="headerlink" href="#UQ.unrankIndex" title="Link to this definition"></a></dt>
+<dd><p>IDX = UNRANKINDEX(I, COUNTS)
+Map the linear index I in 1..prod(COUNTS) to a subscript vector
+over a mixed-radix grid, first coordinate varying fastest.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.TR.html" class="btn btn-neutral float-left" title="solvers.TR" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.wrappers.JMT.html" class="btn btn-neutral float-right" title="solvers.wrappers.JMT" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

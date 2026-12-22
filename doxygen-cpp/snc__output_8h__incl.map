@@ -1,0 +1,21 @@
+<map id="include/line/api/snc/snc_output.h" name="include/line/api/snc/snc_output.h">
+<area shape="rect" id="Node000001" title="Output (departure) arrival envelope of a flow leaving a server." alt="" coords="119,5,266,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,68,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="156,48,73,89,71,85,154,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="93,93,151,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="178,47,144,85,140,81,174,44"/>
+<area shape="rect" id="Node000004" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="176,93,353,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="212,44,247,81,243,85,208,47"/>
+<area shape="rect" id="Node000006" href="$error_8h.html" title="The exception types the port throws." alt="" coords="394,93,511,119"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="256,43,402,87,401,92,254,48"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="204,167,291,192"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="264,120,256,154,251,153,259,118"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="315,167,385,192"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="438,121,380,161,377,156,435,116"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="409,167,496,192"/>
+<area shape="poly" id="edge7_Node000006_Node000008" title=" " alt="" coords="455,119,455,153,450,153,450,119"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="521,167,579,192"/>
+<area shape="poly" id="edge8_Node000006_Node000009" title=" " alt="" coords="470,117,524,156,521,160,467,121"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="604,167,664,192"/>
+<area shape="poly" id="edge9_Node000006_Node000010" title=" " alt="" coords="483,116,593,159,591,164,481,121"/>
+</map>

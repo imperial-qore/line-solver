@@ -1,0 +1,21 @@
+<map id="line::infer::VariationalSpec&lt; T &gt;" name="line::infer::VariationalSpec&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Inference problem handed to infer_variational." alt="" coords="1089,147,1252,187"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="793,120,961,160"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="975,146,1090,157,1089,162,975,151"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="453,76,607,116"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="621,88,689,90,761,97,830,117,828,123,759,103,689,95,621,94"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="161,83,284,109"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="298,93,453,93,453,99,298,99"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,83,44,109"/>
+<area shape="poly" id="edge11_Node000001_Node000005" title=" " alt="" coords="53,73,67,66,142,35,176,28,221,25,879,25,920,29,960,39,1000,53,1037,70,1101,110,1147,144,1144,149,1098,114,1034,75,998,58,959,44,919,34,879,31,221,31,177,33,143,40,69,70,55,78"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="58,93,161,93,161,99,58,99"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="465,174,595,199"/>
+<area shape="poly" id="edge6_Node000006_Node000005" title=" " alt="" coords="57,106,106,124,162,140,243,156,325,167,465,181,465,186,324,173,242,161,161,145,104,129,56,111"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="608,174,793,149,794,154,609,179"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="808,185,947,210"/>
+<area shape="poly" id="edge8_Node000007_Node000006" title=" " alt="" coords="609,192,631,193,808,196,808,201,631,199,608,197"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="784,237,971,262"/>
+<area shape="poly" id="edge10_Node000008_Node000006" title=" " alt="" coords="569,203,631,225,709,239,784,245,783,251,708,244,630,231,567,208"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="960,191,1065,183,1088,179,1089,185,1066,188,961,197"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="984,236,1065,217,1102,202,1136,184,1138,189,1104,207,1066,223,985,241"/>
+</map>

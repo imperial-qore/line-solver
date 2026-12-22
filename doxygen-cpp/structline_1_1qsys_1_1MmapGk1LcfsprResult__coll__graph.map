@@ -1,0 +1,19 @@
+<map id="line::qsys::MmapGk1LcfsprResult&lt; T &gt;" name="line::qsys::MmapGk1LcfsprResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mmapgk1_lcfspr, mirroring the MATLAB struct." alt="" coords="175,383,374,423"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="203,5,242,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="191,34,128,64,93,85,60,109,33,135,15,164,8,195,10,210,17,227,35,255,57,281,110,324,167,357,219,380,217,385,165,362,107,329,53,285,31,258,12,229,5,212,3,195,10,162,29,132,57,105,90,80,126,60,189,29"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="118,252,257,292"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="200,42,177,69,158,102,152,143,157,184,168,221,180,251,176,253,163,223,152,185,147,143,153,100,172,66,196,39"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="238,109,367,134"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="242,40,295,107,291,110,238,44"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="282,252,456,292"/>
+<area shape="poly" id="edge7_Node000005_Node000002" title=" " alt="" coords="256,21,316,34,390,60,427,79,461,102,492,130,515,164,524,181,527,197,525,213,515,230,489,252,458,266,456,261,487,248,511,226,519,211,522,198,519,183,511,167,488,134,458,106,424,83,388,65,315,39,255,26"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="210,302,264,381,259,384,206,305"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="242,140,207,153,186,167,177,187,175,209,183,251,178,252,170,210,172,186,182,164,204,148,240,135"/>
+<area shape="poly" id="edge8_Node000005_Node000004" title=" " alt="" coords="327,142,342,164,360,210,369,251,364,252,355,212,337,167,322,146"/>
+<area shape="poly" id="edge6_Node000001_Node000005" title=" " alt="" coords="349,305,291,384,286,381,345,302"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="567,259,654,285"/>
+<area shape="poly" id="edge9_Node000001_Node000006" title=" " alt="" coords="592,296,552,330,502,361,439,383,375,396,374,390,437,378,500,356,549,326,588,292"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="628,101,766,141"/>
+<area shape="poly" id="edge10_Node000006_Node000007" title=" " alt="" coords="682,154,619,261,615,258,677,152"/>
+</map>

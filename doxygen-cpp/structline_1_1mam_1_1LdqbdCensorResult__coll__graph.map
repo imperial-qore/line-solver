@@ -1,0 +1,10 @@
+<map id="line::mam::LdqbdCensorResult&lt; T &gt;" name="line::mam::LdqbdCensorResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Stationary distribution of a chain of connected LDQBDs." alt="" coords="5,328,264,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="47,217,222,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="137,271,137,328,132,328,132,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,5,154,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="134,45,129,101,130,165,135,217,130,218,125,165,124,101,129,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="207,101,337,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="164,36,257,99,254,103,161,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="251,138,158,219,154,215,247,134"/>
+</map>

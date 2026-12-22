@@ -1,0 +1,18 @@
+<map id="line::api::ChainAggregationDeagg&lt; T &gt;" name="line::api::ChainAggregationDeagg&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Everything needed to map a chain&#45;level result back onto the classes." alt="" coords="788,79,987,119"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="477,6,643,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="657,29,765,51,839,76,837,81,763,56,656,34"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,97,291,122"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="253,86,282,69,314,53,397,31,477,20,477,26,398,37,316,59,284,73,256,91"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="485,59,635,85"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="304,98,485,78,485,83,305,103"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="473,115,647,155"/>
+<area shape="poly" id="edge7_Node000006_Node000003" title=" " alt="" coords="265,125,315,141,395,148,472,145,472,150,395,154,314,147,264,130"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="467,186,653,211"/>
+<area shape="poly" id="edge9_Node000007_Node000003" title=" " alt="" coords="250,130,280,155,316,176,353,188,391,195,467,201,466,206,391,201,351,193,314,181,276,160,247,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,97,44,122"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,107,161,107,161,112,58,112"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="649,77,788,88,788,93,648,82"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="661,124,764,113,787,110,788,116,764,119,661,129"/>
+<area shape="poly" id="edge8_Node000001_Node000007" title=" " alt="" coords="666,190,715,182,763,169,815,145,859,116,861,121,818,149,765,175,716,188,667,196"/>
+</map>

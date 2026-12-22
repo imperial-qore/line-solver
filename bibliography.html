@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=UA-128388377-1"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'UA-128388377-1');
+</script>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Queueing Theory Algorithms - Bibliography" />
+	<meta name="keywords" content="LINE solver, bibliography, citations, papers" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>LINE Solver: Bibliography</title>
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+		});
+	</script>
+</head>
+
+<body>
+
+<div id="wrap">
+
+<div id="header">
+<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+
+<h1><a href="index.html">LINE Solver</a></h1>
+<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li class="active"><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<h2>Bibliography</h2>
+
+	<h3 id="citing-line">Citing LINE</h3>
+	<p>If you use LINE for a research paper, please cite the following article:</p>
+	<ul>
+		<li> G. Casale.
+		<a href="doc/wsc20line.pdf" target="_blank">
+		Integrated Performance Evaluation of Extended Queueing Network Models with LINE</a>.
+		 Winter Simulation Conference, ACM Press, December 2020.
+		</li>
+	</ul>
+
+	<!--
+	<h3 id="papers-list">Papers</h3>
+	<p>The following papers extend or use LINE across different applications:</p>
+	<ul>
+		<li>Y. Gao, G. Casale, R. Singhal. <a href="https://doi.org/10.1145/3689936">Performance Modeling of Distributed Data Processing in Microservice Applications</a>. ACM TOMPECS, October 2024.</li>
+		<li>Y. Zhou, M. Sheldon, G. Casale. <a href="https://doi.org/10.1109/MASCOTS63447.2024.00015">Approximating Closed Queueing Networks in Semi-Markov Random Environments</a>. IEEE MASCOTS, October 2024.</li>
+		<li>G. Casale, Y. Gao, Z. Niu, L. Zhu. <a href="https://doi.org/10.1145/3661825">LN: A Flexible Algorithmic Framework for Layered Queueing Network Analysis</a>. ACM TOMACS, July 2024.</li>
+		<li>R.-A. Dobre, Z. Niu, G. Casale. <a href="https://doi.org/10.1145/3629527.3651432">Approximating Fork-Join Systems via Mixed Model Transformations</a>. ACM/SPEC ICPE, May 2024.</li>
+		<li>Z. Li, G. Casale. <a href="https://doi.org/10.1145/3629527.3651431">Matrix Network Analyzer: A New Decomposition Algorithm for Phase-type Queueing Networks</a>. ACM/SPEC ICPE, May 2024.</li>
+		<li>Z. Niu, G. Casale. <a href="https://doi.org/10.1109/TSE.2024.3360663">Neural Density Estimation of Response Times in Layered Software Systems</a>. IEEE TSE, January 2024.</li>
+		<li>R. Wang, G. Casale, A. Filieri. <a href="https://doi.org/10.1145/3579847">Estimating Multiclass Service Demand Distributions Using Markovian Arrival Processes</a>. ACM TOMACS, February 2023.</li>
+		<li>Z. Niu, G. Casale. <a href="https://doi.org/10.1109/MASCOTS53633.2021.9614283">A Mixture Density Network Approach to Predicting Response Times in Layered Systems</a>. IEEE MASCOTS, November 2021.</li>
+		<li>G. Casale. <a href="https://dl.acm.org/doi/abs/10.1145/3302541.3311959" target="_blank">Automated Multi-paradigm Analysis of Extended and Layered Queueing Models with LINE</a>. ACM/SPEC ICPE, 2019.</li>
+		<li>J. F. Perez and G. Casale. <a href="http://ieeexplore.ieee.org/document/7843645/">LINE: Evaluating Software Applications in Unreliable Environments</a>. IEEE Transactions on Reliability, 66(3), pp. 837-853, Sept 2017.</li>
+		<li>C. Muller, P. Rygielski, S. Spinner and S. Kounev. <a href="https://www.sciencedirect.com/science/article/pii/S157106611630069X" target="_blank">Enabling Fluid Analysis for Queueing Petri Nets via Model Transformation</a>. Intl. Workshop on Practical Applications of Stochastic Modelling (PASM), 2016.</li>
+		<li>D. J. Dubois and G. Casale. <a href="https://spiral.imperial.ac.uk/handle/10044/1/32496" target="_blank">OptiSpot: minimizing application deployment cost using spot cloud resources</a>. IEEE CLOUD, 2016.</li>
+		<li>R. Osman, J. F. Perez and G. Casale. <a href="https://spiral.imperial.ac.uk/handle/10044/1/33189" target="_blank">Quantifying the Impact of Replication on the Quality-of-Service in Cloud Databases</a>. IEEE Intl. Conference on Software Quality, Reliability, and Security (QRS), 2016.</li>
+		<li>D. J. Dubois and G. Casale. <a href="http://link.springer.com/article/10.1007/s10586-016-0568-7" target="_blank">OptiSpot: minimizing application deployment cost using spot cloud resources</a>. Cluster Computing, 2016.</li>
+		<li>J. F. Perez and G. Casale. <a href="https://ieeexplore.ieee.org/abstract/document/6821177" target="_blank">Assessing SLA compliance from Palladio component models</a>. Proceedings of the 2nd Workshop on Management of resources and services in Cloud and Sky computing (MICAS), IEEE Press, 2013.</li>
+	</ul>
+	-->
+
+	<!-- BEGIN GENERATED ALGORITHM REFERENCES -->
+	<div class="solver-section" id="algorithm-references">
+	<h3>Solution method references</h3>
+	<p>References used by the solution method tables. The entries are generated from the user manual bibliography.</p>
+	<ol class="algorithm-references">
+	<li id="ref-Aky88">I.&#x00A0;F. Akyildiz. Mean value analysis for blocking queueing networks. <em>IEEE Transactions on Software Engineering</em>, 14(4):418&#8211;428, 1988.</li>
+	<li id="ref-AllmeierG22">S.&#x00A0;Allmeier and N.&#x00A0;Gast. rmf_tool: A library to compute (refined) mean field approximation(s). <em>ACM SIGMETRICS Performance Evaluation Review</em>, 49(4):35&#8211;40, 2022.</li>
+	<li id="ref-And07">D.&#x00A0;F. Anderson. A modified next reaction method for simulating chemical systems with time dependent propensities and delays. <em>The Journal of chemical physics</em>, 127(21), 2007.</li>
+	<li id="ref-AnsC08">J.&#x00A0;Anselmi and P.&#x00A0;Cremonesi. On the property of product-form queueing networks with load-dependent stations. <em>Performance Evaluation</em>, 65(11&#8211;12):858&#8211;874, 2008.</li>
+	<li id="ref-AsmM01">S.&#x00A0;Asmussen and J.&#x00A0;R. Møller. Calculation of the steady state waiting time distribution in GI/PH/c and MAP/PH/c queues. <em>Queueing Systems</em>, 37(1):9&#8211;29, 2001.</li>
+	<li id="ref-BaeABO22">N.&#x00A0;Baer, A.&#x00A0;Al&#x00A0;Hanbali, R.&#x00A0;J. Boucherie, and J.&#x00A0;C.&#x00A0;W. van Ommeren. A successive censoring algorithm for a system of connected LDQBD-processes. <em>Annals of Operations Research</em>, 310:389&#8211;410, 2022.</li>
+	<li id="ref-BalMS20">S.&#x00A0;Balsamo, A.&#x00A0;Marin, and I.&#x00A0;Stojic. Computation of the normalising constant for product-form models of distributed systems with synchronisation. <em>Future Generation Computer Systems</em>, 111:475&#8211;490, 2020.</li>
+	<li id="ref-bandi2015rqt">C.&#x00A0;Bandi, D.&#x00A0;Bertsimas, and N.&#x00A0;Youssef. Robust queueing theory. <em>Operations Research</em>, 63(3):676&#8211;700, 2015.</li>
+	<li id="ref-Bar79">Y.&#x00A0;Bard. Some extensions to multiclass queueing network analysis. In <em>Proc. of the 3rd Int&#8217;l Symp. on Model. and Performance Evaluation of Comp. Syst.</em>, pages 51&#8211;62, 1979.</li>
+	<li id="ref-BarC79">O.&#x00A0;Barndorff-Nielsen and D.R. Cox. Edgeworth and saddle-point approximations with statistical applications. <em>Journal of the Royal Statistical Society. Series B</em>, 41(3):279&#8211;312, 1979.</li>
+	<li id="ref-BerCS07">M.&#x00A0;Bertoli, G.&#x00A0;Casale, and G.&#x00A0;Serazzi. The JMT simulator for performance evaluation of non-product-form queueing networks. In <em>Proc. of the 40th Annual Simulation Symposium (ANSS)</em>, pages 3&#8211;10, 2007.</li>
+	<li id="ref-BerM93">A.&#x00A0;L. Bertozzi and J.&#x00A0;McKenna. Multidimensional residues, generating functions, and their application to queueing networks. <em>SIAM Review</em>, 35(2):239&#8211;268, 1993.</li>
+	<li id="ref-BerGT01">D.&#x00A0;Bertsimas, D.&#x00A0;Gamarnik, and J.&#x00A0;N. Tsitsiklis. Performance of multiclass markovian queueing networks via piecewise linear lyapunov functions. <em>The Annals of Applied Probability</em>, 11(4):1384&#8211;1428, 2001.</li>
+	<li id="ref-BerPT94">D.&#x00A0;Bertsimas, I.&#x00A0;Ch. Paschalidis, and J.&#x00A0;N. Tsitsiklis. Optimization of multiclass queueing networks: Polyhedral and nonlinear characterizations of achievable performance. <em>The Annals of Applied Probability</em>, 4(1):43&#8211;75, 1994.</li>
+	<li id="ref-BirK92">Alexander Birman and Yaakov Kogan. Asymptotic evaluation of closed queueing networks with many stations. <em>Communications in Statistics. Stochastic Models</em>, 8(3):543&#8211;563, 1992.</li>
+	<li id="ref-BolGMT06">G.&#x00A0;Bolch, S.&#x00A0;Greiner, H.&#x00A0;de&#x00A0;Meer, and K.&#x00A0;S. Trivedi. <em>Queueing Networks and Markov Chains</em>. Wiley, 2006.</li>
+	<li id="ref-AfBaBr84">S.&#x00A0;C. Bruell, G.&#x00A0;Balbo, and P.&#x00A0;V. Afshari. Mean value analysis of mixed, multiple class BCMP networks with load dependent service stations. <em>Performance Evaluation</em>, 4:241&#8211;260, 1984.</li>
+	<li id="ref-BvHZ97">R.&#x00A0;Buitenhek, G.-J. van Houtum, and H.&#x00A0;Zijm. Approximate MVA algorithms for open queueing networks with restricted capacity. Technical report, Production and Operations Management Group, Faculty of Mechanical Engineering, University of Twente, Enschede, The Netherlands, 1997.</li>
+	<li id="ref-Buz73">J.&#x00A0;P. Buzen. Computational algorithms for closed queueing networks with exponential servers. <em>Communications of the ACM</em>, 16(9):527&#8211;531, 1973.</li>
+	<li id="ref-Cas09">G.&#x00A0;Casale. CoMoM: Efficient class-oriented evaluation of multiclass performance models. <em>IEEE Trans. Software Engineering</em>, 35(2):162&#8211;177, 2009.</li>
+	<li id="ref-Cas17">G.&#x00A0;Casale. Accelerating performance inference over closed systems by asymptotic methods. In <em>Proc. of ACM SIGMETRICS</em>. ACM Press, 2017.</li>
+	<li id="ref-CasNPS16">G.&#x00A0;Casale, V.&#x00A0;De Nitto Personé, and E.&#x00A0;Smirni. QRF: An optimization-based framework for evaluating complex stochastic networks. <em>ACM Transactions on Modeling and Computer Simulation</em>, 26(3):15:1&#8211;15:24, 2016.</li>
+	<li id="ref-CasH13">G.&#x00A0;Casale and P.&#x00A0;G. Harrison. AutoCAT: Automated product-form solution of stochastic models. In <em>Matrix-Analytic Methods in Stochastic Models</em>, volume&#x00A0;27 of <em>Springer Proceedings in Mathematics &amp; Statistics</em>, pages 57&#8211;85. Springer, 2013.</li>
+	<li id="ref-CasHH21">G.&#x00A0;Casale, P.G. Harrison, and W. H. Ong. Facilitating load-dependent queueing analysis through factorization. <em>Perform. Eval.</em>, 2021.</li>
+	<li id="ref-CasMS08">G.&#x00A0;Casale, Richard&#x00A0;R. Muntz, and Giuseppe Serazzi. Geometric bounds: A noniterative analysis technique for closed queueing networks. <em>IEEE Trans. Computers</em>, 57(6):780&#8211;794, 2008.</li>
+	<li id="ref-CasPW15">G.&#x00A0;Casale, J.&#x00A0;F. Pérez, and W.&#x00A0;Wang. QD-AMVA: Evaluating systems with queue-dependent service requirements. In <em>Proceedings of IFIP PERFORMANCE</em>, 2015.</li>
+	<li id="ref-CasSmi09">G.&#x00A0;Casale and E.&#x00A0;Smirni. MAP-AMVA: Approximate mean value analysis of bursty systems. In <em>Proceedings of the IEEE/IFIP International Conference on Dependable Systems and Networks (DSN)</em>, pages 409&#8211;418, 2009.</li>
+	<li id="ref-ChaHW75">K.&#x00A0;M. Chandy, U.&#x00A0;Herzog, and L.&#x00A0;Woo. Parametric analysis of queuing networks. <em>IBM Journal of Research and Development</em>, 19(1):36&#8211;42, 1975.</li>
+	<li id="ref-ChaL83">K.&#x00A0;M. Chandy and M.&#x00A0;S. Lakshmi. An approximation technique for queueing networks with preemptive priority queues. Technical report, Department of Computer Sciences, University of Texas at Austin, 1983.</li>
+	<li id="ref-ChaN82">K.&#x00A0;M. Chandy and D.&#x00A0;Neuse. Linearizer: A heuristic algorithm for queuing network models of computing systems. <em>Commun. ACM</em>, 25(2):126&#8211;134, 1982.</li>
+	<li id="ref-CheO98">W.&#x00A0;Chen and C.&#x00A0;A. O&#8217;Cinneide. Towards a polynomial-time randomized algorithm for closed product-form networks. <em>ACM Transactions on Modeling and Computer Simulation</em>, 8(3):227&#8211;253, 1998.</li>
+	<li id="ref-ChoLW95">G.&#x00A0;L. Choudhury, K.&#x00A0;K. Leung, and W.&#x00A0;Whitt. Calculating normalization constants of closed queuing networks by numerically inverting their generating functions. <em>J. ACM</em>, 42(5):935&#8211;970, 1995.</li>
+	<li id="ref-Cho83">W.-M. Chow. Approximations for large scale closed queueing networks. <em>Performance Evaluation</em>, 3(1):1&#8211;12, 1983.</li>
+	<li id="ref-ComD21">C.&#x00A0;Comte and J.-P. Dorsman. Pass-and-swap queues. <em>Queueing Systems</em>, 98(3):275&#8211;331, 2021.</li>
+	<li id="ref-Con89">A.&#x00A0;E. Conway. Fast approximate solution of queueing networks with multi-server chain-dependent FCFS queues. In R.&#x00A0;Puigjaner and D.&#x00A0;Potier, editors, <em>Modeling Techniques and Tools for Computer Performance Evaluation</em>, pages 385&#8211;396. Springer US, Boston, MA, 1989.</li>
+	<li id="ref-CSL89">A.&#x00A0;E. Conway, E.&#x00A0;de&#x00A0;Souza&#x00A0;e Silva, and S.&#x00A0;S. Lavenberg. Mean value analysis by chain of product form queueing networks. <em>IEEE Transactions on Computers</em>, 38(3):432&#8211;442, 1989.</li>
+	<li id="ref-ConG86">A.&#x00A0;E. Conway and N.&#x00A0;D. Georganas. <span class="eccc1000-"><span class="small-caps">r</span><span class="small-caps">e</span><span class="small-caps">c</span><span class="small-caps">a</span><span class="small-caps">l</span> </span>- A new efficient algorithm for the exact analysis of multiple-chain closed queueing networks. <em>J. ACM</em>, 33(4):768&#8211;791, 1986.</li>
+	<li id="ref-DalS86">Y.&#x00A0;Dallery and R.&#x00A0;Suri. Approximate disaggregation and performance bounds for queueing networks with multiple-server stations. In <em>Proc. ACM SIGMETRICS</em>, pages 111&#8211;128, 1986.</li>
+	<li id="ref-Dan54">H.E. Daniels. Saddlepoint approximations in statistics. <em>The Annals of Mathematical Statistics</em>, 25(4):631&#8211;650, 1954.</li>
+	<li id="ref-dNDL19">V.&#x00A0;de&#x00A0;Nitto Personé and A.&#x00A0;Di&#x00A0;Lonardo. Approximating finite resources: An approach based on MVA. <em>Performance Evaluation</em>, 131:1&#8211;21, 2019.</li>
+	<li id="ref-DenB78">Peter J. Denning and Jeffrey P. Buzen. The operational analysis of queueing network models. <em>ACM Computing Surveys</em>, 10(3):225&#8211;261, September 1978.</li>
+	<li id="ref-SilLM86">E.&#x00A0;de&#x00A0;Souza&#x00A0;e Silva, S.&#x00A0;S. Lavenberg, and R.&#x00A0;R. Muntz. A clustering approximation technique for queueing network models with a large number of chains. <em>IEEE Trans. Computers</em>, C-35(5):419&#8211;430, 1986.</li>
+	<li id="ref-SouM87">E.&#x00A0;de Souza e Silva and R.&#x00A0;R. Muntz. Approximate solutions for a class of non-product form queueing network models. <em>Performance Evaluation</em>, 7(3):221&#8211;242, August 1987.</li>
+	<li id="ref-SilvaM90">E.&#x00A0;de&#x00A0;Souza&#x00A0;e Silva and R.&#x00A0;R. Muntz. A note on the computational cost of the linearizer algorithm for queueing networks. <em>IEEE Trans. Computers</em>, 39(6):840&#8211;842, 1990.</li>
+	<li id="ref-DowCKT92">L.&#x00A0;W. Dowdy, B.&#x00A0;M. Carlson, A.&#x00A0;T. Krantz, and S.&#x00A0;K. Tripathi. Single-class bounds of multi-class queuing networks. <em>Journal of the ACM</em>, 39(1):188&#8211;213, 1992.</li>
+	<li id="ref-DowEGS84">L.&#x00A0;W. Dowdy, D.&#x00A0;L. Eager, K.&#x00A0;D. Gordon, and L.&#x00A0;V. Saxton. Throughput concavity and response time convexity. <em>Information Processing Letters</em>, 19(4):209&#8211;212, 1984.</li>
+	<li id="ref-Eag84">D.&#x00A0;L. Eager. <em>Bounding Algorithms for Queueing Network Models of Computer Systems</em>. Tech. rept. csrg-156, University of Toronto, Toronto, Ontario, Canada, 1984.</li>
+	<li id="ref-EagS83">D.&#x00A0;L. Eager and K.&#x00A0;C. Sevcik. Performance bound hierarchies for queueing networks. <em>ACM Transactions on Computer Systems</em>, 1(2):99&#8211;115, 1983.</li>
+	<li id="ref-EicMW93">S.&#x00A0;G. Eick, W.&#x00A0;A. Massey, and W.&#x00A0;Whitt. The physics of the Mt/G/infinity queue. <em>Operations Research</em>, 41(4):731&#8211;742, 1993.</li>
+	<li id="ref-FidR15">M.&#x00A0;Fidler and A.&#x00A0;Rizk. A guide to the stochastic network calculus. <em>IEEE Communications Surveys and Tutorials</em>, 17(1):92&#8211;105, 2015.</li>
+	<li id="ref-Franks1996">R.&#x00A0;G. Franks. <em>Performance Analysis of Distributed Server Systems</em>. PhD thesis, Department of Systems and Computer Engineering, Carleton University, Ottawa, Ontario, Canada, December 1999.</li>
+	<li id="ref-Gast17">N.&#x00A0;Gast. Expected values estimated via mean-field approximation are 1/n-accurate. <em>Proceedings of the ACM on Measurement and Analysis of Computing Systems</em>, 1(1):17:1&#8211;17:26, 2017.</li>
+	<li id="ref-GastH16">N.&#x00A0;Gast and B.&#x00A0;Van Houdt. Transient and steady-state regime of a family of list-based cache replacement algorithms. <em>Queueing Syst</em>, 83(3-4):293&#8211;328, 2016.</li>
+	<li id="ref-GastVH17">N.&#x00A0;Gast and B.&#x00A0;Van Houdt. A refined mean field approximation. <em>Proceedings of the ACM on Measurement and Analysis of Computing Systems</em>, 1(2):33:1&#8211;33:28, 2017.</li>
+	<li id="ref-Ger95">Alexander&#x00A0;I. Gerasimov. On normalizing constants in multiclass queueing networks. <em>Operations Research</em>, 43(4):704&#8211;711, 1995.</li>
+	<li id="ref-German25">R.&#x00A0;German. On synchronous approximations of non-Markovian processes with dual bounds. In <em>Proc. of the 21st European Performance Engineering Workshop (EPEW)</em>, Catania, Italy, 2025.</li>
+	<li id="ref-Gill77">D.&#x00A0;T. Gillespie. Exact stochastic simulation of coupled chemical reactions. <em>J. Phys. Chem.</em>, 81(25):2340&#8211;2361, 1977.</li>
+	<li id="ref-GuentherSB13">M.&#x00A0;C. Guenther, A.&#x00A0;Stefanek, and J.&#x00A0;T. Bradley. Moment closures for performance models with highly non-linear rates. In <em>Computer Performance Engineering (EPEW/UKPEW 2012)</em>, volume 7587 of <em>Lecture Notes in Computer Science</em>, pages 32&#8211;47. Springer, 2013.</li>
+	<li id="ref-HairerW96">E.&#x00A0;Hairer and G.&#x00A0;Wanner. <em>Solving Ordinary Differential Equations II: Stiff and Differential-Algebraic Problems</em>, volume&#x00A0;14 of <em>Springer Series in Computational Mathematics</em>. Springer, 2nd edition, 1996.</li>
+	<li id="ref-Harel1999">A.&#x00A0;Harel, S.&#x00A0;Namn, and J.&#x00A0;Sturm. Simple bounds for closed queueing networks. <em>Queueing Systems</em>, 31(1-2):125&#8211;135, 1999.</li>
+	<li id="ref-Hav98">B.&#x00A0;R. Haverkort. <em>Performance of Computer Communication Systems: A Model-Based Approach</em>. John Wiley &amp; Sons, Chichester, 1998.</li>
+	<li id="ref-HorT14">G.&#x00A0;Horváth and M.&#x00A0;Telek. Sojourn times in fluid queues with independent and dependent input and output processes. <em>Performance Evaluation</em>, 79:160&#8211;181, 2014.</li>
+	<li id="ref-Hor17">G.&#x00A0;Horváth and M.&#x00A0;Telek. Butools 2: A rich toolbox for markovian performance evaluation. In <em>Proc. of VALUETOOLS</em>, pages 137&#8211;142, ICST, Brussels, Belgium, Belgium, 2017. ICST (Institute for Computer Sciences, Social-Informatics and Telecommunications Engineering).</li>
+	<li id="ref-HsiL87">C.&#x00A0;H. Hsieh and S.&#x00A0;Lam. Two classes of performance bounds for closed queueing networks. <em>Performance Evaluation</em>, 7(1):3&#8211;30, 1987.</li>
+	<li id="ref-HsiL88">C.&#x00A0;T. Hsieh and S.&#x00A0;S. Lam. PAM - a noniterative approximate solution method for closed multichain queueing networks. <em>ACM SIGMETRICS Performance Evaluation Review</em>, 16(1):261&#8211;269, 1988.</li>
+	<li id="ref-Kant92">K.&#x00A0;Kant. MVA approximations for SJN scheduling. <em>Performance Evaluation</em>, 15(1):41&#8211;61, 1992.</li>
+	<li id="ref-Kaufman81">J.&#x00A0;S. Kaufman. Blocking in a shared resource environment. <em>IEEE Transactions on Communications</em>, 29(10):1474&#8211;1481, 1981.</li>
+	<li id="ref-Kelly91">F.&#x00A0;P. Kelly. Loss networks. <em>Annals of Applied Probability</em>, 1(3):319&#8211;378, 1991.</li>
+	<li id="ref-Kerola86">T.&#x00A0;Kerola. The composite bound method for computing throughput bounds in multiple class environments. <em>Performance Evaluation</em>, 6(1):1&#8211;9, 1986.</li>
+	<li id="ref-KijM05">S.&#x00A0;Kijima and T.&#x00A0;Matsui. Approximate/perfect samplers for closed Jackson networks. In <em>Proceedings of the Winter Simulation Conference</em>, pages 862&#8211;868, 2005.</li>
+	<li id="ref-KneT92">C.&#x00A0;Knessl and C.&#x00A0;Tier. Asymptotic expansions for large closed queueing networks with multiple job classes. <em>IEEE Trans. Computers</em>, 41(4):480&#8211;488, 1992.</li>
+	<li id="ref-ko.pend17">Y.&#x00A0;M. Ko and J.&#x00A0;Pender. Diffusion limits for the (MAP<sub><span class="cmmi-7">t</span></sub>/Ph<sub><span class="cmmi-7">t</span></sub>/<span class="cmsy-10">&#x221E;</span>)<sup><span class="cmmi-7">n</span></sup> queueing network. <em>Operations Research Letters</em>, 45(3):248&#8211;253, 2017.</li>
+	<li id="ref-Kou94">D.D. Kouvatsos. Entropy maximisation and queueing network models. <em>Annals of Operations Research</em>, 48:63&#8211;126, 1994.</li>
+	<li id="ref-Krz87">A.&#x00A0;E. Krzesinski. Multiclass queueing networks with state-dependent routing. <em>Performance Evaluation</em>, 7(2):125&#8211;143, 1987.</li>
+	<li id="ref-ZhuC24">Z.&#x00A0;Li and G.&#x00A0;Casale. Matrix network analyzer: A new decomposition algorithm for phase-type queueing networks (work in progress paper). In <em>Companion of the 15th ACM/SPEC International Conference on Performance Engineering</em>, ICPE &#8217;24 Companion, page 34&#8211;39, New York, NY, USA, 2024. Association for Computing Machinery.</li>
+	<li id="ref-LiuP94">Q.&#x00A0;Liu and D.&#x00A0;A. Pierce. A note on Gauss-Hermite quadrature. <em>Biometrika</em>, 81(3):624&#8211;629, 1994.</li>
+	<li id="ref-LiuW14">Y.&#x00A0;Liu and W.&#x00A0;Whitt. Algorithms for time-varying networks of many-server fluid queues. <em>INFORMS Journal on Computing</em>, 26(1):59&#8211;73, 2014.</li>
+	<li id="ref-LiuWY16">Y.&#x00A0;Liu, W.&#x00A0;Whitt, and Y.&#x00A0;Yu. Approximations for heavily-loaded G/GI/n+GI queues. <em>Naval Research Logistics</em>, 63(3):187&#8211;217, 2016.</li>
+	<li id="ref-Liu98">Zhen Liu. Performance analysis of stochastic timed Petri nets using linear programming approach. <em>IEEE Transactions on Software Engineering</em>, 24(11):1014&#8211;1030, 1998.</li>
+	<li id="ref-MajW98">S.&#x00A0;Majumdar and C.&#x00A0;M. Woodside. Robust bounds and throughput guarantees for closed multiclass queueing networks. <em>Performance Evaluation</em>, 32(2):101&#8211;136, 1998.</li>
+	<li id="ref-ManSik07">D.&#x00A0;Manjunath and Biplab Sikdar. Integral expressions for the numerical evaluation of product form expressions over irregular multidimensional integer spaces. Manuscript, Indian Institute of Technology Bombay and Rensselaer Polytechnic Institute.</li>
+	<li id="ref-Marie78">Raymond Marie. Methodes iteratives de resolution de modeles mathematiques de systemes informatiques. <em>RAIRO Informatique</em>, 12(2):107&#8211;122, 1978.</li>
+	<li id="ref-MarinB09">A.&#x00A0;Marin and S.&#x00A0;R. Bulò. A general algorithm to compute the steady-state solution of product-form cooperating Markov chains. In <em>2009 IEEE International Symposium on Modeling, Analysis &amp; Simulation of Computer and Telecommunication Systems</em>, London, UK, pages 1&#8211;10, 2009. doi: 10.1109/MASCOT.2009.5366744.</li>
+	<li id="ref-MarinRB12">Andrea Marin, Samuele Rota&#x00A0;Bulò, and Simonetta Balsamo. A numerical algorithm for the decomposition of cooperating structured Markov processes. In <em>Proc. of the 20th IEEE MASCOTS</em>, pages 401&#8211;410. IEEE, 2012.</li>
+	<li id="ref-MasW94">W.&#x00A0;A. Massey and W.&#x00A0;Whitt. An analysis of the modified offered load approximation for the nonstationary Erlang loss model. <em>Annals of Applied Probability</em>, 4(4):1145&#8211;1160, 1994.</li>
+	<li id="ref-McKM82">J.&#x00A0;McKenna and D.&#x00A0;Mitra. Integral representations and asymptotic expansions for closed markovian queueing networks: Normal usage. <em>Bell Syst. Tech. J.</em>, 61(5):661&#8211;683, May 1982.</li>
+	<li id="ref-McKM84">J.&#x00A0;McKenna and D.&#x00A0;Mitra. Asymptotic expansions and integral representations of moments of queue lengths in closed markovian networks. <em>J. ACM</em>, 31(2):346&#8211;360, April 1984.</li>
+	<li id="ref-Mey80">J.&#x00A0;F. Meyer. On evaluating the performability of degradable computing systems. <em>IEEE Transactions on Computers</em>, C-29(8):720&#8211;731, 1980.</li>
+	<li id="ref-MinC99">A.&#x00A0;S. Miner and G.&#x00A0;Ciardo. Efficient reachability set generation and storage using decision diagrams. In <em>Proc. of ICATPN, LNCS 1639</em>, pages 6&#8211;25, 1999.</li>
+	<li id="ref-MitM86">D.&#x00A0;Mitra and J.&#x00A0;McKenna. Asymptotic expansions for closed markovian networks with state-dependent service rates. <em>J. ACM</em>, 33(3):568&#8211;592, July 1986.</li>
+	<li id="ref-Mor91">J.&#x00A0;A. Morrison. Asymptotic analysis of a large closed queueing network with discriminatory processor sharing. <em>Queueing Systems</em>, 9(1-2):191&#8211;214, 1991.</li>
+	<li id="ref-MunW74">R.&#x00A0;R. Muntz and J.&#x00A0;W. Wong. Asymptotic properties of closed queueing network models. In <em>Proceedings of the 8th Princeton Conference on Information Sciences and Systems</em>, Department of Electrical Engineering and Computer Science, Princeton University, Princeton, NJ, pages 348&#8211;352, 1974.</li>
+	<li id="ref-NeuC81">D.&#x00A0;Neuse and K.&#x00A0;M. Chandy. SCAT: A heuristic algorithm for queueing network models of computing systems. <em>ACM SIGMETRICS Perform. Eval. Rev.</em>, 10(3):59&#8211;79, 1981.</li>
+	<li id="ref-Neu81">M.&#x00A0;F. Neuts. <em>Matrix-geometric solutions in stochastic models: an algorithmic approach</em>. Johns Hopkins University Press, 1981.</li>
+	<li id="ref-PerC17">J.&#x00A0;F. Pérez and G.&#x00A0;Casale. Line: Evaluating software applications in unreliable environments. <em>IEEE Trans. Reliability</em>, 66(3):837&#8211;853, Sept 2017.</li>
+	<li id="ref-PhungDuc10">Tuan Phung-Duc, Hiroyuki Masuyama, Shoji Kasahara, and Yutaka Takahashi. A simple algorithm for the rate matrices of level-dependent qbd processes. In <em>Proc. of QTNA</em>, pages 46&#8211;52. ACM, 2010.</li>
+	<li id="ref-Rei81">M.&#x00A0;Reiser. Mean-value analysis and convolution method for queue-dependent servers in closed queueing networks. <em>Performance Evaluation</em>, 1(1):7&#8211;18, 1981.</li>
+	<li id="ref-ReiK75">M.&#x00A0;Reiser and H.&#x00A0;Kobayashi. Queueing networks with multiple closed chains: Theory and computational algorithms. <em>IBM J. Res. Dev.</em>, 19(3):283&#8211;294, 1975.</li>
+	<li id="ref-ReiL80">M.&#x00A0;Reiser and S.&#x00A0;Lavenberg. Mean-value analysis of closed multichain queuing networks. <em>J. ACM</em>, 27:313&#8211;322, 1980.</li>
+	<li id="ref-RisS02">A.&#x00A0;Riska and E.&#x00A0;Smirni. MAMSolver: A matrix analytic methods tool. In <em>Proc. of the 12th Int. Conf. on Modelling Techniques and Tools (TOOLS)</em>, volume 2324 of <em>LNCS</em>, pages 205&#8211;211, 2002.</li>
+	<li id="ref-RisS07">A.&#x00A0;Riska and E.&#x00A0;Smirni. ETAQA solutions for infinite Markov processes with repetitive structure. <em>INFORMS Journal on Computing</em>, 19(2):215&#8211;228, 2007.</li>
+	<li id="ref-Rob00">T.&#x00A0;G. Robertazzi. <em>Computer Networks and Systems</em>. Springer, 2000.</li>
+	<li id="ref-Roberts81">J.&#x00A0;W. Roberts. A service system with heterogeneous user requirements. In <em>Performance of Data Communications Systems and Their Applications</em>, pages 423&#8211;431. North-Holland, 1981.</li>
+	<li id="ref-Rol92">J.&#x00A0;A. Rolia. <em>Predicting the Performance of Software Systems</em>. PhD thesis, University of Toronto, Toronto, Ontario, Canada, January 1992. Computer Systems Research Institute, Technical Report CSRI-260.</li>
+	<li id="ref-RolS95">J.&#x00A0;A. Rolia and K.&#x00A0;C. Sevcik. The method of layers. <em>IEEE Trans. Software Engineering</em>, 21(8):689&#8211;700, August 1995.</li>
+	<li id="ref-RosWan92">Keith&#x00A0;W. Ross and Jie Wang. Monte carlo summation applied to product-form loss networks. <em>Probability in the Engineering and Informational Sciences</em>, 6(3):323&#8211;348, 1992.</li>
+	<li id="ref-RuuskanenBAC21">J.&#x00A0;Ruuskanen, T.&#x00A0;Berner, K.-E. Årzén, and A.&#x00A0;Cervin. Improving the mean-field fluid model of processor sharing queueing networks for dynamic performance models in cloud computing. <em>Perform. Evaluation</em>, 151:102231, 2021.</li>
+	<li id="ref-Sch97">R.&#x00A0;Schmidt. An approximate MVA algorithm for exponential, class-dependent multiple servers. <em>Performance Evaluation</em>, 29(4):245&#8211;254, 1997.</li>
+	<li id="ref-SchSB98">P.&#x00A0;J. Schweitzer, G.&#x00A0;Serazzi, and M.&#x00A0;Broglia. A queue-shift approximation technique for product-form queueing networks. In <em>Computer Performance Evaluation (Tools&#8217;98)</em>, volume 1469 of <em>Lecture Notes in Computer Science</em>, pages 267&#8211;279. Springer, 1998.</li>
+	<li id="ref-SheldonTC">Matthew Sheldon, Daphne Tuncer, and Giuliano Casale. TBI: Transient hierarchical modeling of large-scale vehicle sharing systems. <em>IEEE Transactions on Intelligent Transportation Systems</em>, 2025. In submission.</li>
+	<li id="ref-Sri85">V.&#x00A0;Srinivasan. Successively improving bounds on performance measures for single class product form queueing networks. <em>IEEE Transactions on Computers</em>, C-34(11):1076&#8211;1082, 1985.</li>
+	<li id="ref-SurSV07">R.&#x00A0;Suri, S.&#x00A0;K. Sahu, and M.&#x00A0;Vernon. Approximate mean value analysis for closed queuing networks with multiple-server stations. In <em>Proc. of the Industrial Engineering Research Conference</em>, pages 1&#8211;6, 2007.</li>
+	<li id="ref-Szt21">J.&#x00A0;Sztrik. <em>Basic Queueing Theory</em>. University of Debrecen, 2021.</li>
+	<li id="ref-TahMB99">H.&#x00A0;Tahilramani, D.&#x00A0;Manjunath, and S.K. Bose. Approximate analysis of open network of ge/ge/m/n queues with transfer blocking. <em>Proc. of the 7th Int. Symp. on Modeling, Analysis and Simulation of Computer and Telecommunication Systems (MASCOTS)</em>, pages 164&#8211;171, 1999.</li>
+	<li id="ref-Tak62">L.&#x00A0;Takács. <em>Introduction to the Theory of Queues</em>. Oxford University Press, 1962.</li>
+	<li id="ref-TaySur85">Y.&#x00A0;C. Tay and R.&#x00A0;Suri. Error bounds for performance prediction in queuing networks. <em>ACM Transactions on Computer Systems</em>, 3(4):227&#8211;254, 1985.</li>
+	<li id="ref-WaiJW05">M.&#x00A0;J. Wainwright, T.&#x00A0;S. Jaakkola, and A.&#x00A0;S. Willsky. A new class of upper bounds on the log partition function. <em>IEEE Transactions on Information Theory</em>, 51(7):2313&#8211;2335, 2005.</li>
+	<li id="ref-WangS00">H.&#x00A0;Wang and K.&#x00A0;C. Sevcik. Experiments with improved approximate mean value analysis algorithms. <em>Perform. Eval.</em>, 39(1-4):189&#8211;206, 2000.</li>
+	<li id="ref-WangCS16">W.&#x00A0;Wang, G.&#x00A0;Casale, and C.&#x00A0;A. Sutton. A bayesian approach to parameter inference in queueing networks. <em>ACM Trans. Model. Comput. Simul.</em>, 27(1):2:1&#8211;2:26, 2016.</li>
+	<li id="ref-Whi83a">W.&#x00A0;Whitt. The queueing network analyzer. <em>Bell System Technical Journal</em>, 62(9):2779&#8211;2815, 1983.</li>
+	<li id="ref-Whi06">W.&#x00A0;Whitt. Fluid models for multiserver queues with abandonments. <em>Operations Research</em>, 54(1):37&#8211;54, 2006.</li>
+	<li id="ref-WhiY22">W.&#x00A0;Whitt and W.&#x00A0;You. A robust queueing network analyzer based on indices of dispersion. <em>Naval Research Logistics</em>, 69(1):36&#8211;50, 2022.</li>
+	<li id="ref-ZahSEG82">John Zahorjan, Kenneth C. Sevcik, Derek L. Eager, and Bruce Galler. Balanced job bound analysis of queueing networks. <em>Communications of the ACM</em>, 25(2):134&#8211;141, 1982.</li>
+	<li id="ref-ZahES88">J.&#x00A0;Zahorjan, D.&#x00A0;L. Eager, and H.&#x00A0;M. Sweillam. Accuracy, speed, and convergence of approximate mean value analysis. <em>Perform. Eval.</em>, 8(4):255&#8211;270, 1988.</li>
+	<li id="ref-ZhoS21">S.&#x00A0;Zhou. <em>A New Approximation for Multiserver Waiting Time, for Layered Queueing Systems</em>. M.A.Sc. thesis, Department of Systems and Computer Engineering, Carleton University, Ottawa, Ontario, Canada, 2021. doi: 10.22215/etd/2021-14846.</li>
+	<li id="ref-Woo22">S.&#x00A0;Zhou and M.&#x00A0;Woodside. A multiserver approximation for cloud scaling analysis. In <em>Companion of the 2022 ACM/SPEC International Conference on Performance Engineering (ICPE '22)</em>, pages 129&#8211;136. ACM, 2022. doi: 10.1145/3491204.3527472.</li>
+	<li id="ref-AndH11">D.&#x00A0;F. Anderson and D.&#x00A0;J. Higham. <a href="https://arxiv.org/abs/1107.2181">Multi-level Monte Carlo for continuous time Markov chains, with applications in biochemical kinetics</a>. arXiv:1107.2181, 2011.</li>
+	</ol>
+	</div>
+	<!-- END GENERATED ALGORITHM REFERENCES -->
+
+	<div class="back-link">
+		<a href="index.html">&larr; Back to Home</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+
+</body>
+</html>

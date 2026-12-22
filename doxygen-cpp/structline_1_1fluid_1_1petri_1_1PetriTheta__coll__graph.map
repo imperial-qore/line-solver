@@ -1,0 +1,24 @@
+<map id="line::fluid::petri::PetriTheta" name="line::fluid::petri::PetriTheta">
+<area shape="rect" id="Node000001" title="The closed enabling term of every mode and its derivative." alt="" coords="1463,209,1583,249"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="475,103,640,129"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="619,97,757,70,847,57,946,48,1051,45,1159,51,1266,67,1369,96,1413,119,1452,148,1484,180,1508,207,1504,211,1480,184,1448,153,1410,123,1367,101,1265,72,1159,56,1051,50,947,53,848,62,758,75,620,103"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="865,144,1040,184"/>
+<area shape="poly" id="edge7_Node000006_Node000002" title=" " alt="" coords="654,125,866,151,865,156,653,130"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,226,291,251"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="244,213,274,182,313,155,353,139,394,128,474,116,475,121,395,133,355,144,316,160,278,186,248,217"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="470,281,645,321"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="252,259,281,281,316,297,354,307,393,311,470,311,470,316,393,316,353,312,314,303,278,285,249,263"/>
+<area shape="poly" id="edge8_Node000006_Node000003" title=" " alt="" coords="295,221,314,217,466,198,617,183,865,166,865,171,617,188,466,203,315,223,296,226"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="865,339,1040,394"/>
+<area shape="poly" id="edge11_Node000007_Node000003" title=" " alt="" coords="250,259,280,289,316,318,388,365,422,380,467,393,519,403,573,408,680,408,780,398,865,384,866,389,781,404,681,413,573,414,519,408,466,399,420,385,385,370,313,322,277,293,246,263"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="1157,209,1368,249"/>
+<area shape="poly" id="edge14_Node000008_Node000003" title=" " alt="" coords="305,235,1157,228,1157,233,305,241"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,226,44,251"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="58,236,161,236,161,241,58,241"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="658,300,798,298,975,292,1171,280,1368,259,1462,241,1463,246,1368,264,1172,285,976,298,798,303,658,305"/>
+<area shape="poly" id="edge10_Node000007_Node000005" title=" " alt="" coords="619,324,673,340,772,356,865,362,865,368,771,361,671,345,617,329"/>
+<area shape="poly" id="edge6_Node000001_Node000006" title=" " alt="" coords="1054,161,1234,170,1338,181,1439,199,1469,207,1467,212,1438,204,1337,186,1234,175,1054,166"/>
+<area shape="poly" id="edge13_Node000008_Node000006" title=" " alt="" coords="1040,185,1065,191,1158,209,1157,215,1063,196,1038,190"/>
+<area shape="poly" id="edge9_Node000001_Node000007" title=" " alt="" coords="1054,365,1203,360,1286,352,1368,340,1404,333,1437,318,1477,284,1506,248,1510,251,1481,287,1440,322,1406,338,1368,345,1286,357,1203,365,1054,371"/>
+<area shape="poly" id="edge12_Node000001_Node000008" title=" " alt="" coords="1382,227,1462,227,1462,232,1382,232"/>
+</map>

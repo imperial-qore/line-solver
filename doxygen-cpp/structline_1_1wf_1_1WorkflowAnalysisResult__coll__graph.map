@@ -1,0 +1,13 @@
+<map id="line::wf::WorkflowAnalysisResult&lt; T &gt;" name="line::wf::WorkflowAnalysisResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Everything analyze_workflow_full returns, i.e." alt="" coords="171,348,363,388"/>
+<area shape="rect" id="Node000002" href="$structline_1_1wf_1_1OptimizationInsights.html" title="The advisory text the reference&#39;s getOptimizationInsights assembles." alt="" coords="8,245,220,270"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="127,281,140,303,157,322,199,346,196,350,154,326,135,306,122,284"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="21,101,207,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="117,140,117,244,111,244,111,140"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,92,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="63,41,84,76,104,99,100,103,80,79,58,44"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="116,5,245,31"/>
+<area shape="poly" id="edge4_Node000003_Node000006" title=" " alt="" coords="173,45,153,79,130,103,126,99,149,76,169,42"/>
+<area shape="rect" id="Node000008" href="$structline_1_1wf_1_1WorkflowPerformanceMetrics.html" title="The four efficiency scores plus the two headline numbers." alt="" coords="244,237,464,277"/>
+<area shape="poly" id="edge5_Node000001_Node000008" title=" " alt="" coords="333,290,285,349,280,346,328,286"/>
+</map>

@@ -1,0 +1,13 @@
+<map id="line::api::SnMapModulation&lt; T &gt;" name="line::api::SnMapModulation&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One modulating process: which station and classes it drives, and its blocks." alt="" coords="73,308,311,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,205,192,230"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="120,238,183,306,179,310,117,242"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="170,101,299,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="158,131,139,140,123,153,114,165,108,179,102,205,97,204,103,177,110,162,119,149,137,136,156,126"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="216,197,355,237"/>
+<area shape="poly" id="edge6_Node000005_Node000003" title=" " alt="" coords="234,141,234,157,238,172,258,195,253,199,234,175,229,158,228,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="301,5,339,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="302,43,247,103,243,99,298,39"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="351,37,365,53,385,85,399,114,402,143,389,175,374,191,356,202,353,197,371,186,384,172,397,142,394,115,380,87,361,56,347,41"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="261,249,204,310,201,306,257,246"/>
+</map>

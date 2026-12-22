@@ -1,0 +1,9 @@
+<map id="line::qsys::MmapMap1Result&lt; T &gt;" name="line::qsys::MmapMap1Result&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mmapmap1, mirroring the MATLAB struct." alt="" coords="5,293,253,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="55,197,204,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="132,237,132,293,127,293,127,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="65,101,194,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="132,141,132,197,127,197,127,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="110,5,149,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="132,45,132,101,127,101,127,45"/>
+</map>

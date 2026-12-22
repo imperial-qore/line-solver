@@ -1,0 +1,21 @@
+<map id="line::ssa::SsaSolution" name="line::ssa::SsaSolution">
+<area shape="rect" id="Node000001" title="What the analyzer returns, in the same shape as the MVA and fluid results." alt="" coords="951,310,1111,335"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="271,277,441,302"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="445,302,555,317,676,329,759,332,841,329,950,325,950,330,841,335,759,337,676,335,554,323,444,307"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="682,57,835,97"/>
+<area shape="poly" id="edge9_Node000009_Node000002" title=" " alt="" coords="390,268,515,198,675,114,713,95,715,100,677,118,518,203,393,272"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="5,277,140,302"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="154,287,270,287,270,292,154,292"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="676,7,841,33"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="833,34,884,56,908,71,929,90,951,118,970,148,999,211,1019,268,1029,309,1024,310,1014,270,994,213,965,150,946,121,925,94,904,76,881,61,831,39"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="291,37,421,62"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="434,41,676,23,676,29,434,46"/>
+<area shape="poly" id="edge10_Node000009_Node000005" title=" " alt="" coords="418,62,466,71,579,78,681,78,681,83,579,83,465,76,417,68"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="53,37,92,62"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="106,47,291,47,291,52,106,52"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="715,393,802,418"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="815,402,870,396,926,383,974,359,1012,333,1015,338,977,364,928,388,871,402,816,407"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="287,385,425,425"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="439,403,715,403,715,408,439,408"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="830,103,843,114,853,129,857,144,860,158,868,173,903,216,942,254,1012,308,1008,312,939,258,899,219,863,176,855,160,852,145,849,132,839,118,826,107"/>
+</map>

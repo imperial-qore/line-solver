@@ -1,0 +1,16 @@
+Trace Analysis
+==============
+
+Empirical trace handling and fitting.
+
+The ``trace`` module provides utilities to load, characterise, and fit measured
+traces (interarrival or service time samples) into the stochastic processes used
+by LINE models.
+
+Trace Utilities (line_solver.api.trace)
+----------------------------------------
+
+.. automodule:: line_solver.api.trace
+   :members:
+   :undoc-members:
+   :show-inheritance:

@@ -1,0 +1,7 @@
+<map id="line::sym::CtmcMeasure" name="line::sym::CtmcMeasure">
+<area shape="rect" id="Node000001" title="One weighted sum of the stationary distribution, or a ratio of two." alt="" coords="5,271,185,296"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="52,95,139,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="98,134,98,270,93,270,93,134"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="26,5,165,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="98,59,98,94,93,94,93,59"/>
+</map>

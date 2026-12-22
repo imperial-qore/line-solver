@@ -1,0 +1,20 @@
+<map id="include/line/solvers/slotted_request.h" name="include/line/solvers/slotted_request.h">
+<area shape="rect" id="Node000001" title="Port of matlab/src/solvers/line_slotted_request.m: the one reading of the discrete&#45;time switch shared..." alt="" coords="162,5,310,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,91,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="192,48,89,90,87,85,190,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,93,181,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="216,48,173,86,170,82,213,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="205,93,267,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="239,46,239,79,233,79,233,46"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="276,167,335,192"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="252,44,281,92,302,152,297,154,276,94,248,47"/>
+<area shape="rect" id="Node000006" href="$error_8h.html" title="The exception types the port throws." alt="" coords="343,93,460,119"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="277,43,366,85,364,90,274,48"/>
+<area shape="poly" id="edge8_Node000006_Node000005" title=" " alt="" coords="387,121,334,160,331,156,384,117"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="359,167,430,192"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="403,119,400,153,394,153,398,119"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="454,167,541,192"/>
+<area shape="poly" id="edge7_Node000006_Node000008" title=" " alt="" coords="418,117,472,156,469,160,415,121"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="565,167,625,192"/>
+<area shape="poly" id="edge9_Node000006_Node000009" title=" " alt="" coords="433,116,553,160,551,165,431,121"/>
+</map>

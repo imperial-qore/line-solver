@@ -1,0 +1,10 @@
+<map id="line::ctmc::CtmcTransient&lt; T &gt;" name="line::ctmc::CtmcTransient&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What one transient CTMC solve produces." alt="" coords="5,368,231,393"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,217,205,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="121,271,121,368,115,368,115,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="99,5,137,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="118,45,113,101,114,165,118,217,113,218,108,165,107,101,112,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="191,101,320,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="148,36,240,99,237,103,145,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="234,138,141,219,138,215,230,134"/>
+</map>

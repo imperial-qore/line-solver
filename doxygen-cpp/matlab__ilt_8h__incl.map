@@ -1,0 +1,35 @@
+<map id="include/line/api/mam/matlab_ilt.h" name="include/line/api/mam/matlab_ilt.h">
+<area shape="rect" id="Node000001" title="Numerical inverse Laplace transform in the Abate&#45;Whitt framework, the port of matlab/lib/thirdparty/i..." alt="" coords="300,5,459,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="162,181,247,207"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="340,48,304,69,271,95,240,133,219,170,214,167,236,130,267,91,301,64,337,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="285,181,348,207"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="334,48,304,67,282,95,277,113,280,133,300,169,295,172,275,134,272,113,277,92,301,63,331,43"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="405,181,484,207"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="359,47,342,66,328,88,322,111,322,121,327,132,340,148,356,160,393,178,391,183,353,165,336,151,322,135,317,123,316,110,323,85,338,63,355,44"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="548,255,619,280"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="459,33,576,55,626,71,658,91,679,119,688,147,685,176,672,208,652,233,627,251,624,246,649,229,668,205,680,175,682,147,674,122,655,95,624,76,574,60,458,38"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="336,101,423,126"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="382,46,382,87,377,87,377,46"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="595,181,657,207"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="459,34,564,56,608,72,636,92,645,110,647,131,639,169,634,168,642,130,640,112,632,95,606,77,563,61,458,39"/>
+<area shape="rect" id="Node000008" href="$ilt__weights_8h.html" title="The table&#45;free Euler and Gaver&#45;Stehfest node/weight generators, shared by laplace_invert...." alt="" coords="447,101,621,126"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="415,43,503,92,500,96,412,48"/>
+<area shape="rect" id="Node000009" href="$error_8h.html" title="The exception types the port throws." alt="" coords="742,181,859,207"/>
+<area shape="poly" id="edge20_Node000001_Node000009" title=" " alt="" coords="459,32,611,55,681,71,730,91,751,108,768,128,792,168,788,171,764,131,747,112,727,96,680,76,610,60,458,38"/>
+<area shape="rect" id="Node000013" href="$iltcme__table_8h.html" title="The vendored concentrated&#45;matrix&#45;exponential (CME) coefficient table that matlab_ilt reads from iltcm..." alt="" coords="5,93,159,133"/>
+<area shape="poly" id="edge18_Node000001_Node000013" title=" " alt="" coords="315,48,161,92,160,87,313,43"/>
+<area shape="poly" id="edge8_Node000008_Node000002" title=" " alt="" coords="487,129,261,182,260,177,485,123"/>
+<area shape="poly" id="edge9_Node000008_Node000003" title=" " alt="" coords="503,129,362,179,360,174,501,123"/>
+<area shape="poly" id="edge10_Node000008_Node000004" title=" " alt="" coords="523,128,470,174,466,170,519,124"/>
+<area shape="poly" id="edge11_Node000008_Node000005" title=" " alt="" coords="540,125,578,241,573,242,535,127"/>
+<area shape="poly" id="edge12_Node000008_Node000007" title=" " alt="" coords="549,124,604,170,600,174,546,128"/>
+<area shape="poly" id="edge13_Node000008_Node000009" title=" " alt="" coords="574,123,749,175,748,180,572,129"/>
+<area shape="poly" id="edge14_Node000009_Node000005" title=" " alt="" coords="767,209,632,253,631,248,765,204"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="660,255,747,280"/>
+<area shape="poly" id="edge15_Node000009_Node000010" title=" " alt="" coords="787,209,732,248,729,244,783,205"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="771,255,830,280"/>
+<area shape="poly" id="edge16_Node000009_Node000011" title=" " alt="" coords="803,207,803,241,798,241,798,207"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="855,255,915,280"/>
+<area shape="poly" id="edge17_Node000009_Node000012" title=" " alt="" coords="816,205,862,243,859,248,812,209"/>
+<area shape="poly" id="edge19_Node000013_Node000005" title=" " alt="" coords="93,132,115,170,132,189,151,204,182,217,224,228,329,245,441,256,534,261,534,267,441,261,329,250,223,234,180,222,149,209,128,193,111,173,88,135"/>
+</map>

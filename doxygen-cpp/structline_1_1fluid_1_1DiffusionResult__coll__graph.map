@@ -1,0 +1,7 @@
+<map id="line::fluid::DiffusionResult" name="line::fluid::DiffusionResult">
+<area shape="rect" id="Node000001" title="Steady&#45;state averages of the diffusion trajectory." alt="" coords="5,257,195,283"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="15,101,185,127"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,140,103,257,97,257,97,140"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="33,5,167,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="103,45,103,101,97,101,97,45"/>
+</map>

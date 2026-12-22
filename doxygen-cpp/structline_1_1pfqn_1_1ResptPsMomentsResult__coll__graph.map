@@ -1,0 +1,13 @@
+<map id="line::pfqn::ResptPsMomentsResult&lt; T &gt;" name="line::pfqn::ResptPsMomentsResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Sojourn&#45;time moments at the PS station, per class." alt="" coords="49,293,253,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="40,197,263,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="154,237,154,293,149,293,149,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="87,101,216,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="154,141,154,197,149,197,149,141"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="286,197,451,223"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="230,125,264,135,298,148,333,171,359,195,356,199,330,175,295,153,263,140,228,130"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,44,31"/>
+<area shape="poly" id="edge6_Node000001_Node000004" title=" " alt="" coords="21,44,15,81,12,127,16,175,31,221,46,243,66,262,109,291,106,295,62,267,42,247,26,224,10,176,6,127,10,80,16,44"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="53,37,137,99,134,103,49,41"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="333,231,193,296,191,291,331,226"/>
+</map>

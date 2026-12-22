@@ -1,0 +1,20 @@
+<map id="line::sym::FluidODEs" name="line::sym::FluidODEs">
+<area shape="rect" id="Node000001" title="Symbolic analysis of a fluid vector field." alt="" coords="932,99,1089,125"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="625,92,799,132"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="813,109,932,109,932,115,813,115"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="305,25,492,50"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="506,39,694,53,802,65,909,81,970,97,969,102,907,87,801,70,694,58,506,44"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="448,52,517,73,625,96,624,101,515,79,446,57"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="29,11,116,37"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="130,24,305,31,305,36,130,29"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="8,109,137,134"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="151,118,624,111,624,116,151,123"/>
+<area shape="poly" id="edge4_Node000003_Node000006" title=" " alt="" coords="136,103,348,47,349,53,137,108"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="609,192,815,232"/>
+<area shape="poly" id="edge10_Node000008_Node000006" title=" " alt="" coords="145,134,306,164,465,185,609,200,609,206,465,190,305,169,144,139"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="785,185,971,122,972,127,787,190"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="317,260,480,300"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="493,267,585,251,656,229,658,235,586,256,494,272"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="5,267,140,293"/>
+<area shape="poly" id="edge9_Node000009_Node000010" title=" " alt="" coords="154,277,317,277,317,283,154,283"/>
+</map>

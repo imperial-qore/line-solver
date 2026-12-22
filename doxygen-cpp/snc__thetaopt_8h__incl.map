@@ -1,0 +1,28 @@
+<map id="include/line/api/snc/snc_thetaopt.h" name="include/line/api/snc/snc_thetaopt.h">
+<area shape="rect" id="Node000001" title="Minimizes a Chernoff bound over the free parameter theta." alt="" coords="287,5,433,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,91,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="287,48,104,93,103,88,286,42"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,93,178,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="310,48,192,91,190,86,308,43"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="202,93,289,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="334,48,275,88,272,83,331,43"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="414,167,501,192"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="355,46,347,81,348,100,354,117,377,142,406,159,403,164,373,146,350,120,343,101,342,81,350,45"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="364,93,423,119"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="371,45,385,79,381,82,366,47"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="447,93,510,119"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="390,43,451,84,448,88,387,48"/>
+<area shape="rect" id="Node000008" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="534,93,711,119"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="424,43,572,87,570,92,422,48"/>
+<area shape="rect" id="Node000009" href="$error_8h.html" title="The exception types the port throws." alt="" coords="736,93,853,119"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="434,37,723,89,722,94,433,43"/>
+<area shape="poly" id="edge8_Node000008_Node000005" title=" " alt="" coords="597,121,498,164,496,159,595,116"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="607,167,678,192"/>
+<area shape="poly" id="edge10_Node000009_Node000010" title=" " alt="" coords="771,121,681,163,679,158,769,116"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="702,167,789,192"/>
+<area shape="poly" id="edge11_Node000009_Node000011" title=" " alt="" coords="789,121,763,157,759,154,784,117"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="813,167,872,192"/>
+<area shape="poly" id="edge12_Node000009_Node000012" title=" " alt="" coords="805,118,830,154,825,157,800,121"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="897,167,957,192"/>
+<area shape="poly" id="edge13_Node000009_Node000013" title=" " alt="" coords="817,116,894,158,892,162,815,121"/>
+</map>

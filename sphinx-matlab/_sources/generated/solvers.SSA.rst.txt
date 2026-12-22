@@ -1,0 +1,7 @@
+solvers.SSA
+===========
+
+.. mat:automodule:: solvers.SSA
+   :members:
+   :undoc-members:
+   :show-inheritance:

@@ -1,0 +1,15 @@
+<map id="line::nc::NcCacheMiss&lt; T &gt;" name="line::nc::NcCacheMiss&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Miss rates of one isolated cache and what produced them; see nc_cache_missrate." alt="" coords="73,363,276,388"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="49,239,135,265"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="110,275,169,361,165,364,105,278"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,101,144,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="82,154,93,239,88,240,76,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="177,232,375,272"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="260,285,219,340,192,365,189,361,215,337,256,282"/>
+<area shape="rect" id="Node000005" href="$structline_1_1cache_1_1CacheBlockedPair.html" title="One (item, list, blocking list) triple, all 0&#45;based." alt="" coords="169,109,383,134"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="279,148,279,232,273,232,273,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="407,109,537,134"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="447,144,352,210,312,234,309,229,349,206,444,140"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="453,5,491,31"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="475,45,475,109,469,109,469,45"/>
+</map>

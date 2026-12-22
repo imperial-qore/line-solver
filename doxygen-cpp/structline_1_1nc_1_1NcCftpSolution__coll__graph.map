@@ -1,0 +1,20 @@
+<map id="line::nc::NcCftpSolution&lt; T &gt;" name="line::nc::NcCftpSolution&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What one cftp solve produces beside the means." alt="" coords="829,95,1040,121"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Matrix.html" title=" " alt="" coords="519,15,661,41"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="676,34,740,43,806,57,859,74,905,93,903,98,857,79,805,63,739,49,675,39"/>
+<area shape="rect" id="Node000003" href="$classline_1_1Matrix.html" title=" " alt="" coords="163,15,298,41"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="312,25,519,25,519,31,312,31"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="515,65,665,90"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="679,82,829,96,829,101,678,88"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="166,95,295,121"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="309,99,515,81,515,86,309,104"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="503,115,677,155"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="283,122,324,131,416,138,502,137,502,143,416,143,324,136,282,127"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,95,44,121"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="58,105,166,105,166,111,58,111"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="691,135,805,131,880,118,881,123,806,136,691,141"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="547,179,633,205"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="647,187,722,179,805,163,862,142,909,118,912,123,864,146,806,168,723,184,647,192"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="161,172,300,212"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="314,189,546,189,546,195,314,195"/>
+</map>

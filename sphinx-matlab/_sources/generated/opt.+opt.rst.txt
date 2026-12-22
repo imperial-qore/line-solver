@@ -1,0 +1,7 @@
+opt.+opt
+========
+
+.. mat:automodule:: opt.+opt
+   :members:
+   :undoc-members:
+   :show-inheritance:

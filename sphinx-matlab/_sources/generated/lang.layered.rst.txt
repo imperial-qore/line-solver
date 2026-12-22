@@ -1,0 +1,7 @@
+lang.layered
+============
+
+.. mat:automodule:: lang.layered
+   :members:
+   :undoc-members:
+   :show-inheritance:

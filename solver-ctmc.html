@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - CTMC Solver Documentation" />
+	<meta name="keywords" content="LINE solver, CTMC, Continuous Time Markov Chain" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>CTMC Solver - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>CTMC (Continuous Time Markov Chain)</h2>
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+
+	<div class="solver-section">
+	<p class="solver-subtitle">The CTMC solver analyzes models by first generating the infinitesimal generator of the network and then solving the global balance equations for steady-state analysis. Transient analysis is carried out by numerically solving the Kolmogorov forward equations and value iteration for transient rewards. For models with infinite states, such as open networks, the cutoff option can be used to truncate the state space.</p>
+
+	</div>
+
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB interface. Aliases share a row; model-specific restrictions and backend differences are noted. Use <code>solver.listValidMethods()</code> to inspect the names available for your model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>CTMC methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Generate the explicit state space and solve the global balance equations of the full generator.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>exact</code></th><td>The same exact solve, asked for by name.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>mdd</code></th><td>Hold the reachable set in a multivalued decision diagram and solve K coupled level-CTMCs instead of the full generator; exact on product-form models, approximate otherwise.</td><td><a class="ref-link" href="bibliography.html#ref-MinC99">[89]</a></td></tr>
+	</tbody>
+	</table>
+	<p>The linear solve is a backend, not a method: in MATLAB, <code>options.config.linsolver</code> picks <code>gmres</code>, <code>bicgstab</code>, <code>power</code>, <code>jacobi</code>, <code>gaussseidel</code>, <code>sor</code>, <code>direct</code> or <code>gth</code> (Grassmann-Taksar-Heyman elimination: dense, subtraction-free, accurate to small relative error on stiff chains) for the same generator. The JAR, Python and C++ do not read this key.</p>
+	</div>
+
+	<div class="solver-section" id="configuration">
+    <h3>Cutoff sensitivity</h3>
+    <p>For the steady-state CTMC with an artificial population cutoff, <code>boundaryMass</code> is the stationary probability that at least one station and open class reaches its artificial limit. A state touching two limits counts once. Physical capacities are excluded. Compare both the metric and boundary mass at increasing cutoffs: the mass is a sensitivity diagnostic, not a bound on metric error. <a href="tutorial-02.html">Worked cutoff sweep</a>.</p>
+    <p>On the returned average table, Python exposes <code>table.data.attrs["truncation"]</code>, MATLAB exposes <code>table.Properties.UserData.truncation</code>, and R exposes <code>solver_meta(table)$truncation</code>. Java provides <code>truncationCutoff</code> and <code>boundaryMass</code>. C++ provides <code>truncation_cutoff</code> and <code>boundary_mass</code>.</p>
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-cutoff"><code>cutoff</code></a>, <a href="solver-options.html#option-ctmc_max_states"><code>ctmc_max_states</code></a>, <a href="solver-options.html#option-rewardIterations"><code>rewardIterations</code></a>, <a href="solver-options.html#option-force"><code>force</code></a>, <a href="solver-options.html#option-timespan"><code>timespan</code></a>, <a href="solver-options.html#option-timestep"><code>timestep</code></a>.</p>
+	<p>CTMC defaults to <code>cutoff=10</code> and <code>config.state_space_gen='full'</code>. Open and mixed models need finite truncation. Set <code>config.linsolver</code> to choose a linear backend, independently of the state-space method; <code>gmres</code> and <code>bicgstab</code> are not solver method names.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-chain_aggregation"><th scope="row"><code>chain_aggregation</code></th><td><code>false</code></td><td>Opt in to solving the chain-aggregated generator instead of the per-class one.</td></tr>
+	<tr id="config-ctmc_tv_ngrid"><th scope="row"><code>ctmc_tv_ngrid</code></th><td><code>100</code></td><td>Grid points of the piecewise-constant propagator used for a time-inhomogeneous generator.</td></tr>
+	<tr id="config-fau_delta"><th scope="row"><code>fau_delta</code></th><td>code default</td><td>Fast adaptive uniformization: the mass threshold below which a state is dropped from the active set.</td></tr>
+	<tr id="config-fau_epsilon"><th scope="row"><code>fau_epsilon</code></th><td><code>1e-6</code></td><td>Total accumulated defect the marched FAU trajectory is allowed, split evenly over the steps.</td></tr>
+	<tr id="config-fau_ngrid"><th scope="row"><code>fau_ngrid</code></th><td><code>100</code></td><td>Output grid points of that trajectory when <code>timestep</code> is not set.</td></tr>
+	<tr id="config-fes_solver"><th scope="row"><code>fes_solver</code></th><td><code>'mva'</code></td><td>How the subnetwork named by <code>fes_stations</code> is solved for the rates of the flow-equivalent server and its stations' conditional metrics: <code>'mva'</code> assumes product form (exact only then); <code>'ctmc'</code>, <code>'ssa'</code>, <code>'jmt'</code> or <code>'ldes'</code> solve the subnetwork as built, once per population state, for a subsystem that is not product-form.</td></tr>
+	<tr id="config-fes_stations"><th scope="row"><code>fes_stations</code></th><td>unset</td><td>1-based indices of the stations to collapse into one flow-equivalent server; needs at least two.</td></tr>
+	<tr id="config-gd_max_entries"><th scope="row"><code>gd_max_entries</code></th><td>budget</td><td>Cap on the global-dependence table (states x stations x classes); raise it or lower <code>cutoff</code> when refused.</td></tr>
+	<tr id="config-mdd_maxiter"><th scope="row"><code>mdd_maxiter</code></th><td>solver default</td><td>Iteration cap of the MDD (multivalued decision diagram) symbolic state-space analyzer.</td></tr>
+	<tr id="config-mdd_tol"><th scope="row"><code>mdd_tol</code></th><td>solver default</td><td>Convergence tolerance of that analyzer.</td></tr>
+	<tr id="config-passage_method"><th scope="row"><code>passage_method</code></th><td><code>'expm'</code></td><td>First-passage-time CDF algorithm used by <code>getCdfFirstPassT</code>.</td></tr>
+	<tr id="config-qrf_alpha"><th scope="row"><code>qrf_alpha</code></th><td><code>[]</code></td><td>Load-dependent rate matrix (M x N) handed to the queueing-reduction-with-blocking construction.</td></tr>
+	<tr id="config-qrf_params"><th scope="row"><code>qrf_params</code></th><td><code>[]</code></td><td>Blocking configuration struct (f, MR, BB, F, MM, MM1, ZZ, ZM) for the same construction.</td></tr>
+	<tr id="config-qrf_maxvars"><th scope="row"><code>qrf_maxvars</code></th><td>cap</td><td>Refusal threshold on the number of variables the blocking reduction would generate.</td></tr>
+	<tr id="config-rate_sched"><th scope="row"><code>rate_sched</code></th><td>unset</td><td>Piecewise-constant schedule making the generator time-inhomogeneous over the horizon.</td></tr>
+	<tr id="config-transient_method"><th scope="row"><code>transient_method</code></th><td><code>'ode'</code></td><td>Transient integrator: <code>'ode'</code> integrates the Kolmogorov equations, <code>'fau'</code> marches fast adaptive uniformization.</td></tr>
+	<tr id="config-linsolver"><th scope="row"><code>linsolver</code></th><td><code>''</code></td><td>MATLAB only: linear-solve backend for the stationary equations of the generated CTMC. Empty keeps the default (direct, with the Krylov and classical fallbacks); <code>'gmres'</code> and <code>'bicgstab'</code> request Krylov iteration, <code>'power'</code>, <code>'jacobi'</code>, <code>'gaussseidel'</code> and <code>'sor'</code> classical iteration, <code>'direct'</code> factorization, and <code>'gth'</code> GTH elimination. This is separate from <code>options.method</code>.</td></tr>
+	<tr id="config-gmres_restart"><th scope="row"><code>gmres_restart</code></th><td><code>[]</code></td><td>Restart length for the GMRES linear solve; empty uses the backend default. The outer <code>iter_max</code> also caps its iteration budget.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example demonstrates a closed queueing network with 3 jobs circulating between two queues. The CTMC solver generates the state space and solves the global balance equations to compute steady-state probabilities.</p>
+
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">% Create a closed queueing network (2 queues, 3 jobs)
+model = Network('Closed Network');
+
+% Create queues
+queue1 = Queue(model, 'Queue1', SchedStrategy.PS);
+queue2 = Queue(model, 'Queue2', SchedStrategy.FCFS);
+
+% Closed class with 3 jobs starting at Queue1
+jobclass = ClosedClass(model, 'Class1', 3, queue1);
+
+% Set service times
+queue1.setService(jobclass, Exp(1.0));
+queue2.setService(jobclass, Exp(2.0));
+
+% Set routing probabilities
+P = model.initRoutingMatrix();
+P.set(jobclass, jobclass, queue1, queue1, 0.4);
+P.set(jobclass, jobclass, queue1, queue2, 0.6);
+P.set(jobclass, jobclass, queue2, queue1, 1.0);
+model.link(P);
+
+% Solve with CTMC
+solver = CTMC(model);
+CTMC(model).avgTable()</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>CTMC analysis [method: default; type: exact, deterministic; lang: matlab; env: 2025a] completed in 0.234s.
+
+ans =
+  2×8 table
+    Station    JobClass     QLen       Util       RespT     ResidT     ArvR       Tput
+    _______    ________    _______    _______    _______    ______    _______    _______
+    Queue1      Class1      2.6041    0.98095     2.6547    2.6547    0.98095    0.98095
+    Queue2      Class1     0.39591    0.29428    0.67266    0.4036    0.58857    0.58857</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">import jline.lang.*;
+import jline.lang.constant.SchedStrategy;
+import jline.lang.nodes.Queue;
+import jline.lang.processes.Exp;
+import jline.solvers.NetworkAvgTable;
+import jline.solvers.ctmc.CTMC;
+
+public class CTMCExample {
+    public static void main(String[] args) {
+        // Create a closed queueing network (2 queues, 3 jobs)
+        Network model = new Network("Closed Network");
+
+        Queue queue1 = new Queue(model, "Queue1", SchedStrategy.PS);
+        Queue queue2 = new Queue(model, "Queue2", SchedStrategy.FCFS);
+
+        // Closed class with 3 jobs starting at Queue1
+        ClosedClass jobclass = new ClosedClass(model, "Class1", 3, queue1);
+
+        queue1.setService(jobclass, Exp.fitRate(1.0));
+        queue2.setService(jobclass, Exp.fitRate(2.0));
+
+        // Set routing probabilities
+        RoutingMatrix P = model.initRoutingMatrix();
+        P.set(jobclass, jobclass, queue1, queue1, 0.4);
+        P.set(jobclass, jobclass, queue1, queue2, 0.6);
+        P.set(jobclass, jobclass, queue2, queue1, 1.0);
+        model.link(P);
+
+        // Solve with CTMC
+        CTMC solver = new CTMC(model);
+        NetworkAvgTable avgTable = solver.avgTable();
+        avgTable.print();
+    }
+}</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>CTMC analysis [method: default; type: exact, deterministic; lang: java; env: 17.0.9] completed.
+
+Station    JobClass     QLen       Util       RespT     ResidT     ArvR       Tput
+Queue1     Class1       2.6041     0.98095    2.6547    2.6547     0.98095    0.98095
+Queue2     Class1       0.39591    0.29428    0.67266   0.4036     0.58857    0.58857</pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+# Create a closed queueing network (2 queues, 3 jobs)
+model = Network('Closed Network')
+
+queue1 = Queue(model, 'Queue1', SchedStrategy.PS)
+queue2 = Queue(model, 'Queue2', SchedStrategy.FCFS)
+
+# Closed class with 3 jobs starting at Queue1
+jobclass = ClosedClass(model, 'Class1', 3, queue1)
+
+queue1.setService(jobclass, Exp(1.0))
+queue2.setService(jobclass, Exp(2.0))
+
+# Set routing probabilities
+P = model.initRoutingMatrix()
+P.set(jobclass, jobclass, queue1, queue1, 0.4)
+P.set(jobclass, jobclass, queue1, queue2, 0.6)
+P.set(jobclass, jobclass, queue2, queue1, 1.0)
+model.link(P)
+
+# Solve with CTMC
+solver = CTMC(model)
+print(solver.avg_table())</code></pre>
+		</div>
+
+		<div class="output-block">
+			<h4>Output:</h4>
+<pre>CTMC analysis [method: default; type: exact, deterministic; lang: python; env: 3.13.7] completed.
+
+  Station  JobClass    QLen      Util      RespT    ResidT    ArvR      Tput
+0  Queue1    Class1     2.6041    0.98095   2.6547   2.6547    0.98095   0.98095
+1  Queue2    Class1     0.39591   0.29428   0.67266  0.4036    0.58857   0.58857</pre>
+		</div>
+	</div>
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+using namespace line;
+using namespace lang;
+
+int main() {
+    // Create a closed queueing network (2 queues, 3 jobs)
+    Network model("Closed Network");
+
+    Queue queue1(model, "Queue1", SchedStrategy::PS);
+    Queue queue2(model, "Queue2", SchedStrategy::FCFS);
+
+    ClosedClass jobclass(model, "Class1", 3, queue1);
+    queue1.set_service(jobclass, Exp(1.0));
+    queue2.set_service(jobclass, Exp(2.0));
+
+    Routing P = model.init_routing_matrix();
+    P.set(jobclass, jobclass, queue1, queue1, 0.4);
+    P.set(jobclass, jobclass, queue1, queue2, 0.6);
+    P.set(jobclass, jobclass, queue2, queue1, 1.0);
+    model.link(P);
+
+    CTMC(model).avg_table().print();
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,1089 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.wfn &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers" href="solvers.html" />
+    <link rel="prev" title="api.wf" href="api.wf.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.wfn</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.wfn.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.wf.html" class="btn btn-neutral float-left" title="api.wf" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.html" class="btn btn-neutral float-right" title="solvers" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-wfn">
+<h1>api.wfn<a class="headerlink" href="#api-wfn" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-api.wfn">
+<dt class="sig sig-object mat" id="WorkflowNet">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WorkflowNet</span></span><a class="headerlink" href="#WorkflowNet" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#Model" title="Model"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Model</span></code></a></p>
+<p>WorkflowNet - A Workflow Net (WF-net) model for performance analysis.</p>
+<p>A WF-net (van der Aalst, 1997/98) is a Petri net with exactly one source
+place i (no incoming arcs), exactly one sink place o (no outgoing arcs),
+and every place and transition on a directed path from i to o. A case is
+one token put in i; it is complete when one token reaches o.</p>
+<p>WorkflowNet does not have a solver of its own. It checks that the net is
+a WF-net and that it is sound, and then either analyses one case exactly
+or compiles the net into an ordinary Network:</p>
+<blockquote>
+<div><p>validate()            structural WF-net conditions
+checkSoundness(k)     k-soundness on the reachability graph
+getCycleTime()        exact phase-type law of the case duration of one</p>
+<blockquote>
+<div><p>case without contention (any sound net, PH timing)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>getCycleTimeAnalysis()  moments, CDF, percentiles, expected firings per</dt><dd><p>transition and expected token-time per place</p>
+</dd>
+</dl>
+<p>getResourceLoads(lambda)  per-resource load of an open stream of cases
+toWorkflow()          equivalent Workflow, for block-structured nets
+toNetwork(‘forkjoin’) fork-join queueing network, block-structured nets
+toNetwork(‘spn’)      stochastic Petri net with a case-counter place,</p>
+<blockquote>
+<div><p>any sound net</p>
+</div></blockquote>
+<dl class="simple">
+<dt>getCaseMetrics(solver)  case throughput, WIP, cycle time and resource</dt><dd><p>utilisation from a solver of a compiled network</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>TIMING. A timed transition fires after a phase-type delay (Exp, Erlang,
+HyperExp, Coxian, Cox2, APH, PH) under race semantics with enabling
+memory: a transition disabled by a conflicting firing loses its progress.
+An immediate transition fires in zero time; among the enabled immediate
+transitions only those of the highest priority fire, chosen with
+probability proportional to their weights.</p>
+<p>SEMANTICS OF THE TWO NETWORK TARGETS WITH MANY CASES. The fork-join
+target keeps case identity, since LINE joins only synchronise siblings of
+the same job. The SPN target uses uncoloured tokens, so an AND-join may
+pair tokens of different cases; its case-counter place gives the mean
+number of cases in the system and, by Little’s law, the exact mean cycle
+time under that semantics. Percentiles are not available from it.</p>
+<p class="rubric">Example</p>
+<p>wfn = WorkflowNet(‘SimpleWFN’);
+i  = wfn.addPlace(‘i’);
+p  = wfn.addPlace(‘p’);
+o  = wfn.addPlace(‘o’);
+t1 = wfn.addTransition(‘Task1’, Exp(1.0));
+t2 = wfn.addTransition(‘Task2’, Exp(2.0));
+wfn.addArc(i, t1); wfn.addArc(t1, p);
+wfn.addArc(p, t2); wfn.addArc(t2, o);
+[isSound, report] = wfn.checkSoundness();
+ph = wfn.getCycleTime();          % hypoexponential, mean 1.5</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.WorkflowNet">
+<span class="sig-name descname"><span class="pre">WorkflowNet</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.WorkflowNet" title="Link to this definition"></a></dt>
+<dd><p>WorkflowNet Create a new WorkflowNet instance</p>
+<p>SELF = WorkflowNet(NAME)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.arcs">
+<span class="sig-name descname"><span class="pre">arcs</span></span><a class="headerlink" href="#WorkflowNet.arcs" title="Link to this definition"></a></dt>
+<dd><p>Cell array of WFNArc objects</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.arrivalProcess">
+<span class="sig-name descname"><span class="pre">arrivalProcess</span></span><a class="headerlink" href="#WorkflowNet.arrivalProcess" title="Link to this definition"></a></dt>
+<dd><p>Interarrival distribution of cases (open analysis), or []</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.closedCases">
+<span class="sig-name descname"><span class="pre">closedCases</span></span><a class="headerlink" href="#WorkflowNet.closedCases" title="Link to this definition"></a></dt>
+<dd><p>Number of concurrent cases (closed analysis), 0 = open</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.places">
+<span class="sig-name descname"><span class="pre">places</span></span><a class="headerlink" href="#WorkflowNet.places" title="Link to this definition"></a></dt>
+<dd><p>Cell array of WFNPlace objects</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.resources">
+<span class="sig-name descname"><span class="pre">resources</span></span><a class="headerlink" href="#WorkflowNet.resources" title="Link to this definition"></a></dt>
+<dd><p>Cell array of WFNResource objects</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.sinkPlace">
+<span class="sig-name descname"><span class="pre">sinkPlace</span></span><a class="headerlink" href="#WorkflowNet.sinkPlace" title="Link to this definition"></a></dt>
+<dd><p>Sink place o, set by validate() if not given</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.sourcePlace">
+<span class="sig-name descname"><span class="pre">sourcePlace</span></span><a class="headerlink" href="#WorkflowNet.sourcePlace" title="Link to this definition"></a></dt>
+<dd><p>Source place i, set by validate() if not given</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.stateCap">
+<span class="sig-name descname"><span class="pre">stateCap</span></span><a class="headerlink" href="#WorkflowNet.stateCap" title="Link to this definition"></a></dt>
+<dd><p>Largest reachability graph explored before giving up</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WorkflowNet.transitions">
+<span class="sig-name descname"><span class="pre">transitions</span></span><a class="headerlink" href="#WorkflowNet.transitions" title="Link to this definition"></a></dt>
+<dd><p>Cell array of WFNTransition objects</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.addArc">
+<span class="sig-name descname"><span class="pre">addArc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.addArc" title="Link to this definition"></a></dt>
+<dd><p>ADDARC Add an arc from a place to a transition or vice versa</p>
+<p>ARC = ADDARC(SELF, SOURCE, TARGET, WEIGHT)</p>
+<p>SOURCE and TARGET are WFNPlace/WFNTransition objects of this
+net or their names; WEIGHT is a positive integer (default 1).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.addPlace">
+<span class="sig-name descname"><span class="pre">addPlace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">initialMarking</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.addPlace" title="Link to this definition"></a></dt>
+<dd><p>ADDPLACE Add a place to the workflow net</p>
+<p>PLACE = ADDPLACE(SELF, NAME, INITIALMARKING)</p>
+<p>INITIALMARKING is informational: the analyses always start
+from k tokens in the source place, as WF-net soundness does.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.addTransition">
+<span class="sig-name descname"><span class="pre">addTransition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">distribution</span></em>, <em class="sig-param"><span class="pre">timing</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">priority</span></em>, <em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.addTransition" title="Link to this definition"></a></dt>
+<dd><p>ADDTRANSITION Add a transition to the workflow net</p>
+<p>TRANSITION = ADDTRANSITION(SELF, NAME, DISTRIBUTION, TIMING, SERVERS, PRIORITY, WEIGHT)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>name         - Transition name</strong></p></li>
+<li><p><strong>distribution - Firing-time distribution</strong> (<em>default Exp(1)</em>) – Immediate distribution makes the transition immediate</p></li>
+<li><p><strong>timing       - TimingStrategy.TIMED or TimingStrategy.IMMEDIATE</strong></p></li>
+<li><p><strong>servers      - Concurrent firings allowed (default Inf, i.e. no</strong> – contention unless a resource is assigned)</p></li>
+<li><p><strong>priority     - Firing priority of an immediate transition</strong> (<em>default 1</em>)</p></li>
+<li><p><strong>weight       - Firing weight of an immediate transition</strong> (<em>default 1</em>)</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.checkSoundness">
+<span class="sig-name descname"><span class="pre">checkSoundness</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">k</span></em>, <em class="sig-param"><span class="pre">stateCap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.checkSoundness" title="Link to this definition"></a></dt>
+<dd><p>CHECKSOUNDNESS Decide k-soundness on the reachability graph</p>
+<p>[ISSOUND, REPORT] = CHECKSOUNDNESS(SELF, K, STATECAP)</p>
+<p>From the marking with K tokens in the source (default 1) the net
+is k-sound when (1) the final marking, K tokens in the sink, is
+reachable from every reachable marking (option to complete),
+(2) no reachable marking puts K tokens in the sink together with
+other tokens (proper completion) and (3) every transition fires
+in some reachable marking (no dead transitions). The untimed net
+is explored, as soundness is a property of the net, not of its
+timing. A marking that strictly covers one of its ancestors
+proves the net unbounded, hence unsound. If STATECAP markings
+(default: the stateCap property) are explored first, the verdict
+is ‘unknown’, never ‘sound’.</p>
+<p>REPORT fields: k, verdict (‘sound’,’unsound’,’unknown’),
+stateSpaceSize, deadlocks, noOptionToComplete,
+improperCompletion (cell arrays of markings, as row vectors over
+places), deadTransitions (names), unbounded, unboundedWitness,
+unboundedOrTooLarge, witnesses (readable one-line descriptions).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="WorkflowNet.formatReport">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">formatReport</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">report</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.formatReport" title="Link to this definition"></a></dt>
+<dd><p>FORMATREPORT One-line summary of a soundness report</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="WorkflowNet.fromNetwork">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromNetwork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.fromNetwork" title="Link to this definition"></a></dt>
+<dd><p>FROMNETWORK Create a WorkflowNet from a LINE Petri net</p>
+<p>NET = FROMNETWORK(MODEL) copies the places, the transitions and
+their arcs of a single-class Network made of Place and
+Transition nodes. A transition must have exactly one mode and no
+inhibitor arcs or firing-rate dependence, since a WF-net
+transition has one firing rule. The result is validated.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="WorkflowNet.fromPNML">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromPNML</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">filename</span></em>, <em class="sig-param"><span class="pre">netName</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.fromPNML" title="Link to this definition"></a></dt>
+<dd><p>FROMPNML Create a WorkflowNet from a PNML file</p>
+<p>NET = FROMPNML(FILENAME, NETNAME) reads the net with pnml_load
+and converts it with fromNetwork; the source and sink are found
+from the structure. A file from another tool is untimed and reads
+with every transition exponential at rate 1 (see pnml_load).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getCaseMetrics">
+<span class="sig-name descname"><span class="pre">getCaseMetrics</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">solver</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getCaseMetrics" title="Link to this definition"></a></dt>
+<dd><p>GETCASEMETRICS Case-level metrics from a solver of a compiled net</p>
+<p>METRICS = GETCASEMETRICS(SELF, SOLVER), with SOLVER built on the
+network returned by the last toNetwork call, returns a struct:</p>
+<blockquote>
+<div><p>target, mode    - ‘forkjoin’/’spn’, ‘open’/’closed’
+throughput      - cases completed per unit time
+wip             - mean number of cases in the system
+cycleTime       - mean case cycle time (Little’s law)
+resources       - table: resource, servers, utilisation
+tasks           - table: task, mean response time at its</p>
+<blockquote>
+<div><p>station (forkjoin) or tokens in service (spn)</p>
+</div></blockquote>
+<p>places          - table of mean tokens per place (spn only)</p>
+</div></blockquote>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getCycleTime">
+<span class="sig-name descname"><span class="pre">getCycleTime</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getCycleTime" title="Link to this definition"></a></dt>
+<dd><p>GETCYCLETIME Exact case cycle time of one case without contention</p>
+<p>PH = GETCYCLETIME(SELF)</p>
+<p>The reachability graph of the timed net from one token in the
+source becomes an absorbing CTMC whose absorbing state is the
+final marking; immediate transitions are folded out of it, so
+the case duration is exactly phase-type for any sound net with
+phase-type timing, series-parallel or not. Requires 1-soundness.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getCycleTimeAnalysis">
+<span class="sig-name descname"><span class="pre">getCycleTimeAnalysis</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getCycleTimeAnalysis" title="Link to this definition"></a></dt>
+<dd><p>GETCYCLETIMEANALYSIS Full single-case analysis</p>
+<dl class="simple">
+<dt>AN = GETCYCLETIMEANALYSIS(SELF) returns a struct with fields</dt><dd><p>ph            - PH law of the case duration
+mean, variance, scv, moments (first three raw moments)
+cdf           - function handle t -&gt; P(duration &lt;= t)
+percentile    - function handle q in (0,1) -&gt; q-quantile
+zeroTimeProb  - probability that a case completes in zero time
+firings       - table of expected firings per transition
+placeTime     - table of expected token-time per place
+numStates     - number of tangible transient states</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getIncidence">
+<span class="sig-name descname"><span class="pre">getIncidence</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getIncidence" title="Link to this definition"></a></dt>
+<dd><p>GETINCIDENCE Input and output arc weights, places x transitions</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getPlace">
+<span class="sig-name descname"><span class="pre">getPlace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getPlace" title="Link to this definition"></a></dt>
+<dd><p>GETPLACE Get a place by name</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getResourceLoads">
+<span class="sig-name descname"><span class="pre">getResourceLoads</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getResourceLoads" title="Link to this definition"></a></dt>
+<dd><p>GETRESOURCELOADS Per-resource load of an open stream of cases</p>
+<p>LOADS = GETRESOURCELOADS(SELF, LAMBDA) returns a table with one
+row per resource and per task with a finite server count: the
+offered load LAMBDA * sum_t E[firings of t] * E[time of t]
+divided by the servers, using the expected firings of one case.
+The open system is stable only if every load is below 1.
+LAMBDA defaults to the rate of the arrival process.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.getTransition">
+<span class="sig-name descname"><span class="pre">getTransition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.getTransition" title="Link to this definition"></a></dt>
+<dd><p>GETTRANSITION Get a transition by name</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.isBlockStructured">
+<span class="sig-name descname"><span class="pre">isBlockStructured</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.isBlockStructured" title="Link to this definition"></a></dt>
+<dd><p>ISBLOCKSTRUCTURED True if the net reduces to a process tree</p>
+<p>The net is reduced by five rules until nothing applies: fold a
+single-input single-output transition between two places into
+a place, fold a single-input single-output place between two
+transitions into a transition, merge parallel places (AND
+block), merge parallel transitions (XOR block, choices resolved
+by immediate transitions of equal priority, in proportion to
+their weights) and absorb a self-loop transition (geometric
+loop). It is block-structured if it reduces to one place.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.savePNML">
+<span class="sig-name descname"><span class="pre">savePNML</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">filename</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.savePNML" title="Link to this definition"></a></dt>
+<dd><p>SAVEPNML Write the net to PNML with one token in the source</p>
+<p>SAVEPNML(SELF, FILENAME) builds the plain Petri net (no case
+counter, no resources) and writes it with pnml_save, so that
+WorkflowNet.fromPNML reads it back with its timing.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setArrivalProcess">
+<span class="sig-name descname"><span class="pre">setArrivalProcess</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">process</span></em>, <em class="sig-param"><span class="pre">param</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setArrivalProcess" title="Link to this definition"></a></dt>
+<dd><p>SETARRIVALPROCESS Set the stream of cases for open analysis</p>
+<p>SETARRIVALPROCESS(SELF, ‘poisson’, RATE)
+SETARRIVALPROCESS(SELF, ‘map’, MAPOBJ)
+SETARRIVALPROCESS(SELF, DIST)     any interarrival distribution
+SETARRIVALPROCESS(SELF, ‘none’)   clears it</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setClosedCases">
+<span class="sig-name descname"><span class="pre">setClosedCases</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">k</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setClosedCases" title="Link to this definition"></a></dt>
+<dd><p>SETCLOSEDCASES Set k concurrent cases (closed analysis); 0 = open</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setResource">
+<span class="sig-name descname"><span class="pre">setResource</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">transition</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setResource" title="Link to this definition"></a></dt>
+<dd><p>SETRESOURCE Assign a shared resource to a timed transition</p>
+<p>RESOURCE = SETRESOURCE(SELF, TRANSITION, NAME, SERVERS, SCHEDULING)</p>
+<p>A resource is shared by every task that names it and by every
+case. Calling it again with an existing NAME reuses that
+resource; SERVERS and SCHEDULING, when given, update it.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setSink">
+<span class="sig-name descname"><span class="pre">setSink</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">place</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setSink" title="Link to this definition"></a></dt>
+<dd><p>SETSINK Declare the sink place (checked by validate)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setSource">
+<span class="sig-name descname"><span class="pre">setSource</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">place</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setSource" title="Link to this definition"></a></dt>
+<dd><p>SETSOURCE Declare the source place (checked by validate)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.setStateCap">
+<span class="sig-name descname"><span class="pre">setStateCap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">cap</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.setStateCap" title="Link to this definition"></a></dt>
+<dd><p>SETSTATECAP Set the largest state space explored by the analyses</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.toNetwork">
+<span class="sig-name descname"><span class="pre">toNetwork</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.toNetwork" title="Link to this definition"></a></dt>
+<dd><p>TONETWORK Compile the workflow net to a LINE Network</p>
+<p>NETWORK = TONETWORK(SELF, TARGET, ‘checkSoundness’, TF)</p>
+<dl class="simple">
+<dt>TARGET:</dt><dd><dl class="simple">
+<dt>‘forkjoin’ - block-structured nets. AND-split -&gt; Fork, AND-join</dt><dd><p>-&gt; Join, XOR and loops -&gt; probabilistic routing, a
+task -&gt; Delay (no contention), a Queue of its own
+(finite servers) or the Queue of its resource.
+Tasks sharing a resource are told apart by class.
+Solvers: MVA (fork-join approximations), JMT, LDES.</p>
+</dd>
+<dt>‘spn’      - any sound net, as a stochastic Petri net with a</dt><dd><p>case-counter place. A task on a resource becomes
+an immediate acquire followed by the timed task,
+which releases the resource; waiting tasks take a
+free server in random order, in proportion to
+their weights, whatever the resource scheduling
+(the fork-join target honours it). Its transitions
+create and destroy tokens (an AND-split makes two
+of one), which SolverSSA and SolverLDES simulate;
+SolverCTMC and SolverJMT do not support that.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>Open analysis (setArrivalProcess) gives a Source and a Sink;
+closed analysis (setClosedCases(k)) recirculates k cases through
+a zero-time restart. The soundness gate (k-soundness, k the
+number of closed cases or 1) is on by default; pass
+‘checkSoundness’, false to skip it on nets too large to explore.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.toWorkflow">
+<span class="sig-name descname"><span class="pre">toWorkflow</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.toWorkflow" title="Link to this definition"></a></dt>
+<dd><p>TOWORKFLOW Equivalent Workflow of a block-structured net</p>
+<p>WORKFLOW = TOWORKFLOW(SELF) maps each timed transition to an
+activity with its distribution and each block to the Workflow
+precedence of the same meaning. Immediate transitions take no
+time and disappear; where a fork or join needs an anchor that
+the net does not provide, an Immediate activity named
+wfn_aux_&lt;n&gt; is added. Workflow.Loop executes its body a
+geometric number of times &gt;= 1, so a loop with work on its
+return path is refused. Workflow models an Immediate activity
+at rate GlobalConstants.Immediate, so its toPH() agrees with
+getCycleTime() up to that rate, not to machine precision.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WorkflowNet.validate">
+<span class="sig-name descname"><span class="pre">validate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WorkflowNet.validate" title="Link to this definition"></a></dt>
+<dd><p>VALIDATE Check the structural WF-net conditions</p>
+<p>VALIDATE(SELF) requires exactly one place without incoming arcs
+(the source i), exactly one place without outgoing arcs (the
+sink o), and every place and transition on a directed path from
+i to o, which is strong connectivity once the arc o -&gt; i is
+added. A declared source or sink must be that place. On success
+sourcePlace and sinkPlace are set; on failure a LINE:input:Model
+error names the offending nodes.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="WFNTransition">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WFNTransition</span></span><a class="headerlink" href="#WFNTransition" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>WFNTransition - A transition in a Workflow Net.</p>
+<p>WFNTransition represents a transition in a workflow net, which can
+consume tokens from input places and produce tokens to output places.
+A transition can be timed (with a service time distribution) or
+immediate (fires instantly when enabled).</p>
+<dl class="simple">
+<dt>Properties:</dt><dd><p>name             - Transition name
+distribution     - Service time distribution (for timed transitions)
+timing           - Timing strategy (TIMED or IMMEDIATE)
+servers          - Number of servers
+priority         - Firing priority
+weight           - Firing weight (for probabilistic choices)
+index            - Internal index
+workflowNet      - Parent WorkflowNet
+resource         - Assigned WFNResource (if any)
+workflowActivity - Corresponding WorkflowActivity (if compiled to Workflow)
+networkTransition - Corresponding Transition in compiled Network (if any)</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.WFNTransition">
+<span class="sig-name descname"><span class="pre">WFNTransition</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">workflowNet</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">distribution</span></em>, <em class="sig-param"><span class="pre">timing</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">priority</span></em>, <em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.WFNTransition" title="Link to this definition"></a></dt>
+<dd><p>WFNTransition Create a new WFNTransition</p>
+<p>SELF = WFNTransition(WORKFLOWNET, NAME, DISTRIBUTION, TIMING, SERVERS, PRIORITY, WEIGHT)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.distribution">
+<span class="sig-name descname"><span class="pre">distribution</span></span><a class="headerlink" href="#WFNTransition.distribution" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.index">
+<span class="sig-name descname"><span class="pre">index</span></span><a class="headerlink" href="#WFNTransition.index" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#WFNTransition.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.priority">
+<span class="sig-name descname"><span class="pre">priority</span></span><a class="headerlink" href="#WFNTransition.priority" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.servers">
+<span class="sig-name descname"><span class="pre">servers</span></span><a class="headerlink" href="#WFNTransition.servers" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.timing">
+<span class="sig-name descname"><span class="pre">timing</span></span><a class="headerlink" href="#WFNTransition.timing" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.weight">
+<span class="sig-name descname"><span class="pre">weight</span></span><a class="headerlink" href="#WFNTransition.weight" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNTransition.workflowNet">
+<span class="sig-name descname"><span class="pre">workflowNet</span></span><a class="headerlink" href="#WFNTransition.workflowNet" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.isImmediate">
+<span class="sig-name descname"><span class="pre">isImmediate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.isImmediate" title="Link to this definition"></a></dt>
+<dd><p>ISIMMEDIATE Check if transition is immediate</p>
+<p>TF = ISIMMEDIATE(SELF)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.isTimed">
+<span class="sig-name descname"><span class="pre">isTimed</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.isTimed" title="Link to this definition"></a></dt>
+<dd><p>ISTIMED Check if transition is timed</p>
+<p>TF = ISTIMED(SELF)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.setDistribution">
+<span class="sig-name descname"><span class="pre">setDistribution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">distribution</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.setDistribution" title="Link to this definition"></a></dt>
+<dd><p>SETDISTRIBUTION Set the service time distribution</p>
+<p>SETDISTRIBUTION(SELF, DISTRIBUTION)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.setPriority">
+<span class="sig-name descname"><span class="pre">setPriority</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">priority</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.setPriority" title="Link to this definition"></a></dt>
+<dd><p>SETPRIORITY Set the firing priority</p>
+<p>SETPRIORITY(SELF, PRIORITY)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.setServers">
+<span class="sig-name descname"><span class="pre">setServers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">servers</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.setServers" title="Link to this definition"></a></dt>
+<dd><p>SETSERVERS Set the number of servers</p>
+<p>SETSERVERS(SELF, SERVERS)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.setTiming">
+<span class="sig-name descname"><span class="pre">setTiming</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">timing</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.setTiming" title="Link to this definition"></a></dt>
+<dd><p>SETTIMING Set the timing strategy</p>
+<p>SETTIMING(SELF, TIMING)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNTransition.setWeight">
+<span class="sig-name descname"><span class="pre">setWeight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNTransition.setWeight" title="Link to this definition"></a></dt>
+<dd><p>SETWEIGHT Set the firing weight</p>
+<p>SETWEIGHT(SELF, WEIGHT)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="WFNResource">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WFNResource</span></span><a class="headerlink" href="#WFNResource" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>WFNResource - A shared resource in a Workflow Net.</p>
+<p>WFNResource represents a shared resource that can be assigned to
+transitions. When a transition requires a resource, it can only fire
+if the resource has available servers.</p>
+<dl class="simple">
+<dt>Properties:</dt><dd><p>name         - Resource name
+servers      - Number of servers
+scheduling   - Scheduling strategy</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNResource.WFNResource">
+<span class="sig-name descname"><span class="pre">WFNResource</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNResource.WFNResource" title="Link to this definition"></a></dt>
+<dd><p>WFNResource Create a new WFNResource</p>
+<p>SELF = WFNResource(NAME, SERVERS, SCHEDULING)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNResource.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#WFNResource.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNResource.scheduling">
+<span class="sig-name descname"><span class="pre">scheduling</span></span><a class="headerlink" href="#WFNResource.scheduling" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNResource.servers">
+<span class="sig-name descname"><span class="pre">servers</span></span><a class="headerlink" href="#WFNResource.servers" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNResource.setName">
+<span class="sig-name descname"><span class="pre">setName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNResource.setName" title="Link to this definition"></a></dt>
+<dd><p>SETNAME Set the resource name</p>
+<p>SETNAME(SELF, NAME)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNResource.setScheduling">
+<span class="sig-name descname"><span class="pre">setScheduling</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">scheduling</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNResource.setScheduling" title="Link to this definition"></a></dt>
+<dd><p>SETSCHEDULING Set the scheduling strategy</p>
+<p>SETSCHEDULING(SELF, SCHEDULING)</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="WFNResource.setServers">
+<span class="sig-name descname"><span class="pre">setServers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">servers</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNResource.setServers" title="Link to this definition"></a></dt>
+<dd><p>SETSERVERS Set the number of servers</p>
+<p>SETSERVERS(SELF, SERVERS)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="WFNArc">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WFNArc</span></span><a class="headerlink" href="#WFNArc" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>WFNArc - An arc in a Workflow Net.</p>
+<p>WFNArc represents a directed arc between a place and a transition,
+or between a transition and a place. Arcs have a weight (multiplicity).</p>
+<dl class="simple">
+<dt>Properties:</dt><dd><p>source    - Source node (WFNPlace or WFNTransition)
+target    - Target node (WFNPlace or WFNTransition)
+weight    - Arc weight/multiplicity
+workflowNet - Parent WorkflowNet</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNArc.WFNArc">
+<span class="sig-name descname"><span class="pre">WFNArc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">workflowNet</span></em>, <em class="sig-param"><span class="pre">source</span></em>, <em class="sig-param"><span class="pre">target</span></em>, <em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNArc.WFNArc" title="Link to this definition"></a></dt>
+<dd><p>WFNArc Create a new WFNArc</p>
+<p>SELF = WFNArc(WORKFLOWNET, SOURCE, TARGET, WEIGHT)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNArc.source">
+<span class="sig-name descname"><span class="pre">source</span></span><a class="headerlink" href="#WFNArc.source" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNArc.target">
+<span class="sig-name descname"><span class="pre">target</span></span><a class="headerlink" href="#WFNArc.target" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNArc.weight">
+<span class="sig-name descname"><span class="pre">weight</span></span><a class="headerlink" href="#WFNArc.weight" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNArc.workflowNet">
+<span class="sig-name descname"><span class="pre">workflowNet</span></span><a class="headerlink" href="#WFNArc.workflowNet" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNArc.setWeight">
+<span class="sig-name descname"><span class="pre">setWeight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNArc.setWeight" title="Link to this definition"></a></dt>
+<dd><p>SETWEIGHT Set the arc weight</p>
+<p>SETWEIGHT(SELF, WEIGHT)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="WFNPlace">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">WFNPlace</span></span><a class="headerlink" href="#WFNPlace" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref mat mat-class docutils literal notranslate"><span class="pre">handle</span></code></p>
+<p>WFNPlace - A place in a Workflow Net.</p>
+<p>WFNPlace represents a place in a workflow net, which can hold tokens
+that enable transitions to fire.</p>
+<dl class="simple">
+<dt>Properties:</dt><dd><p>name             - Place name
+initialMarking   - Initial token count
+index            - Internal index
+workflowNet      - Parent WorkflowNet
+networkPlace     - Corresponding Place in compiled Network (if any)</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNPlace.WFNPlace">
+<span class="sig-name descname"><span class="pre">WFNPlace</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">workflowNet</span></em>, <em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">initialMarking</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNPlace.WFNPlace" title="Link to this definition"></a></dt>
+<dd><p>WFNPlace Create a new WFNPlace</p>
+<p>SELF = WFNPlace(WORKFLOWNET, NAME, INITIALMARKING)</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNPlace.index">
+<span class="sig-name descname"><span class="pre">index</span></span><a class="headerlink" href="#WFNPlace.index" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNPlace.initialMarking">
+<span class="sig-name descname"><span class="pre">initialMarking</span></span><a class="headerlink" href="#WFNPlace.initialMarking" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNPlace.name">
+<span class="sig-name descname"><span class="pre">name</span></span><a class="headerlink" href="#WFNPlace.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="WFNPlace.workflowNet">
+<span class="sig-name descname"><span class="pre">workflowNet</span></span><a class="headerlink" href="#WFNPlace.workflowNet" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="WFNPlace.setInitialMarking">
+<span class="sig-name descname"><span class="pre">setInitialMarking</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">marking</span></em><span class="sig-paren">)</span><a class="headerlink" href="#WFNPlace.setInitialMarking" title="Link to this definition"></a></dt>
+<dd><p>SETINITIALMARKING Set the initial marking</p>
+<p>SETINITIALMARKING(SELF, MARKING)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.wf.html" class="btn btn-neutral float-left" title="api.wf" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.html" class="btn btn-neutral float-right" title="solvers" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

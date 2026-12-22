@@ -1,0 +1,10 @@
+<map id="line::lang::PriorDesign&lt; T &gt;" name="line::lang::PriorDesign&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A Prior reduced to alternatives and weights; the output of prior_discretize." alt="" coords="5,328,208,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="29,217,184,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="109,271,109,328,104,328,104,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="87,5,126,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="106,45,101,101,102,165,107,217,102,218,97,165,96,101,101,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="179,101,309,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="136,36,229,99,226,103,133,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="223,138,130,219,126,215,219,134"/>
+</map>

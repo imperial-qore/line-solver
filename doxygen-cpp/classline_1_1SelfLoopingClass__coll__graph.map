@@ -1,0 +1,13 @@
+<map id="line::SelfLoopingClass" name="line::SelfLoopingClass">
+<area shape="rect" id="Node000001" title="SelfLoopingClass(model, name, njobs, refstat, prio)." alt="" coords="88,301,253,327"/>
+<area shape="rect" id="Node000002" href="$classline_1_1JobClass.html" title="A job class: the index it was given, and the model that owns it." alt="" coords="116,227,225,252"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="173,266,173,301,168,301,168,266"/>
+<area shape="rect" id="Node000003" href="$classline_1_1qn_1_1Network.html" title=" " alt="" coords="29,116,173,156"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="124,166,165,225,161,228,120,169"/>
+<area shape="rect" id="Node000004" href="$classline_1_1qn_1_1Network.html" title="A queueing network under construction." alt="" coords="5,13,176,38"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="96,51,102,116,97,116,90,52"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="217,123,303,149"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="246,161,210,204,185,229,182,225,206,201,241,158"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="200,5,339,45"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="269,59,264,123,258,123,264,59"/>
+</map>

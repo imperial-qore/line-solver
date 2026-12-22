@@ -1,0 +1,16 @@
+<map id="line::lqn::srvn_detail::Group" name="line::lqn::srvn_detail::Group">
+<area shape="rect" id="Node000001" title=" " alt="" coords="107,308,261,348"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="58,154,45,172,35,194,32,215,37,236,54,259,76,278,126,306,124,310,73,282,50,263,32,238,26,216,30,192,41,170,53,151"/>
+<area shape="rect" id="Node000004" href="$structline_1_1lqn_1_1srvn__detail_1_1Val.html" title="A number as written: its source spelling and its value." alt="" coords="93,212,275,237"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="100,148,172,210,169,214,97,152"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="187,251,187,308,181,308,181,251"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="300,212,487,237"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="359,246,224,310,222,305,356,241"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="329,116,458,141"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="396,155,396,212,391,212,391,155"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="374,13,413,38"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="396,52,396,116,391,116,391,52"/>
+</map>

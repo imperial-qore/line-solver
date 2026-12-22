@@ -1,0 +1,23 @@
+<map id="include/line/api/snc/snc_conv.h" name="include/line/api/snc/snc_conv.h">
+<area shape="rect" id="Node000001" title="Min&#45;plus convolution of two service envelopes (tandem concatenation)." alt="" coords="159,5,305,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,93,91,119"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="189,48,89,90,86,85,187,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,93,178,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="213,48,171,86,168,82,210,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="203,93,261,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="235,46,235,79,229,79,229,46"/>
+<area shape="rect" id="Node000005" href="$snc__types_8h.html" title="Shared types of the stochastic network calculus domain." alt="" coords="286,93,463,119"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="267,43,343,84,341,89,265,48"/>
+<area shape="rect" id="Node000007" href="$error_8h.html" title="The exception types the port throws." alt="" coords="504,93,621,119"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="306,41,502,88,501,93,305,47"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="314,167,401,192"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="374,120,366,154,361,153,369,118"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="425,167,495,192"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="548,121,490,161,487,156,545,116"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="519,167,606,192"/>
+<area shape="poly" id="edge8_Node000007_Node000009" title=" " alt="" coords="565,119,565,153,560,153,560,119"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="631,167,689,192"/>
+<area shape="poly" id="edge9_Node000007_Node000010" title=" " alt="" coords="580,117,634,156,631,160,577,121"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="714,167,774,192"/>
+<area shape="poly" id="edge10_Node000007_Node000011" title=" " alt="" coords="593,116,703,159,701,164,591,121"/>
+</map>

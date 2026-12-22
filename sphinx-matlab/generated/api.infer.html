@@ -1,0 +1,1214 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.infer &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.lossn" href="api.lossn.html" />
+    <link rel="prev" title="api.fj" href="api.fj.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.infer</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.infer.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.fj.html" class="btn btn-neutral float-left" title="api.fj" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.lossn.html" class="btn btn-neutral float-right" title="api.lossn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-infer">
+<h1>api.infer<a class="headerlink" href="#api-infer" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.infer">
+<dt class="sig sig-object mat" id="infer_nhpp_powerlaw">
+<span class="sig-name descname"><span class="pre">infer_nhpp_powerlaw</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">times</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_nhpp_powerlaw" title="Link to this definition"></a></dt>
+<dd><p>INFER_NHPP_POWERLAW Maximum likelihood power-law NHPP fit from one sample path.</p>
+<p>RESULT = INFER_NHPP_POWERLAW(TIMES, T) fits the power-law integrated rate
+function Lambda(t) = (alpha t)^beta, i.e. rate lambda(t) = alpha beta
+(alpha t)^(beta-1), to ONE observed sequence of arrival times in (0,T].</p>
+<dl class="simple">
+<dt>THE LIKELIHOOD. For an NHPP observed on [0,T] the log-likelihood is</dt><dd><p>ln L = sum_i ln lambda(T_i) - Lambda(T),</p>
+</dd>
+</dl>
+<p>which for the power law is N beta ln alpha + N ln beta + (beta-1) sum ln T_i
+- (alpha T)^beta. The score equations solve in closed form:</p>
+<blockquote>
+<div><p>betahat = N / (N ln T - sum_i ln T_i),   alphahat = N^(1/betahat) / T,</p>
+</div></blockquote>
+<p>so the fitted Lambda passes through (T,N) like the nonparametric estimators.
+The inverse of the observed information matrix (the negated Hessian at the
+MLE) estimates the covariance of (alphahat, betahat); its diagonal gives the
+asymptotically exact Wald intervals est -/+ z_{alpha/2} se. A beta interval
+that excludes 1 is evidence that the rate changes over time.</p>
+<dl class="simple">
+<dt>Options:</dt><dd><p>‘alpha’ : significance level of the Wald intervals (default 0.05)</p>
+</dd>
+<dt>Returns a struct with fields</dt><dd><p>n        number of arrivals N
+T        observation horizon
+scale    alphahat (the power-law scale alpha)
+shape    betahat (the power-law shape beta)
+loglik   maximised log-likelihood
+info     2-by-2 observed information matrix, order (alpha, beta)
+cov      inv(info)
+se       1-by-2 standard errors sqrt(diag(cov))
+scaleCI  1-by-2 Wald interval for alpha
+shapeCI  1-by-2 Wald interval for beta</p>
+</dd>
+</dl>
+<p>Reference: B. L. Nelson, L. M. Leemis (2020). The ease of fitting but futility
+of testing a nonstationary Poisson process from one sample path. Proc. Winter
+Simulation Conference, 266-276, Section 3.2.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_LEEMIS</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_KS</span></code>, <code class="docutils literal notranslate"><span class="pre">NHPP.FIT</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_nhpp_leemis">
+<span class="sig-name descname"><span class="pre">infer_nhpp_leemis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">times</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_nhpp_leemis" title="Link to this definition"></a></dt>
+<dd><p>INFER_NHPP_LEEMIS Nonparametric integrated-rate estimate of an NHPP from one path.</p>
+<p>RESULT = INFER_NHPP_LEEMIS(TIMES, T) estimates the integrated rate function
+Lambda(t) = E[N(t)] of a nonstationary Poisson process from ONE observed
+sequence of arrival times 0 &lt; TIMES(1) &lt; … &lt; TIMES(N) &lt;= T on [0,T].</p>
+<p>TWO ESTIMATORS. The step-function estimator Lambdabar(t) counts the arrivals
+in (0,t]. It is unbiased for Lambda(t), and because a Poisson count has its
+mean as variance, it carries the approximate 100(1-alpha)% pointwise interval</p>
+<blockquote>
+<div><p>Lambdabar(t) -/+ z_{alpha/2} sqrt(Lambdabar(t)),</p>
+</div></blockquote>
+<p>whose width grows with t: from one path the count by time t is the only
+information about Lambda(t), so the estimate is NOT consistent as T grows.
+A step function can only replay the observed epochs, so for simulation the
+piecewise-linear estimator of Leemis (1991) interpolates it:</p>
+<blockquote>
+<div><p>Lambdahat(t) = i N/(N+1) + N (t - T_i)/((N+1)(T_{i+1} - T_i)),
+T_i &lt; t &lt;= T_{i+1}, i = 0..N, with T_0 = 0 and T_{N+1} = T.</p>
+</div></blockquote>
+<p>It passes through (0,0) and (T,N), and its derivative is a piecewise-constant
+rate N/((N+1)(T_{i+1}-T_i)) on each gap – which is exactly an NHPP schedule,
+so NHPP.fit(TIMES, T) returns it as a simulable arrival process.</p>
+<dl class="simple">
+<dt>Options:</dt><dd><p>‘tq’    : query points in [0,T] (default: the knots [0, TIMES, T])
+‘alpha’ : significance level of the pointwise interval (default 0.05)</p>
+</dd>
+<dt>Returns a struct with fields</dt><dd><p>n          number of arrivals N
+T          observation horizon
+knots      1-by-(N+2) breakpoints [0, TIMES, T]
+knotValues 1-by-(N+2) Lambdahat at the knots
+rates      1-by-(N+1) piecewise-constant rate dLambdahat/dt on each gap
+tq         query points
+cumRate    Lambdahat(tq), the piecewise-linear estimate
+step       Lambdabar(tq), the step-function estimate
+lower      max(0, Lambdabar - z sqrt(Lambdabar)) at tq
+upper      Lambdabar + z sqrt(Lambdabar) at tq</p>
+</dd>
+</dl>
+<p>The arrival times must be distinct and lie in (0,T]; a tie, or an arrival at
+T, would give the piecewise-linear estimator a jump no finite rate carries.</p>
+<p>Reference: B. L. Nelson, L. M. Leemis (2020). The ease of fitting but futility
+of testing a nonstationary Poisson process from one sample path. Proc. Winter
+Simulation Conference, 266-276; L. M. Leemis (1991). Nonparametric estimation
+of the cumulative intensity function for a nonhomogeneous Poisson process.
+Management Science 37(7), 886-900.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_POWERLAW</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_KS</span></code>, <code class="docutils literal notranslate"><span class="pre">NHPP.FIT</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sn_set_service_coc">
+<span class="sig-name descname"><span class="pre">sn_set_service_coc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">stationIdx</span></em>, <em class="sig-param"><span class="pre">classIdx</span></em>, <em class="sig-param"><span class="pre">rate</span></em>, <em class="sig-param"><span class="pre">scv</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sn_set_service_coc" title="Link to this definition"></a></dt>
+<dd><p>SN_SET_SERVICE_COC Update service rate preserving cell-of-cells format.</p>
+<p>Works like sn_set_service with autoRefresh=true, but writes mu, phi,
+proc, pie using cell-of-cells indexing (sn.mu{i}{k}) instead of 2D
+cell indexing (sn.mu{i,k}). This avoids reshaping the cell arrays,
+which would break solvers that expect cell-of-cells format.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>sn         - NetworkStruct
+stationIdx - station index (1-based)
+classIdx   - class index (1-based)
+rate       - new service rate (positive scalar)
+scv        - squared coefficient of variation (default 1.0)</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_infer">
+<span class="sig-name descname"><span class="pre">mexify_infer</span></span><a class="headerlink" href="#mexify_infer" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id3"><span class="problematic" id="id4">infer_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of demand-
+inference functions for improved performance.</p>
+<dl>
+<dt>Skipped functions (Coder-incompatible):</dt><dd><dl class="simple">
+<dt>infer_get_qlen_arrival         - Cell-array <cite>data</cite> argument with ragged</dt><dd><p>per-class samples.</p>
+</dd>
+<dt>infer_gibbs                    - Cell-array <cite>data</cite> argument and use of</dt><dd><p>exist() for default-arg detection.</p>
+</dd>
+<dt>infer_rps                      - Calls lsqnonneg() (Optimization</dt><dd><p>Toolbox), not supported by Coder.</p>
+</dd>
+</dl>
+<p>infer_mlps, infer_minps,
+infer_minps_setup, infer_fmlps - Take a Network model OOP object and</p>
+<blockquote>
+<div><p>call its method getNumberOfServers().</p>
+</div></blockquote>
+<dl class="simple">
+<dt>infer_quick_model              - Construct Network/Source/Queue/JobClass</dt><dd><p>OOP objects.</p>
+</dd>
+<dt>infer_fluid_ps_rt_likelihood   - Returns a function handle (ode_h) and</dt><dd><p>consumes the sn struct.</p>
+</dd>
+<dt>sn_set_service_coc             - Uses ProcessType enum, cell-of-cells</dt><dd><p>fields of the sn struct.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_variational">
+<span class="sig-name descname"><span class="pre">infer_variational</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">spec</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_variational" title="Link to this definition"></a></dt>
+<dd><p>OUT = INFER_VARIATIONAL(SPEC, OPTIONS)</p>
+<p>Variational inference for Markovian queueing networks, following
+I. Perez, G. Casale, “Variational Inference for Markovian Queueing
+Networks”, Advances in Applied Probability 53(3), 2021.</p>
+<p>The network trajectory is reparameterised by the transition counts
+Y^eta, eta=(i,j,c), so that the station marginals decouple:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>x_{i,c}(t) = x_{i,c}(0) + sum_{eta in In(i,c)} Y^eta(t)</dt><dd><ul class="simple">
+<li><p>sum_{eta in Out(i,c)} Y^eta(t)</p></li>
+</ul>
+</dd>
+</dl>
+</div></blockquote>
+<p>The variational family is a product of inhomogeneous pure-birth
+processes, one per transition, with rate nu^eta(t,y), times a product
+of Gamma densities over the unknown service rates. The state space is
+expanded by adding DELTA to every feasible rate, so that queue lengths
+may go negative and the approximating measure stays mutually absolutely
+continuous with the target (Sec. 3 of the paper); the original model is
+recovered as DELTA -&gt; 0.</p>
+<p>Each iteration performs, per transition, a backward pass for the
+Lagrange multipliers r^eta (Eq. 14) with multiplicative jumps at the
+observation epochs, the rate update</p>
+<blockquote>
+<div><p>nu^eta(t,y) = exp(E log Xi^eta(t,y)) r^eta(t,y+1)/r^eta(t,y),</p>
+</div></blockquote>
+<p>and a forward pass of the master equation for the marginal. The
+conjugate Gamma posteriors are then refreshed from the expected number
+of firings and the expected exposure time of each station-class pair.</p>
+<p>Expectations over the other transitions are taken on a deterministic
+Halton lattice mapped through the inverse marginal c.d.f., so the
+estimator carries no random-number stream and is reproducible across
+the MATLAB, Java, Python and C++ implementations.</p>
+<p>SPEC fields (plain arrays; (m,r) pairs are flattened column-major, so
+that pair (m,r) sits at index (r-1)*M+m):</p>
+<blockquote>
+<div><p>arcs      (T x 3)   [i j c] transitions; i=0 external source, j=0 sink
+x0        (M x R)   initial queue lengths
+sched     (M x 1)   0=INF, 1=shared server (PS/FCFS), 2=external
+nservers  (M x 1)   number of servers
+routeprob (T x 1)   routing probability p^c_{i,j} of each transition
+arcparam  (T x 1)   index in 1..P of the rate governing the arc, 0 if known
+arcrate   (T x 1)   known rate for arcs with arcparam==0, NaN otherwise
+alpha0    (P x 1)   Gamma prior shapes
+beta0     (P x 1)   Gamma prior rates
+obsTimes  (K x 1)   observation epochs
+obsData   (K x M*R) observed queue lengths, NaN where not observed
+obsRange  (M x R)   support size of the uniform contamination
+epsilon   scalar    probability that a reading is faulty
+capacity  (M x R)   optional upper bound on the queue length, Inf by</p>
+<blockquote>
+<div><p>default. In a closed network this is the chain
+population, and clamping the load there keeps the
+expanded state space from crediting a station with
+more jobs than the network holds</p>
+</div></blockquote>
+</div></blockquote>
+<p>OPTIONS fields: tmax, dt, ngrid, ymax, nsamples, iter_max, tol, delta,
+floor, rate_max, verbose.</p>
+<p>OUT fields: alpha, beta, rates (posterior mean rates), meanServiceTime,
+bound (ELBO per iteration), Y (T x G x ymax+1 marginals), nu, tgrid,
+qlen (G x M*R expected queue lengths), iter, converged, tailmass.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_smp_nelson_aalen">
+<span class="sig-name descname"><span class="pre">infer_smp_nelson_aalen</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">from</span></em>, <em class="sig-param"><span class="pre">to</span></em>, <em class="sig-param"><span class="pre">dur</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_smp_nelson_aalen" title="Link to this definition"></a></dt>
+<dd><p>NA = INFER_SMP_NELSON_AALEN(FROM, TO, DUR, …)</p>
+<p>Nelson-Aalen estimate of the cumulative transition intensity
+A~_ij(t) = int_0^t a~_ij(s) ds of every observed transition, on the clock
+reset at each jump, from the sojourn data of INFER_SMP (TO = 0 for a censored
+sojourn). The risk set at t of transition i-&gt;j is the number of sojourns in i
+of duration at least t, so this is the nonparametric benchmark of the
+‘intensity’ approach (Asanjarani et al., Sec. 4).</p>
+<p>OPTION ‘nstates’ sets E (default max(FROM, TO)).</p>
+<dl class="simple">
+<dt>NA is a struct array, one entry per observed transition, with fields</dt><dd><p>from, to   the transition
+time       the distinct event times of i-&gt;j, ascending
+A          the estimate at those times (a right-continuous step function)
+var        its Greenwood-type variance sum d/Y^2</p>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_SMP</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_SMP_HAZARD</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_smp_hazard">
+<span class="sig-name descname"><span class="pre">infer_smp_hazard</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fit</span></em>, <em class="sig-param"><span class="pre">t</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_smp_hazard" title="Link to this definition"></a></dt>
+<dd><p>HZ = INFER_SMP_HAZARD(FIT, T, …)</p>
+<p>Both hazard functions of every transition of an INFER_SMP fit, on the
+instants T &gt; 0, whichever approach produced it (Asanjarani et al., Eqs.
+11-15):</p>
+<blockquote>
+<div><dl class="simple">
+<dt>intensity   a~_ij(t), the transition intensity, i.e. the rate of</dt><dd><p>jumping to j at t given that the sojourn in i has lasted t</p>
+</dd>
+<dt>sojourn     alpha_ij(t) = f_ij(t) / S_ij(t), the hazard of the</dt><dd><p>conditional sojourn law F_ij of a sojourn that ends in j</p>
+</dd>
+</dl>
+<p>cumulative  A~_ij(t) = int_0^t a~_ij(s) ds
+cif         CIF_ij(t) = P(sojourn &lt;= t, next state j)</p>
+</div></blockquote>
+<p>They are related by a~_ij(t) = p_ij f_ij(t) / S_i(t), with S_i the holding
+time survival of state i. An ‘intensity’ fit carries a~ (the hazard of
+the fitted clock) and A~ in closed form and obtains the CIF by the
+quadrature of SMP_STAGE_CIF; alpha_ij then follows as
+a~_ij S_i / (p_ij - CIF_ij). A ‘sojourn’ fit carries alpha (the hazard of
+the fitted F_ij) and the CIF in closed form; a~ follows from the relation
+above, and A~ is a midpoint sum on the grid
+[0, logspace(log10(T_max)-8, log10(T_max), 2001)] joined with
+linspace(0, T_max, 20001) and T, which resolves an integrable singularity
+at 0.</p>
+<p>OPTION ‘z’ (p x 1, default 0) evaluates the proportional-hazards factors.</p>
+<p>HZ is a struct array aligned with FIT.arcs, with fields from, to,
+intensity, sojourn, cumulative, cif (rows aligned with T).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_SMP</span></code>, <code class="docutils literal notranslate"><span class="pre">SMP_STAGE_CIF</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_smp_family">
+<span class="sig-name descname"><span class="pre">infer_smp_family</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">family</span></em>, <em class="sig-param"><span class="pre">mode</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_smp_family" title="Link to this definition"></a></dt>
+<dd><p>VARARGOUT = INFER_SMP_FAMILY(FAMILY, MODE, …)</p>
+<p>The parametric families INFER_SMP fits, in one place so that the estimator,
+the hazard conversions and the Environment builder read one parameterization.
+Every family is fitted in UNCONSTRAINED coordinates THETA:</p>
+<blockquote>
+<div><p>‘exp’        THETA = log(rate)                    Exp(rate)
+‘weibull’    THETA = [log(shape), log(scale)]     Weibull(shape, scale)
+‘gamma’      THETA = [log(shape), log(scale)]     Gamma(shape, scale)
+‘lognormal’  THETA = [mu, log(sigma)]             Lognormal(mu, sigma)</p>
+</div></blockquote>
+<dl>
+<dt>Modes:</dt><dd><p>N = INFER_SMP_FAMILY(F, ‘npar’)                number of parameters
+[LOGF, LOGS] = INFER_SMP_FAMILY(F, ‘logfs’, THETA, T, ETA)</p>
+<blockquote>
+<div><p>log density and log survival at T under the proportional-hazards
+factor exp(ETA) (ETA a scalar or one per instant, 0 for the baseline):
+H(t) = H0(t) exp(ETA), log h = log h0 + ETA, log f = log h - H. The
+survival of ‘gamma’ and ‘lognormal’ is floored at 1e-300 before the
+log, so a censored time far in the tail costs a large finite penalty.</p>
+</div></blockquote>
+<p>P = INFER_SMP_FAMILY(F, ‘natural’, THETA)      natural parameters
+THETA = INFER_SMP_FAMILY(F, ‘theta0’, TEV, TEXP)</p>
+<blockquote>
+<div><p>starting point from the event times TEV and the total exposure TEXP</p>
+</div></blockquote>
+<dl class="simple">
+<dt>D = INFER_SMP_FAMILY(F, ‘dist’, THETA, ETA)</dt><dd><p>the LINE distribution of the law with hazard h0(t) exp(ETA). Only
+‘exp’ and ‘weibull’ are closed under a proportional-hazards factor;
+the other two are refused for ETA ~= 0.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_SMP</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_smp_env">
+<span class="sig-name descname"><span class="pre">infer_smp_env</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fit</span></em>, <em class="sig-param"><span class="pre">models</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_smp_env" title="Link to this definition"></a></dt>
+<dd><p>ENV = INFER_SMP_ENV(FIT, MODELS, …)</p>
+<p>The Environment of a semi-Markov fit returned by INFER_SMP, with MODELS{e}
+the Network of stage e (E networks with the same stateful nodes). An
+‘intensity’ fit becomes competing arcs (addTransition), each the fitted
+latent clock of its transition; a ‘sojourn’ fit becomes kernel arcs
+(addKernelTransition) with the fitted embedded probability and conditional
+sojourn law. Either is solved by SolverENV method ‘smp’.</p>
+<dl>
+<dt>OPTIONS (name/value):</dt><dd><p>‘name’   environment name (default ‘SMPFit’)
+‘names’  1 x E cell of stage names (default ‘S1’..’SE’)
+‘types’  1 x E cell of stage types (default ‘stage’), e.g. ‘UP’/’DOWN’ for</p>
+<blockquote>
+<div><p>Environment.getReliabilityTable</p>
+</div></blockquote>
+<dl class="simple">
+<dt>‘z’      a covariate vector (p x 1) at which to evaluate the</dt><dd><p>proportional-hazards factors (default 0, the baseline). Only
+‘exp’ and ‘weibull’ arcs stay in their family under a factor, so
+a ‘gamma’ or ‘lognormal’ arc with a covariate effect is refused
+for z ~= 0.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_SMP</span></code>, <code class="docutils literal notranslate"><span class="pre">ENVIRONMENT</span></code>, <code class="docutils literal notranslate"><span class="pre">SOLVERENV</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_smp">
+<span class="sig-name descname"><span class="pre">infer_smp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">from</span></em>, <em class="sig-param"><span class="pre">to</span></em>, <em class="sig-param"><span class="pre">dur</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_smp" title="Link to this definition"></a></dt>
+<dd><p>FIT = INFER_SMP(FROM, TO, DUR, …)</p>
+<p>Maximum-likelihood fit of a fully parametric semi-Markov multi-state model to
+right-censored sojourn data, under either of the two parameterizations of
+Asanjarani, Liquet and Nazarathy.</p>
+<p>DATA. One row per observed sojourn: the process entered state FROM(k), stayed
+DUR(k) &gt; 0, and then moved to state TO(k), or was still in FROM(k) when
+observation stopped, coded TO(k) = 0 (right censoring). States are 1..E.
+Subjects enter only through their rows, so a history J0 -&gt; J1 -&gt; … -&gt; JN
+with sojourns tau_1..tau_N and censoring time U contributes the rows
+(J0,J1,tau_1), …, (J_{N-1},J_N,tau_N) and, unless J_N is absorbing,
+(J_N, 0, U).</p>
+<dl>
+<dt>OPTIONS (name/value):</dt><dd><dl class="simple">
+<dt>‘approach’   ‘intensity’ (default) fits the transition intensity functions</dt><dd><p>a~_ij(t) (Approach II): each transition i-&gt;j is a latent
+clock with its own law and the likelihood splits into one
+two-state censored-data likelihood per transition (Eqs.
+30-31), every sojourn out of i that did not end in j counting
+as censored for i-&gt;j. ‘sojourn’ fits Approach I: the embedded
+chain p_ij and the law F_ij of a sojourn that ends in j,
+with likelihood (27); a censored sojourn in i contributes
+S_i(U) = sum_j p_ij S_ij(U), which couples the
+parameters of a state, so a state with censored rows is fitted
+jointly (p by a softmax) and one without in closed form for p.</p>
+</dd>
+<dt>‘dist’       family of every transition, ‘weibull’ (default), ‘exp’,</dt><dd><p>‘gamma’ or ‘lognormal’; or an E x E cell of family names to
+choose per transition (empty entries take ‘weibull’).</p>
+</dd>
+<dt>‘covariates’ n x p matrix Z of subject covariates, entering as a</dt><dd><p>proportional-hazards factor exp(beta_ij’ z) on a~_ij
+(Eq. 33) or on the sojourn hazard alpha_ij (Eq. 32).</p>
+</dd>
+<dt>‘covmask’    E x E x p logical array selecting which covariates enter each</dt><dd><p>transition (default: all), the “+Select” models of Sec. 4.</p>
+</dd>
+</dl>
+<p>‘nstates’    E (default max(FROM, TO)).
+‘tolx’, ‘tolf’, ‘maxiter’  Nelder-Mead tolerances (1e-9, 1e-12, 2000 per</p>
+<blockquote>
+<div><p>parameter).</p>
+</div></blockquote>
+</dd>
+<dt>FIT is a struct with fields</dt><dd><p>approach, nstates, ncov
+arcs     struct array, one per fitted transition, with fields from, to,</p>
+<blockquote>
+<div><p>family, theta (unconstrained), params (natural: rate | shape,
+scale | mu, sigma), beta, se (of [theta; beta]), prob (Approach I:
+p_ij; Approach II: the embedded probability at z = 0), nevents</p>
+</div></blockquote>
+<p>loglik, nparams, aic
+P        E x E embedded jump chain at z = 0</p>
+</dd>
+</dl>
+<p>INFER_SMP_ENV turns a fit into an Environment, INFER_SMP_HAZARD evaluates
+both hazard functions of either fit, and INFER_SMP_NELSON_AALEN is the
+nonparametric benchmark of Sec. 4.</p>
+<p>The maximizer is a deterministic Nelder-Mead (the Lagarias et al. variant of
+fminsearch, restarted from its own optimum until it stops improving), the
+same in all four codebases; an exponential transition without covariates has
+its closed-form MLE. Standard errors are from the central-difference
+Hessian of the negative log-likelihood in the THETA coordinates, NaN when it
+is not positive definite.</p>
+<p>Reference: A. Asanjarani, B. Liquet, Y. Nazarathy, Estimation of semi-Markov
+multi-state models: a comparison of the sojourn times and transition
+intensities approaches, arXiv:2005.14462 (2020).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">INFER_SMP_ENV</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_SMP_HAZARD</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_SMP_NELSON_AALEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_rps">
+<span class="sig-name descname"><span class="pre">infer_rps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rt</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">ql</span></em>, <em class="sig-param"><span class="pre">V</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_rps" title="Link to this definition"></a></dt>
+<dd><p>INFER_RPS Regression for Processor Sharing (RPS) demand estimation</p>
+<p>RT:       response time samples (column vector with all samples)
+CLASS:    class of each request sample (column vector)
+QL:       queue length samples (matrix with R columns containing the</p>
+<blockquote>
+<div><p>number of jobs of each class observed by each sample)</p>
+</div></blockquote>
+<p>V:        number of cores/servers</p>
+<p>Based on mean-value analysis for PS stations. For a single server:</p>
+<blockquote>
+<div><p>E[R_r] = E[D_r] * E[Q_bar_A]</p>
+</div></blockquote>
+<p>where Q_bar_A is the total number of jobs seen upon admission,
+including the arriving job itself. For V &gt; 1 processors, the
+queue length is split equally among the servers:</p>
+<blockquote>
+<div><p>E[R_r] = E[D_r] * E[Q_bar_A] / V</p>
+</div></blockquote>
+<p>The demand E[D_r] is estimated via non-negative least squares
+regression of response times against Q_bar_A / V.</p>
+<p>Note: RPS assumes equal splitting among all V servers, which can
+lead to overestimation under low loads when fewer than V servers
+are actually busy. ERPS improves on this by using the mean number
+of busy servers instead of V.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_quick_model">
+<span class="sig-name descname"><span class="pre">infer_quick_model</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">open</span></em>, <em class="sig-param"><span class="pre">stations</span></em>, <em class="sig-param"><span class="pre">classes</span></em>, <em class="sig-param"><span class="pre">servers</span></em>, <em class="sig-param"><span class="pre">jobs</span></em>, <em class="sig-param"><span class="pre">routing</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_quick_model" title="Link to this definition"></a></dt>
+<dd><p>QUICKMODEL Generate simple closed queueing network based on given parameters</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_qmle">
+<span class="sig-name descname"><span class="pre">infer_qmle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">N</span></em>, <em class="sig-param"><span class="pre">Z</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_qmle" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_mlps">
+<span class="sig-name descname"><span class="pre">infer_mlps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">rt</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">ql</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_mlps" title="Link to this definition"></a></dt>
+<dd><p>INFER_MLPS MLPS demand estimation using sn struct-level operations.</p>
+<p>Estimates service demands at a PS queue using the Maximum Likelihood
+for Processor Sharing method. Pre-builds augmented CTMC models for
+each unique (tagClass, aQueue) combination once, then uses
+sn_set_service + solver_ctmc directly inside the optimization loop.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>model  - LINE Network model with delay rates set and queue rates to estimate
+node   - PS queue node (Station object)
+rt     - response time samples (column vector, n x 1)
+class  - class of each sample (column vector, n x 1)
+ql     - queue lengths at arrival (n x R matrix, per-class)</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>demandEst - 1 x R vector of estimated mean service demands</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_minps_setup">
+<span class="sig-name descname"><span class="pre">infer_minps_setup</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">data</span></em>, <em class="sig-param"><span class="pre">initSample</span></em>, <em class="sig-param"><span class="pre">sampleSize</span></em>, <em class="sig-param"><span class="pre">V</span></em>, <em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">node</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_minps_setup" title="Link to this definition"></a></dt>
+<dd><p>MAIN_MINPS setups the input data for the MINPS estimation method and calls it</p>
+<p>Copyright (c) 2012-2014, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_minps">
+<span class="sig-name descname"><span class="pre">infer_minps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">rt</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">ql</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_minps" title="Link to this definition"></a></dt>
+<dd><p>INFER_MINPS MINPS demand estimation method.</p>
+<p>Runs both MLPS and RPS estimators and selects the one with the
+smaller mean demand estimate.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>model  - LINE Network model with delay rates set and queue rates to estimate
+node   - PS queue node (Station object)
+rt     - response time samples (column vector, n x 1)
+class  - class of each sample (column vector, n x 1)
+ql     - queue lengths at arrival (n x R matrix, per-class)</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>demandEst - 1 x R vector of estimated mean service demands</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_setparams">
+<span class="sig-name descname"><span class="pre">infer_lqn_setparams</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">paramSpec</span></em>, <em class="sig-param"><span class="pre">a</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_setparams" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_SETPARAMS Apply a parameter vector to a LayeredNetwork.</p>
+<blockquote>
+<div><p>MODEL = INFER_LQN_SETPARAMS(MODEL, PARAMSPEC, A) sets the LQN parameters
+named in PARAMSPEC to the values in the vector A, in place, and returns
+the (same handle) MODEL. This is the parameter-injection half of the LQN
+parameter identification method (see INFER_LQN).</p>
+<dl>
+<dt>PARAMSPEC is a struct array; PARAMSPEC(i) has fields:</dt><dd><dl class="simple">
+<dt>.type<span class="classifier">‘hostdem’ (activity mean host demand) or</span></dt><dd><p>‘think’   (task mean think time)</p>
+</dd>
+</dl>
+<p>.name : name of the activity (‘hostdem’) or task (‘think’)</p>
+</dd>
+</dl>
+<p>Mean values are injected as exponential distributions (SCV = 1), which is
+the assumption of the CASCON 2005 tracking method. The cached layered
+struct (MODEL.lsn) is invalidated so the next getStruct/solve re-reads the
+mutated model objects.</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_optget">
+<span class="sig-name descname"><span class="pre">infer_lqn_optget</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">s</span></em>, <em class="sig-param"><span class="pre">f</span></em>, <em class="sig-param"><span class="pre">d</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_optget" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_OPTGET Return option field s.(f), or default d when absent/empty.</p>
+<blockquote>
+<div><p>V = INFER_LQN_OPTGET(S, F, D) returns S.(F) if S is a struct with a
+non-empty field F, otherwise the default value D. Small helper shared by
+the LQN parameter identification routines (see INFER_LQN).</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_jacobian">
+<span class="sig-name descname"><span class="pre">infer_lqn_jacobian</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">hfun</span></em>, <em class="sig-param"><span class="pre">a</span></em>, <em class="sig-param"><span class="pre">fdStep</span></em>, <em class="sig-param"><span class="pre">fdFloor</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_jacobian" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_JACOBIAN Forward finite-difference sensitivity matrix of h at a.</p>
+<blockquote>
+<div><p>[H, H0] = INFER_LQN_JACOBIAN(HFUN, A, FDSTEP, FDFLOOR) returns the
+sensitivity matrix H = dh/da evaluated at the parameter vector A by forward
+finite differences, and H0 = HFUN(A). HFUN maps a parameter vector to a
+numeric observation vector z = h(a). This is the approximate sensitivity
+matrix H_k used in the EKF update (Zheng, Yang, Woodside, Litoiu, Iszlai,
+“Tracking Time-Varying Parameters in Software Systems with Extended Kalman
+Filters”, CASCON 2005).</p>
+<p>Each column is H(:,i) = (HFUN(a + d_i) - H0)/d_i with the per-parameter
+step d_i = FDSTEP * max(<a href="#id1"><span class="problematic" id="id2">|a_i|</span></a>, FDFLOOR). HFUN is evaluated numel(A)+1 times.</p>
+<p>FDSTEP  : relative perturbation (default 1e-3)
+FDFLOOR : minimum absolute perturbation scale (default 1e-6)</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_getobs">
+<span class="sig-name descname"><span class="pre">infer_lqn_getobs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">names</span></em>, <em class="sig-param"><span class="pre">metrics</span></em>, <em class="sig-param"><span class="pre">obsSpec</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_getobs" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_GETOBS Extract an observation vector from solved LQN metrics.</p>
+<blockquote>
+<div><p>Z = INFER_LQN_GETOBS(NAMES, METRICS, OBSSPEC) returns the column vector Z
+of performance measures selected by OBSSPEC from the per-element numeric
+metric vectors in METRICS. This is the measurement-model half of the LQN
+parameter identification method (see INFER_LQN): it maps a solved model to
+the observation vector z = h(a).</p>
+<p>NAMES   : cell array of element names, as in LayeredNetworkStruct.names.
+METRICS : struct with fields QLen, Util, RespT, Tput (each a vector indexed</p>
+<blockquote>
+<div><p>by element, aligned with NAMES, as returned by getEnsembleAvg).</p>
+</div></blockquote>
+<dl>
+<dt>OBSSPEC<span class="classifier">struct array; OBSSPEC(i) has fields:</span></dt><dd><p>.metric : ‘RespT’ | ‘Util’ | ‘Tput’ | ‘QLen’
+.name   : element name (processor for utilization; entry or reference</p>
+<blockquote>
+<div><p>task for response time; entry/task for throughput)</p>
+</div></blockquote>
+</dd>
+</dl>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_findbyname">
+<span class="sig-name descname"><span class="pre">infer_lqn_findbyname</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">container</span></em>, <em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_findbyname" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_FINDBYNAME Locate an LQN element by name in a cell container.</p>
+<blockquote>
+<div><p>EL = INFER_LQN_FINDBYNAME(CONTAINER, NAME) returns the first element of
+the cell array CONTAINER whose .name equals NAME, or [] if none matches.
+Used by the LQN parameter identification helpers to resolve activities and
+tasks referenced by name in a parameter specification (see INFER_LQN).</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_nhpp_ks">
+<span class="sig-name descname"><span class="pre">infer_nhpp_ks</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">times</span></em>, <em class="sig-param"><span class="pre">T</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_nhpp_ks" title="Link to this definition"></a></dt>
+<dd><p>INFER_NHPP_KS KS test for a non-homogeneous Poisson arrival process.</p>
+<p>RESULT = INFER_NHPP_KS(TIMES, T) tests whether the arrival times TIMES in
+[0,T] came from an NHPP.</p>
+<p>THE CONDITIONAL-UNIFORM TRANSFORMATION. Conditional on the number of arrivals
+in the interval, the arrival times of an NHPP are distributed as the order
+statistics of iid variables with cdf Lambda(t)/Lambda(T). Mapping the data
+through that cdf therefore turns ANY NHPP, whatever its rate, into iid
+uniforms, and one KS test then covers every rate function. Without a
+cumulative rate the rate is taken constant on the interval, which is the
+piecewise-constant approximation the reference uses on each subinterval.</p>
+<p>WHY THE PLAIN TEST IS WEAK, AND WHAT FIXES IT. The CU KS test has “remarkably
+little power” against processes with non-exponential interarrival times,
+because it looks at the POSITIONS of the points and those stay nearly uniform
+for many non-Poisson processes. Lewis (1965) applies the Durbin (1961)
+transformation first: reorder the GAPS between the uniforms ascending, rescale
+each by how many gaps remain, and cumulate. That turns a difference in the gap
+DISTRIBUTION – exactly what a non-exponential renewal process has – into a
+difference in position, which KS can see. Measured on 400 replications of an
+Erlang-4 renewal process, the CU test rejects at its own size while the Lewis
+test rejects essentially always.</p>
+<p>TESTING A GIVEN RATE. With ‘method’,’tt’ the test is the time-transformation
+test of Nelson and Leemis (2020, Section 5): it needs the hypothesised
+cumulative rate, maps the arrivals to Lambda(T_i) - Lambda(T0), which form a
+rate-1 stationary Poisson process if the hypothesised NHPP is correct, and
+applies the one-sample KS test with all parameters known to their gaps
+against the unit exponential. Unlike the CU and Lewis tests it tests the rate
+itself, not only Poissonness given the count. The same paper shows that the
+Poisson assumption CANNOT be tested from one path when the rate is fitted to
+that same path (fit-then-transform and split-then-test both fail), so pass a
+cumRate obtained from other data, never one fitted to TIMES.</p>
+<p>Options: ‘cumRate’ (the cumulative rate Lambda(t)), ‘method’ (‘lewis’ by
+default, ‘cu’ for the plain test, ‘tt’ for the time-transformation test,
+which requires cumRate), ‘T0’ (the left end, default 0).</p>
+<p>Returns a struct with fields statistic, pvalue, n, uniforms and transformed.
+For ‘tt’, transformed holds 1 - exp(-gap) of the transformed gaps, which are
+uniform under the null.</p>
+<p>Reference: S.-H. Kim, W. Whitt (2014). Are call center and hospital arrivals
+well modeled by nonhomogeneous Poisson processes? Manufacturing and Service
+Operations Management 16(3), 464-480; J. Durbin (1961), Biometrika 48, 41-55;
+P. A. W. Lewis (1965), JRSS B 27, 417-432; B. L. Nelson, L. M. Leemis (2020),
+Proc. Winter Simulation Conference, 266-276 (the ‘tt’ test).</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">TRACE_IDI</span></code>, <code class="docutils literal notranslate"><span class="pre">MAP_FIT</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_LEEMIS</span></code>, <code class="docutils literal notranslate"><span class="pre">INFER_NHPP_POWERLAW</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_gibbs">
+<span class="sig-name descname"><span class="pre">infer_gibbs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">data</span></em>, <em class="sig-param"><span class="pre">nbCores</span></em>, <em class="sig-param"><span class="pre">tol</span></em>, <em class="sig-param"><span class="pre">rs</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_gibbs" title="Link to this definition"></a></dt>
+<dd><p>DEMAND = INFER_GIBBS(DATA, NBCORES, TOL, RS)
+RS (optional) is a RandStream that every draw is taken from, so a seeded
+stream makes the estimate reproducible; without it the global stream is used.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_get_qlen_arrival">
+<span class="sig-name descname"><span class="pre">infer_get_qlen_arrival</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">data</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_get_qlen_arrival" title="Link to this definition"></a></dt>
+<dd><p>INFER_GET_QLEN_ARRIVAL Compute queue lengths at arrival from cell data.</p>
+<p>Wrapper around infer_compute_ql_at_arrival for the legacy cell-based
+data format. Assumes data is available in standard format where
+data{3,k} contains arrival times (in ms) and data{4,k} contains
+response times for class k.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>data - cell array in standard format (6 x K+1)</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>ql   - 1 x K cell array, each cell is numSamples(k) x K matrix</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_fmlps">
+<span class="sig-name descname"><span class="pre">infer_fmlps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">node</span></em>, <em class="sig-param"><span class="pre">rt</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">ql</span></em>, <em class="sig-param"><span class="pre">W</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_fmlps" title="Link to this definition"></a></dt>
+<dd><p>INFER_FMLPS FMLPS demand estimation using sn struct-level operations.</p>
+<p>Estimates service demands at a PS queue using the Fluid Maximum
+Likelihood for Processor Sharing method. Uses sn_set_service for
+fast parameter updates, avoiding model.reset()/getStruct() in the
+optimization loop.</p>
+<dl class="simple">
+<dt>Inputs:</dt><dd><p>model  - LINE Network model with delay rates set and queue rates to estimate
+node   - PS queue node (Station object)
+rt     - response time samples (column vector, n x 1)
+class  - class of each sample (column vector, n x 1)
+ql     - queue lengths at arrival (n x R matrix, per-class)
+W      - total population (number of threads/jobs)</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>demandEst - 1 x R vector of estimated mean service demands</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_fluid_ps_rt_likelihood">
+<span class="sig-name descname"><span class="pre">infer_fluid_ps_rt_likelihood</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">taggedClass</span></em>, <em class="sig-param"><span class="pre">y0_levels</span></em>, <em class="sig-param"><span class="pre">Rsampled</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_fluid_ps_rt_likelihood" title="Link to this definition"></a></dt>
+<dd><p>INFER_FLUID_PS_RT_LIKELIHOOD Fluid-based response time likelihood.</p>
+<p>Builds an augmented model with tagged class K+1 by expanding the
+NetworkStruct arrays (following solver_fluid_passage_time’s pattern),
+then uses solver_fluid_odes to obtain the ODE handle.</p>
+<dl class="simple">
+<dt>Usage modes:</dt><dd><dl class="simple">
+<dt>[ode_h, q_indices, augPhases] = infer_fluid_ps_rt_likelihood(sn, taggedClass)</dt><dd><p>Build augmented model and return ODE handle + indexing info.</p>
+</dd>
+<dt>[~, ~, ~, LIKE] = infer_fluid_ps_rt_likelihood(sn, taggedClass, y0_levels, Rsampled)</dt><dd><p>Build augmented model, solve ODE, and return likelihood.</p>
+</dd>
+</dl>
+</dd>
+<dt>Inputs:</dt><dd><p>sn           - NetworkStruct (from model.getStruct())
+taggedClass  - class index of the tagged job
+y0_levels    - M x K matrix of fluid levels per station per class (optional)
+Rsampled     - observed response time (optional)</p>
+</dd>
+</dl>
+<p>The augmented model adds class K+1 (tagged) with the same service rates
+as taggedClass. At the reference (queue) station, the tagged class absorbs
+by switching to taggedClass and routing to the delay station. The likelihood
+is extracted from the ODE derivative at the terminal state.</p>
+<p>Reference: Casale, G. et al., “Fluid Analysis of Queueing in
+Processor Sharing Systems”</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn">
+<span class="sig-name descname"><span class="pre">infer_lqn</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">model</span></em>, <em class="sig-param"><span class="pre">paramSpec</span></em>, <em class="sig-param"><span class="pre">obsSpec</span></em>, <em class="sig-param"><span class="pre">Z</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN Identify hidden LQN parameters from measured performance data.</p>
+<blockquote>
+<div><p>[MODEL, INFO] = INFER_LQN(MODEL, PARAMSPEC, OBSSPEC, Z, OPTIONS) estimates
+the LQN parameters named in PARAMSPEC (activity host demands and/or task
+think times) of the LayeredNetwork MODEL from the sequence of performance
+measurements Z, using an Extended Kalman Filter over the observation model
+defined by OBSSPEC. It implements Zheng, Yang, Woodside, Litoiu, Iszlai,
+“Tracking Time-Varying Parameters in Software Systems with Extended Kalman
+Filters”, CASCON 2005. A single measurement column with OPTIONS.QFac = 0
+reduces to one-shot least-squares calibration.</p>
+<dl>
+<dt>Inputs:</dt><dd><p>PARAMSPEC : struct array of parameters to estimate; see INFER_LQN_SETPARAMS.
+OBSSPEC   : struct array of observed metrics; see INFER_LQN_GETOBS.
+Z         : (no x nsteps) measurements, no == numel(OBSSPEC).
+OPTIONS   : struct with optional fields (defaults in parentheses):</p>
+<blockquote>
+<div><p>solver        (&#64;SolverLN)  observation-model solver constructor
+solveropts    ([])         options struct passed to the solver
+QFac          (0.1)        drift-noise factor, Q_ii=(QFac*a0_i*cvA)^2
+RFac          (0.2)        meas.-noise factor, R_ii=((RFac*zbar_i)/1.96)^2/gammaT
+cvA           (1)          parameter drift coefficient of variation
+gammaT        ([])         T/Tstar ratio for R (else from T and Tstar, else 1)
+T, Tstar      ([])         measurement interval and system constant
+Q, R          ([])         explicit covariances (override the above)
+P0            ([])         initial covariance (default diag((0.5*a0)^2))
+a0            ([])         initial estimate (default: current model values)
+aTrue         ([])         ground truth, enables the Ea RMS metric
+fdStep (1e-3), fdFloor (1e-6), clampPositive (true), verbose (false)</p>
+</div></blockquote>
+</dd>
+<dt>Outputs:</dt><dd><p>MODEL : the LayeredNetwork with the final parameter estimate applied.
+INFO  : EKF result struct (see INFER_LQN_EKF) augmented with ahat, a0,</p>
+<blockquote>
+<div><p>Q, R, P0.</p>
+</div></blockquote>
+</dd>
+</dl>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_lqn_ekf">
+<span class="sig-name descname"><span class="pre">infer_lqn_ekf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">hfun</span></em>, <em class="sig-param"><span class="pre">a0</span></em>, <em class="sig-param"><span class="pre">P0</span></em>, <em class="sig-param"><span class="pre">Z</span></em>, <em class="sig-param"><span class="pre">Q</span></em>, <em class="sig-param"><span class="pre">R</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_lqn_ekf" title="Link to this definition"></a></dt>
+<dd><p>INFER_LQN_EKF Extended Kalman Filter for LQN parameter identification.</p>
+<blockquote>
+<div><p>[AHAT, INFO] = INFER_LQN_EKF(HFUN, A0, P0, Z, Q, R, OPTIONS) tracks a
+hidden parameter vector across the measurement sequence Z using an Extended
+Kalman Filter, following Zheng, Yang, Woodside, Litoiu, Iszlai, “Tracking
+Time-Varying Parameters in Software Systems with Extended Kalman Filters”,
+CASCON 2005 (equations 1-9). The parameter is modelled as a zero-mean
+random walk a_k = a_{k-1} + w and the measurement as z_k = h(a_k) + v,
+where h is the (nonlinear) LQN performance model supplied as HFUN.</p>
+<dl>
+<dt>Inputs:</dt><dd><dl class="simple">
+<dt>HFUN<span class="classifier">handle mapping a parameter vector to a predicted observation</span></dt><dd><p>vector z = h(a) (evaluates the LQN model).</p>
+</dd>
+</dl>
+<p>A0      : (np x 1) initial parameter estimate.
+P0      : (np x np) initial estimation-error covariance.
+Z       : (no x nsteps) measurement matrix, one column per step.
+Q       : (np x np) parameter-drift (process-noise) covariance.
+R       : (no x no) measurement-error covariance.
+OPTIONS : struct with optional fields:</p>
+<blockquote>
+<div><p>fdStep (1e-3), fdFloor (1e-6)  - finite-difference steps
+clampPositive (true)           - clamp estimates to &gt; fdFloor
+aTrue ([])                      - ground truth for Ea metric
+verbose (false)</p>
+</div></blockquote>
+</dd>
+<dt>Outputs:</dt><dd><p>AHAT : (np x nsteps) parameter estimate trajectory.
+INFO : struct with fields P (final covariance), Phist (per-step</p>
+<blockquote>
+<div><p>covariances), e (no x nsteps prediction errors), zpred (predicted
+measurements), Er (prediction RMS), Ea (parameter tracking RMS vs
+aTrue when supplied, else []).</p>
+</div></blockquote>
+</dd>
+</dl>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="infer_compute_ql_at_arrival">
+<span class="sig-name descname"><span class="pre">infer_compute_ql_at_arrival</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">at</span></em>, <em class="sig-param"><span class="pre">at_jobid</span></em>, <em class="sig-param"><span class="pre">rt</span></em>, <em class="sig-param"><span class="pre">rt_jobid</span></em>, <em class="sig-param"><span class="pre">class</span></em>, <em class="sig-param"><span class="pre">R</span></em><span class="sig-paren">)</span><a class="headerlink" href="#infer_compute_ql_at_arrival" title="Link to this definition"></a></dt>
+<dd><p>INFER_COMPUTE_QL_AT_ARRIVAL Compute per-class queue lengths at arrival.</p>
+<p>Reconstructs the queue state seen by each arriving job using arrival
+and departure times. Arrival times and response times are matched by
+job ID, so they need not be in the same order or come from the same
+data source.</p>
+<p>At ties, departures are processed before arrivals.</p>
+<dl>
+<dt>Inputs:</dt><dd><p>at        - arrival times (column vector, n x 1)
+at_jobid  - job IDs for arrival times (column vector, n x 1)
+rt        - response times (column vector, m x 1, m &gt;= n)
+rt_jobid  - job IDs for response times (column vector, m x 1)
+class     - class of each arrival sample (column vector, n x 1,</p>
+<blockquote>
+<div><p>ordered consistently with at and at_jobid)</p>
+</div></blockquote>
+<p>R         - number of classes</p>
+</dd>
+</dl>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><dl class="simple">
+<dt>ql        - n x R matrix of per-class queue lengths at each arrival,</dt><dd><p>rows ordered consistently with the input at/at_jobid</p>
+</dd>
+</dl>
+</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.
+This code is released under the 3-Clause BSD License.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.fj.html" class="btn btn-neutral float-left" title="api.fj" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.lossn.html" class="btn btn-neutral float-right" title="api.lossn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

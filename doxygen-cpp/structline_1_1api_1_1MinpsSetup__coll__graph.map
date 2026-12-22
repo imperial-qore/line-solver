@@ -1,0 +1,16 @@
+<map id="line::api::MinpsSetup" name="line::api::MinpsSetup">
+<area shape="rect" id="Node000001" title="The prepared sample set, plus what the preparation had to decide." alt="" coords="1225,70,1384,95"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="968,63,1113,103"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1127,80,1225,80,1225,85,1127,85"/>
+<area shape="rect" id="Node000003" href="$structline_1_1api_1_1MlpsSample.html" title="One observation: a response time, the tagged class, and the arrival state." alt="" coords="688,45,851,70"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="864,63,968,73,967,79,864,69"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="288,42,453,67"/>
+<area shape="poly" id="edge6_Node000001_Node000004" title=" " alt="" coords="425,36,477,25,529,21,570,21,664,25,934,25,1052,32,1202,52,1265,67,1263,72,1201,57,1051,37,934,30,664,31,570,26,530,26,478,31,426,41"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="467,53,688,54,688,59,467,58"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,95,135,121"/>
+<area shape="poly" id="edge5_Node000002_Node000005" title=" " alt="" coords="149,103,968,82,968,87,149,109"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="142,90,158,87,287,65,288,70,159,92,143,95"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="477,146,664,171"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="105,125,131,137,159,147,242,161,327,167,407,168,477,165,477,170,407,173,326,173,241,166,158,152,129,142,103,130"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="678,158,805,156,944,147,1111,121,1249,93,1250,98,1112,127,944,152,806,161,678,163"/>
+</map>

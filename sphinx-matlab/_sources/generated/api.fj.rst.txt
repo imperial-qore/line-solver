@@ -1,0 +1,7 @@
+api.fj
+======
+
+.. mat:automodule:: api.fj
+   :members:
+   :undoc-members:
+   :show-inheritance:

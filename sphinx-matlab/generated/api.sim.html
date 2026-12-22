@@ -1,0 +1,1047 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.sim &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.sn" href="api.sn.html" />
+    <link rel="prev" title="api.retrieval" href="api.retrieval.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.sim</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.sim.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.retrieval.html" class="btn btn-neutral float-left" title="api.retrieval" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sn.html" class="btn btn-neutral float-right" title="api.sn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-sim">
+<h1>api.sim<a class="headerlink" href="#api-sim" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.sim">
+<dt class="sig sig-object mat" id="sim_prio_tailquantile">
+<span class="sig-name descname"><span class="pre">sim_prio_tailquantile</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_prio_tailquantile" title="Link to this definition"></a></dt>
+<dd><p>SIM_PRIO_TAILQUANTILE Tail quantile of the sojourn time in a non-preemptive priority M/M/1.</p>
+<p>RES = SIM_PRIO_TAILQUANTILE(LAMBDA, MU, P) estimates, for every class k, the
+P-quantile Q_k(P) of the steady-state response (sojourn) time of a single
+server with K classes, Poisson arrivals of rate LAMBDA(k), exponential service
+of rate MU(k) and NON-PREEMPTIVE priority, class 1 highest, FCFS within a
+class. P is meant to be close to 1 (0.999, 1-1e-5, 1-1e-10), where a plain
+simulation sees almost no sample in the tail.</p>
+<dl class="simple">
+<dt>The method is Algorithm 1 of Guang et al. (WSC 2022):</dt><dd><ol class="arabic simple">
+<li><p>m2 regenerative cycles under the original law give E[alpha_k], the mean
+number of class-k jobs per cycle (renewal-reward denominator).</p></li>
+<li><p>The adaptive cross-entropy method learns exponential importance rates
+(lambda~, mu~), raising a level gamma_t (the (1-rho) sample quantile of
+the per-cycle maximum class-k response time) until it reaches gammaMax.</p></li>
+<li><p>m1 cycles are sampled under a SWITCHING change of measure: the
+importance rates apply until tau_k, the arrival of the first class-k job
+whose lower bound R’ (its own service, the queued work of classes &lt;= k
+and the residual service in progress) exceeds gammaMax, and the original
+law applies from then on. Each class-k job carries the likelihood ratio
+L(E) at its enter-service epoch E.</p></li>
+<li><p>Q^ = R~_(n_p), n_p = min{n : sum_{i&gt;=n} L_(i) &lt;= (1-p) (m1/m2) sum alpha_k},
+over the class-k response times sorted ascending (eq. 8).</p></li>
+</ol>
+</dd>
+</dl>
+<p>The interval is the batching interval of Section 4: the cycles are split into
+r batches, eq. (8) is re-evaluated on each, and
+CI = Q^ -/+ t sigma^_m/sqrt(r), sigma^_m^2 = sum (Q^_b - Q^)^2/(r-1),
+with t the Student-t quantile with r-1 degrees of freedom. Section 4 prints
+the normal 1.96, which is the r -&gt; infinity limit only: with r fixed and the
+batches growing, Theorem 1 makes the r batch quantiles asymptotically iid
+normal, so the studentized pivot is t_{r-1} (the batching method of Hsieh and
+Glynn 2002 the paper cites). At the default r = 10 the normal multiplier
+covers only P(<a href="#id1"><span class="problematic" id="id2">|t_9|</span></a> &lt; 1.96) = 92%, which is what 10000 seeds measured for
+both classes of the (0.1, 0.2, 1, 1) queue; t_9 restores 95%.</p>
+<p>Without ‘gammaMax’ the CE loop stops by the heuristic of Remark 1: it ends at
+the first level gamma_t whose estimated tail probability is significantly
+below 1-p (upper normal bound at the requested confidence), i.e. the first
+level that is plausibly above Q_k(p). Two choices make this default efficient
+without a known gammaMax: (a) during CE the cycles stay under the importance
+rates for their whole length while those rates are stable (sum lambda~/mu~ &lt;
+0.95), so the CE statistics see the full excursion, and switch back at the
+previous level otherwise; (b) once Remark 1 stops the loop, the switching level
+of step 3 is the eq. (8) estimate of Q_k(p) from the last CE batch (a pilot
+quantile) rather than the last CE level, which Remark 1 places above Q_k(p).
+gammaMax only affects EFFICIENCY: the
+estimator is unbiased under any switching level, so a CE loop that hits
+‘maxIter’ warns and proceeds with its last level and rates.</p>
+<dl>
+<dt>Options (name/value):</dt><dd><p>‘cycles’     m1 = m2, regenerative cycles (default 10000)
+‘m1’, ‘m2’   importance-sampled and plain cycles separately (override ‘cycles’)
+‘ceSamples’  N, cycles per cross-entropy iteration (default 10000)
+‘rho’        CE elite fraction (default 0.1)
+‘maxIter’    CE iteration cap (default 50)
+‘gammaMax’   known upper bound of Q_k(p), scalar or one per class (default</p>
+<blockquote>
+<div><p>[], use the Remark 1 test)</p>
+</div></blockquote>
+<dl class="simple">
+<dt>‘importance’ ‘ce’ (default) or ‘none’ (plain regenerative estimator, the</dt><dd><p>paper’s Naive benchmark)</p>
+</dd>
+<dt>‘isRates’    [lambda~, mu~] (1 x 2K, or one row per class) to skip CE;</dt><dd><p>requires ‘gammaMax’ (e.g. the LDP rates of Setayeshgar 2012)</p>
+</dd>
+</dl>
+<p>‘classes’    target classes (default 1:K)
+‘batches’    r, batches for the interval (default 10)
+‘confidence’ interval level (default 0.95)
+‘seed’       nonnegative integer below 2^31 (default 23000)</p>
+</dd>
+<dt>RES is a struct array, one element per target class, with fields</dt><dd><p>class, p, quantile, ciLower, ciUpper, halfWidth, tailProb (estimated
+P(R &gt; quantile)), batchQuantiles, lambdaIS, muIS, gammaMax, ceIterations,
+ceLevels, numSamples (class-k jobs in the m1 cycles), meanAlpha
+(E[alpha_k] estimate), m1, m2, importance.</p>
+</dd>
+</dl>
+<p>RANDOM NUMBERS. All draws come from one MRG32k3a stream (L’Ecuyer 1999) in
+L’Ecuyer’s double-precision form, seeded from SEED by a fixed affine map and
+consumed in a fixed order (plain cycles, then CE and IS per class). The JAR,
+Python and C++ ports implement the same stream and the same order, so they
+return the same estimates for the same seed up to the last-ulp differences
+of the platform’s log().</p>
+<p class="rubric">Example</p>
+<p>r = sim_prio_tailquantile([0.1 0.2], [1 1], 0.999);   % Q ~ 8.524, 11.541</p>
+<p>Reference: J. Guang, G. Hong, X. Chen, X. Peng, L. Chen, B. Bai, G. Zhang,
+“Tail quantile estimation for non-preemptive priority queues”, Proc. Winter
+Simulation Conference 2022, 85-96.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_FIRQUEST</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_fd_emcfd_pilot_deltas">
+<span class="sig-name descname"><span class="pre">sim_fd_emcfd_pilot_deltas</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n1</span></em>, <em class="sig-param"><span class="pre">pilotScale</span></em>, <em class="sig-param"><span class="pre">maxStep</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_fd_emcfd_pilot_deltas" title="Link to this definition"></a></dt>
+<dd><p>SIM_FD_EMCFD_PILOT_DELTAS E-stage perturbation sizes of SIM_FD_EMCFD.</p>
+<dl class="simple">
+<dt>D = SIM_FD_EMCFD_PILOT_DELTAS(N1, S) returns the N1 x 1 pilot steps</dt><dd><p>d_i = S * N1^(-1/10) * Phi^{-1}(1/2 + (i - 1/2)/(2 N1)),  i = 1..N1.</p>
+</dd>
+</dl>
+<p>D = SIM_FD_EMCFD_PILOT_DELTAS(N1, S, B) also clips every step to B.</p>
+<p>Li and Lam (2020) draw the pilot perturbations i.i.d. as alpha_i N1^(-1/10)
+with alpha_i normal. Only the even moments of that law enter the estimators
+(the central difference is odd in d), so the draw is replaced by stratified
+half-normal quantiles: the same moments, no random-number stream to keep in
+step across the four codebases, and a bitwise reproducible estimate.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_FD_EMCFD</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_fd_emcfd">
+<span class="sig-name descname"><span class="pre">sim_fd_emcfd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">fhat</span></em>, <em class="sig-param"><span class="pre">x0</span></em>, <em class="sig-param"><span class="pre">n</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_fd_emcfd" title="Link to this definition"></a></dt>
+<dd><p>SIM_FD_EMCFD Gradient of a noisy function by central differences with a tuned step.</p>
+<p>[GRAD, INFO] = SIM_FD_EMCFD(FHAT, X0, N) estimates f’(X0) from N
+differencing pairs (2N calls) of the noisy evaluator FHAT, with the
+perturbation size chosen by the Estimation-Minimization Central
+Finite-Difference (EM-CFD) scheme of Li and Lam (2020).</p>
+<p>FHAT(X, K) returns a noisy, unbiased estimate of f(X): a scalar, or a vector
+of M components that are differentiated together. K in 1..N is the
+replication index, which a simulation caller maps to a seed. Both
+evaluations of pair K receive the same K, so a caller may pair them with
+common random numbers; distinct pairs must be independent.</p>
+<p>THE STEP IS NOT GUESSED, IT IS ESTIMATED. The MSE of the central difference
+averaged over n2 pairs at step d is</p>
+<blockquote>
+<div><p>B^2 d^4 + sigma^2 / (2 n2 d^2),   B = f’’’(x0)/6,  sigma^2 = Var fhat(x0),</p>
+</div></blockquote>
+<p>minimized at d* = (sigma^2 / (4 n2 B^2))^(1/6). Both constants are unknown,
+so the scheme runs in two stages:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>E-stage  n1 = max(3, floor(lambda*N)) pairs at varied pilot steps d_i</dt><dd><p>(see SIM_FD_EMCFD_PILOT_DELTAS). The differences are regressed on
+2d and 2d^3 (Li and Lam, eq. (2)) to estimate B, and sigma^2 is
+estimated from the regression residuals. (Eq. (3) takes the raw
+sample variance of the differences, which at a finite pilot step
+also counts the 2 d f’ signal spread; the residual form removes it
+and agrees with eq. (3) asymptotically.)</p>
+</dd>
+<dt>M-stage  the remaining n2 = N - n1 pairs at d*, whose average quotient is</dt><dd><p>returned. Li and Lam show the result attains the optimal
+first-order MSE 3 (B^2 sigma^4 / (16 n^2))^(1/3) as lambda -&gt; 0.</p>
+</dd>
+</dl>
+</div></blockquote>
+<dl class="simple">
+<dt>For a vector output one step serves all components:</dt><dd><p>d*^6 = sum_j w_j sigma_j^2 / (4 n2 sum_j w_j B_j^2),</p>
+</dd>
+</dl>
+<p>the minimizer of the weighted sum of the component MSEs. The default weights
+are 1/fbar_j^2 (relative error, fbar_j the pilot mean of component j), with
+zero weight where fbar_j vanishes.</p>
+<dl class="simple">
+<dt>[…] = SIM_FD_EMCFD(…, ‘lambda’, L, ‘pilotScale’, S, ‘minStep’, A,</dt><dd><p>‘maxStep’, B, ‘weights’, W) sets
+L  E-stage allocation ratio in (0,1), default 0.2
+S  standard deviation of the pilot step law in units of x, default 0.1
+A, B  bounds on every step used, default 0 and Inf
+W  per-component weights of the step criterion, default as above</p>
+</dd>
+</dl>
+<p>INFO carries delta (M-stage step), B, sigma2 (E-stage estimates, 1 x M),
+pilotGrad (E-stage regression slope), pilotDeltas, weights, stderr (standard
+error of GRAD), n1, n2 and nevals.</p>
+<p class="rubric">Example</p>
+<p>f = &#64;(x, k) sin(x) + 0.01*randn;              % noisy oracle
+[g, info] = sim_fd_emcfd(f, 0, 200);          % g ~ 1, info.delta tuned</p>
+<p>Reference: H. Li, H. Lam, “Optimally Tuning Finite-Difference Estimators”,
+Proceedings of the 2020 Winter Simulation Conference, 457-468, 2020.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_FD_EMCFD_PILOT_DELTAS</span></code>, <code class="docutils literal notranslate"><span class="pre">NetworkSolver/getSensitivityTable</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_tinv">
+<span class="sig-name descname"><span class="pre">sim_tinv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">nu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_tinv" title="Link to this definition"></a></dt>
+<dd><p>OA_TINV Quantile function of Student’s t distribution.</p>
+<p>T = OA_TINV(P, NU) returns the P-quantile of the t distribution with NU
+degrees of freedom. P is a scalar or array, NU a positive scalar.</p>
+<p>Implemented on the incomplete beta inverse, which is in base MATLAB, so the
+output-analysis routines in this folder do not pull in the Statistics and
+Machine Learning Toolbox. The identity used is</p>
+<blockquote>
+<div><p>P(<a href="#id3"><span class="problematic" id="id4">|T|</span></a> &gt; t) = betainc(nu/(nu+t^2), nu/2, 1/2),</p>
+</div></blockquote>
+<dl class="simple">
+<dt>inverted for the two-sided tail 2(1-P) and mapped back with</dt><dd><p>t = sqrt(nu (1-z)/z),   z = betaincinv(2(1-P), nu/2, 1/2).</p>
+</dd>
+</dl>
+<p>Agreement with the toolbox TINV is to within 1e-10 over the range used here.</p>
+<p class="rubric">Examples</p>
+<p>sim_tinv(0.975, 10)   % 2.2281
+sim_tinv(0.975, 29)   % 2.0452</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_NORMCDF</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_NORMINV</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_vonneumann">
+<span class="sig-name descname"><span class="pre">sim_vonneumann</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">alpha</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_vonneumann" title="Link to this definition"></a></dt>
+<dd><p>OA_VONNEUMANN Von Neumann ratio test for randomness of a sequence.</p>
+<p>RESULT = OA_VONNEUMANN(X) applies the two-sided randomness test of von
+Neumann (1941) to the sequence X, at the default significance level 0.05.</p>
+<p>RESULT = OA_VONNEUMANN(X, ALPHA) uses significance level ALPHA.</p>
+<p>The statistic is the ratio of the mean square successive difference to the
+variance,</p>
+<blockquote>
+<div><p>ratio = sum_{i=1}^{b-1} (x_{i+1}-x_i)^2 / sum_{i=1}^{b} (x_i - xbar)^2,</p>
+</div></blockquote>
+<p>with b = numel(X). Under the null hypothesis that X is i.i.d. normal the
+ratio has mean 2 and variance 4(b-2)/((b-1)(b+1)), and (ratio-2)/sd is
+asymptotically standard normal, so the two-sided p-value is
+2(1 - Phi(<a href="#id5"><span class="problematic" id="id6">|z|</span></a>)). Serial correlation of either sign moves the ratio away
+from 2: positive correlation shrinks the successive differences and pushes
+the ratio below 2, negative correlation pushes it above.</p>
+<p>The null mean and variance above were confirmed by Monte Carlo over
+b = 10, 16, 24, 32, 50 to within 0.3%.</p>
+<dl class="simple">
+<dt>Returns a struct with fields:</dt><dd><p>ratio    - The von Neumann ratio
+zscore   - Standardized statistic (ratio-2)/sd
+pvalue   - Two-sided p-value
+reject   - true when pvalue &lt; ALPHA, i.e. randomness is rejected
+nobs     - Number of observations b
+analyzer - Identifier string</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<p>sim_vonneumann(randn(1,50)).reject      % false, i.i.d. input
+sim_vonneumann(cumsum(randn(1,50))).reject  % true, random walk</p>
+<p>Reference: J. von Neumann, “Distribution of the Ratio of the Mean Square
+Successive Difference to the Variance”, Ann. Math. Statist. 12(4), 1941;
+L. C. Young, “Randomness in Ordered Sequences”, Ann. Math. Statist. 12, 1941.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_SHAPIROWILK</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_shapirowilk">
+<span class="sig-name descname"><span class="pre">sim_shapirowilk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">x</span></em>, <em class="sig-param"><span class="pre">alpha</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_shapirowilk" title="Link to this definition"></a></dt>
+<dd><p>OA_SHAPIROWILK Shapiro-Wilk test for univariate normality.</p>
+<p>RESULT = OA_SHAPIROWILK(X) tests the null hypothesis that X is a sample from
+a normal distribution, at the default significance level 0.05.</p>
+<p>RESULT = OA_SHAPIROWILK(X, ALPHA) uses significance level ALPHA.</p>
+<p>This is Royston’s AS R94 algorithm, valid for 3 &lt;= numel(X) &lt;= 5000. The
+statistic is</p>
+<blockquote>
+<div><p>W = (sum_i a_i x_(i))^2 / sum_i (x_i - xbar)^2,</p>
+</div></blockquote>
+<p>where x_(i) are the order statistics and a is the antisymmetric weight
+vector obtained by correcting the normalized expected normal order
+statistics m_i = Phi^{-1}((i-3/8)/(n+1/4)) in their two extreme components.
+Small W means departure from normality, so the test is one-sided in W and
+the p-value is an upper normal tail after Royston’s normalizing transform,
+which has three branches: n = 3 exact, 4 &lt;= n &lt;= 11, and n &gt;= 12.</p>
+<dl class="simple">
+<dt>Returns a struct with fields:</dt><dd><p>W        - The Shapiro-Wilk statistic
+pvalue   - p-value, small means normality is rejected
+zscore   - Normalized statistic, NaN when n = 3
+reject   - true when pvalue &lt; ALPHA
+nobs     - Number of observations n
+analyzer - Identifier string</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<p>sim_shapirowilk(randn(1,50)).reject          % false, normal input
+sim_shapirowilk(exprnd(1,1,50)).reject       % true, skewed input</p>
+<p>Reference: J. P. Royston, “Approximating the Shapiro-Wilk W-test for
+Non-normality”, Statistics and Computing 2, 1992; J. P. Royston, “Remark
+AS R94”, Applied Statistics 44(4), 1995. W and the p-value agree with
+scipy.stats.shapiro to 5e-10 and 1.5e-7 respectively over n up to 2000.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_VONNEUMANN</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_runlength_plan">
+<span class="sig-name descname"><span class="pre">sim_runlength_plan</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">means</span></em>, <em class="sig-param"><span class="pre">ciHalfWidth</span></em>, <em class="sig-param"><span class="pre">samplesUsed</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_runlength_plan" title="Link to this definition"></a></dt>
+<dd><p>PLAN = SIM_RUNLENGTH_PLAN(MEANS, CIHALFWIDTH, SAMPLESUSED)</p>
+<p>How long a simulation run should have been, from the one it already did.</p>
+<p>A batch-means half-width H at confidence 1-alpha over a run of N samples pins
+the ASYMPTOTIC variance of the estimator,</p>
+<blockquote>
+<div><p>sigma^2 = (H/z)^2 N,   z = Phi^-1((1+confidence)/2),</p>
+</div></blockquote>
+<p>and that is the quantity a run length is planned from – NOT the stationary
+variance, which on M/M/1 differs from it by a factor blowing up like
+(1-rho)^-2. SIM_RUNLENGTH then turns it into the sample count that reaches a
+requested RELATIVE precision.</p>
+<p>MEANS and CIHALFWIDTH are matrices of the same shape, one entry per
+(station, class); an entry with a non-positive mean or half-width is left NaN,
+since there is nothing to plan from there.</p>
+<p>Options: ‘relprecision’ (default 0.05), ‘confidence’ (default 0.95, and it
+must be the level the half-widths were computed at).</p>
+<p>Returns a struct with fields relprecision, confidence, samplesUsed,
+asymptoticVariance and requiredSamples.</p>
+<p>Reference: W. Whitt (1989). Planning queueing simulations. Management Science
+35(11), 1341-1366.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_RUNLENGTH</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_CTMC</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_MM1</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_runlength">
+<span class="sig-name descname"><span class="pre">sim_runlength</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">mean_</span></em>, <em class="sig-param"><span class="pre">asymVar</span></em>, <em class="sig-param"><span class="pre">varargin</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_runlength" title="Link to this definition"></a></dt>
+<dd><p>SIM_RUNLENGTH Run length for a steady-state estimate of a given precision.</p>
+<p>RESULT = SIM_RUNLENGTH(MEAN, ASYMVAR) returns the simulated time needed to
+estimate a steady-state mean to within 5% at 95% confidence, given the
+ASYMPTOTIC VARIANCE of the estimator.</p>
+<p>A time average over [0,t] has standard error sqrt(sigma^2/t), so a two-sided
+interval of half-width z sqrt(sigma^2/t) reaches relative precision eps when</p>
+<blockquote>
+<div><p>t* = (z/eps)^2 sigma^2 / mean^2.</p>
+</div></blockquote>
+<p>THE POINT OF THE FORMULA is that everything expensive sits in sigma^2/mean^2,
+the squared coefficient of variation of the TIME AVERAGE rather than of the
+process. Halving the tolerance quadruples the run.</p>
+<p>Options: ‘relPrecision’ (default 0.05), ‘confidence’ (default 0.95),
+‘runLength’ (an actual run length, to report the precision it buys).</p>
+<p>Returns a struct with fields requiredRunLength, z and, when runLength is
+given, halfWidth and achievedRelPrecision.</p>
+<p>Reference: W. Whitt (1989). Planning queueing simulations. Management Science
+35(11), 1341-1366.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_MM1</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_CTMC</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_quest_options">
+<span class="sig-name descname"><span class="pre">sim_quest_options</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_quest_options" title="Link to this definition"></a></dt>
+<dd><p>OA_QUEST_OPTIONS Validate and complete the option struct of the QUEST procedures.</p>
+<p>OPT = OA_QUEST_OPTIONS(OPTIONS) fills the fields OA_FQUEST and OA_FIRQUEST
+recognize with the published FQUEST defaults and rejects unknown or
+inadmissible ones. See OA_FQUEST for what each field controls.</p>
+<p>The defaults b0 = 50, m0 = 500, s = [32 24 16 10], beta = 0.30, eta = 0.2 and
+theta = 2.3 are the ones the article reports after its own experimentation:
+b0 = 50 gives the warmup randomness test enough power, 32 batches suffice to
+estimate the variance parameter while fewer than 10 make the interval
+unreliable, and the decaying warmup significance keeps the batch size from
+growing so far that truncation eats a short sample. With these values the
+fourth warmup iteration runs at beta*exp(-0.2*3^2.3) = 0.025.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_sts_quantile_areas">
+<span class="sig-name descname"><span class="pre">sim_sts_quantile_areas</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">m</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">weight</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_sts_quantile_areas" title="Link to this definition"></a></dt>
+<dd><p>OA_STS_QUANTILE_AREAS Standardized time series areas of the batched quantile process.</p>
+<p>STATS = OA_STS_QUANTILE_AREAS(Y, B, M, P) splits the B*M observations in Y
+into B nonoverlapping batches of size M and returns the signed standardized
+time series (STS) areas of the quantile-estimation process, the batched
+quantile estimators, and the three variance-parameter estimators that
+OA_FQUEST and OA_FIRQUEST build confidence intervals from.</p>
+<p>STATS = OA_STS_QUANTILE_AREAS(Y, B, M, P, WEIGHT) uses the constant STS
+weight function WEIGHT instead of the default sqrt(12). The requirement on a
+weight function w is that int_0^1 w(t)B(t)dt be standard normal for a
+standard Brownian bridge B; for a constant w = c that variance is c^2/12, so
+c = sqrt(12) is the normalizing choice.</p>
+<p>With yhat_p(j,m) the empirical P-quantile of batch J and yhat_p(j,k) the
+empirical P-quantile of its first K observations, the STS process of batch J
+is</p>
+<blockquote>
+<div><p>T_{j,m}(k/m) = (k/sqrt(m)) (yhat_p(j,m) - yhat_p(j,k)),</p>
+</div></blockquote>
+<dl class="simple">
+<dt>its signed area is</dt><dd><p>A_p(w;j,m) = m^{-1} sum_{k=1}^{m} w(k/m) T_{j,m}(k/m),</p>
+</dd>
+</dl>
+<p>and the three variance-parameter estimators of
+sigma_p^2 = lim n Var(ytilde_p(n)) are</p>
+<blockquote>
+<div><p>A_p(w;b,m) = b^{-1} sum_j A_p(w;j,m)^2                    (STS area)
+N_p(b,m)   = (b-1)^{-1} m sum_j (yhat_p(j,m)-ytilde_p(n))^2  (NBQ)
+V_p(w;b,m) = [b A_p(w;b,m) + (b-1) N_p(b,m)] / (2b-1)      (combined)</p>
+</div></blockquote>
+<p>where ytilde_p(n) is the full-sample empirical P-quantile over all n = B*M
+observations. The first two have limiting chi-square laws on B and B-1
+degrees of freedom and are asymptotically independent, so the combined
+estimator carries 2B-1 degrees of freedom and is about sqrt(2) less variable
+than either component.</p>
+<p>The prefix quantiles yhat_p(j,k) are exact order statistics, obtained from a
+Fenwick tree over the within-batch ranks that is advanced across all B
+batches simultaneously, so the cost is O(B*M log M) with the M loop carrying
+only vectorized statements.</p>
+<dl class="simple">
+<dt>Returns a struct with fields:</dt><dd><p>areas    - B x 1 signed STS areas A_p(w;j,m)
+bqe      - B x 1 batched quantile estimators yhat_p(j,m)
+quantile - Full-sample empirical P-quantile ytilde_p(n), n = B*M
+Ap       - Batched STS area estimator A_p(w;b,m)
+Np       - NBQ variance-parameter estimator N_p(b,m)
+Vp       - Combined variance-parameter estimator V_p(w;b,m)
+b        - Batch count
+m        - Batch size
+n        - Number of observations used, B*M
+analyzer - Identifier string</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<p>s = sim_sts_quantile_areas(exprnd(1, 32000, 1), 32, 1000, 0.9);
+s.Vp    % estimates p(1-p)/f(y_p)^2 = 9 for i.i.d. Exp(1) at p = 0.9</p>
+<p>Reference: C. Alexopoulos, D. Goldsman, A. Lolos, K. D. Dingec, J. R. Wilson,
+“Steady-State Quantile Estimation Using Standardized Time Series”, 2020/2023;
+A. Lolos et al., Proc. Winter Simulation Conference, 2023, theorems 1-3.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_norminv">
+<span class="sig-name descname"><span class="pre">sim_norminv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">p</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_norminv" title="Link to this definition"></a></dt>
+<dd><p>OA_NORMINV Standard normal quantile function.</p>
+<p>Z = OA_NORMINV(P) returns Phi^{-1}(P) elementwise for P in (0,1).
+Implemented on ERFINV, which is in base MATLAB, so the output-analysis
+routines in this folder do not pull in the Statistics and Machine Learning
+Toolbox. P = 0 gives -Inf and P = 1 gives +Inf.</p>
+<p class="rubric">Examples</p>
+<p>sim_norminv(0.975)   % 1.9600
+sim_norminv(0.5)     % 0</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_NORMCDF</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_TINV</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_normcdf">
+<span class="sig-name descname"><span class="pre">sim_normcdf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">z</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_normcdf" title="Link to this definition"></a></dt>
+<dd><p>OA_NORMCDF Standard normal cumulative distribution function.</p>
+<p>P = OA_NORMCDF(Z) returns Phi(Z) elementwise. Implemented on ERFC, which is
+in base MATLAB, so the output-analysis routines in this folder do not pull in
+the Statistics and Machine Learning Toolbox.</p>
+<p class="rubric">Examples</p>
+<p>sim_normcdf(0)       % 0.5
+sim_normcdf(1.96)    % 0.9750</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_NORMINV</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_TINV</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_fquest">
+<span class="sig-name descname"><span class="pre">sim_fquest</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_fquest" title="Link to this definition"></a></dt>
+<dd><p>OA_FQUEST Fixed-sample-size confidence interval for a steady-state quantile.</p>
+<p>RESULT = OA_FQUEST(Y, P) returns a point estimate and a 95% confidence
+interval for the P-quantile of the steady-state marginal distribution of the
+simulation output process whose single sample path is Y. Y has arbitrary
+fixed length; no sequential control of the run length is needed.</p>
+<p>RESULT = OA_FQUEST(Y, P, ALPHA) uses nominal coverage 1-ALPHA.</p>
+<p>RESULT = OA_FQUEST(Y, P, ALPHA, OPTIONS) overrides the procedure constants.
+OPTIONS is a struct whose recognized fields are</p>
+<blockquote>
+<div><p>b0       - initial batch count for the warmup stage (default 50)
+m0       - initial batch size for the warmup stage (default 500)
+s        - descending batch counts for the test stages (default [32 24 16 10])
+beta     - significance level of the stage tests (default 0.30)
+eta      - decay coefficient of the warmup significance (default 0.2)
+theta    - decay exponent of the warmup significance (default 2.3)
+weight   - constant STS weight function (default sqrt(12))
+force    - deliver a heuristic interval when a test fails (default true)</p>
+</div></blockquote>
+<p>The procedure is FQUEST. It has four blocks:</p>
+<blockquote>
+<div><p>Warmup. Starting from B = b0 and M = m0 it computes the B signed STS areas
+of the batched quantile process and tests them for randomness with von
+Neumann’s ratio at the decaying significance beta*exp(-eta*(l-1)^theta) on
+iteration l, growing M by sqrt(2) whenever the test rejects. Passing the
+test means the areas are approximately independent, so any initialization
+bias is confined to the first batch.</p>
+<p>Truncation. The first batch is deleted, which is the entire warmup
+treatment; there is no separate transient detector.</p>
+<p>Batch-count selection. With B stepping down through s and M = floor(N*/B),
+four tests must pass in order: von Neumann and Shapiro-Wilk on the signed
+areas, then von Neumann and Shapiro-Wilk on the batched quantile
+estimators. These check the asymptotic properties the interval rests on,
+namely that both the areas and the batch quantiles behave like independent
+normal variates. B only ever decreases, and a failure at B = 10 ends the
+stage.</p>
+<dl class="simple">
+<dt>Delivery. When all four tests pass the interval is</dt><dd><p>ytilde_p(n*) +- t_{1-alpha/2, 2b-1} sqrt(V_p(w;b,m)/n*)</p>
+</dd>
+</dl>
+<p>with V_p the combined variance-parameter estimator of
+OA_STS_QUANTILE_AREAS. Otherwise the sample was too small, RESULT.heuristic
+is true, and with OPTIONS.force the interval returned is the union of the
+wider of the two single-component intervals and Willink’s skewness- and
+correlation-adjusted asymmetric interval, both built from the batched
+quantile estimators.</p>
+</div></blockquote>
+<dl>
+<dt>Returns a struct with fields:</dt><dd><p>estimate    - Full-sample empirical P-quantile of the truncated path
+lower,upper - Confidence interval endpoints
+halfwidth   - Half-width, (upper-lower)/2, which the asymmetric heuristic</p>
+<blockquote>
+<div><p>interval attains only on average</p>
+</div></blockquote>
+<p>b, m, n     - Final batch count, batch size and number of observations used
+truncated   - Number of observations deleted from the front of Y
+Ap, Np, Vp  - The three variance-parameter estimators at the final b and m
+heuristic   - true when a test failed and the interval is not asymptotically</p>
+<blockquote>
+<div><p>justified</p>
+</div></blockquote>
+<p>warnings    - Cell array of diagnostic strings, empty on a clean run
+analyzer    - Identifier string</p>
+</dd>
+</dl>
+<p>Coverage was measured on the article’s own test bed, the waiting-time process
+of an M/M/1 queue with lambda = 0.8, mu = 1 started with 113 jobs in system,
+over 500 independent replications at N = 200000, giving a standard error near
+1%: 95.2% at p = 0.5, 96.2% at p = 0.9 and 95.6% at p = 0.99 against a nominal
+95%. The delivered half-width exceeds the empirically needed one by factors of
+1.16, 1.24 and 1.99 respectively, so the interval is conservative and
+increasingly so into the tail, consistent with the half-widths the article
+reports. On i.i.d. Exp(1) data, where sigma_p^2 = p(1-p)/f(y_p)^2 is exact,
+both A_p and N_p are unbiased to within 7%.</p>
+<p>Two properties are worth knowing. Coverage is not monotone in the sample size
+over this range: a larger sample passes the stage tests more often and so
+reaches the conservative fallback less. And a substantial fraction of runs
+takes that fallback at all, 22% to 65% here and rising with p, so a delivered
+interval may well be the heuristic one; RESULT.heuristic says which. Fewer
+than about 100 replications cannot resolve a two-point difference in coverage,
+so do not read a small experiment as a defect.</p>
+<p>Applicability is a condition on the output process, not on the model that
+produced it. The theory needs geometric moment contraction (Wu 2005), which
+holds for ARMA series, a broad class of short-range-dependent linear and
+nonlinear processes, many Markov chains, and was proved for M/M/1 and
+non-heavy-tailed G/G/1 waiting times by Dingec et al. (2022); a density that is
+positive and differentiable at the quantile of interest; short-range dependence
+and an FCLT for the indicator process. M/M/1 is only the validation bed, chosen
+because its exact quantiles are known.</p>
+<p>Two practical exclusions follow. Do NOT use this on integer-valued output such
+as a queue length: the marginal has no density, the density-regularity
+condition fails, and the batched quantile has no Bahadur representation. Use it
+on continuous output, that is response, waiting and sojourn times. And
+heavy-tailed service, which can break geometric moment contraction and induce
+long-range dependence, is outside the theory.</p>
+<p class="rubric">Examples</p>
+<p>Y = exprnd(1, 200000, 1);
+r = sim_fquest(Y, 0.9, 0.05);
+[r.lower r.estimate r.upper]     % brackets -log(0.1) = 2.3026</p>
+<p>Reference: A. Lolos, C. Alexopoulos, D. Goldsman, K. D. Dingec, A. C. Mokashi,
+J. R. Wilson, “A Fixed-Sample-Size Method for Estimating Steady-State
+Quantiles”, Proc. Winter Simulation Conference, 2023.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_STS_QUANTILE_AREAS</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_VONNEUMANN</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_SHAPIROWILK</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_firquest">
+<span class="sig-name descname"><span class="pre">sim_firquest</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">Y</span></em>, <em class="sig-param"><span class="pre">p</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_firquest" title="Link to this definition"></a></dt>
+<dd><p>OA_FIRQUEST Fixed-sample-size quantile interval from independent replications.</p>
+<p>RESULT = OA_FIRQUEST(Y, P) returns a point estimate and a 95% confidence
+interval for the P-quantile of the steady-state marginal distribution, from R
+independent replications of equal length. Y is an N-by-R matrix whose columns
+are the replicate sample paths, or a cell array of R equal-length vectors.</p>
+<p>RESULT = OA_FIRQUEST(Y, P, ALPHA) uses nominal coverage 1-ALPHA.</p>
+<p>RESULT = OA_FIRQUEST(Y, P, ALPHA, OPTIONS) overrides the procedure constants;
+see OA_FQUEST for the recognized fields. Two defaults differ from FQUEST:
+b0 = 25 rather than 50, and s is chosen from R rather than fixed, because the
+stage tests act on the R*B pooled statistics and so need fewer batches per
+replication. Supplying s explicitly overrides that choice.</p>
+<p>The procedure is FIRQUEST, the replicated counterpart of FQUEST. It differs
+from OA_FQUEST in four places:</p>
+<blockquote>
+<div><p>The warmup randomness test runs independently on each replicate path, and
+the batch size it settles on may differ between replications.</p>
+<p>Truncation removes the largest of those batch sizes from the front of every
+replication, not just from one path. This is more aggressive than FQUEST on
+purpose: an untruncated transient common to all replications biases every
+replicate estimate the same way, and averaging cannot remove it.</p>
+<p>The four stage tests act on the R*B signed areas and R*B replicate batched
+quantile estimators pooled across replications, with the same B in every
+replication and at least one batch from each.</p>
+<dl class="simple">
+<dt>The delivered interval is</dt><dd><p>ytilde_p(N*) +- t_{1-alpha/2, 2Rb-1} sqrt(Vtilde_p(w;R,b,m)/N*),</p>
+</dd>
+<dt>N* = R*B*M, with the pooled combined variance-parameter estimator</dt><dd><p>A_p(w;R,b,m)     = (Rb)^{-1} sum_j A_p(w;j,m)^2
+Ntilde_p(R,b,m)  = m (Rb-1)^{-1} sum_j (yhat_p(j,m) - ytilde_p(N*))^2
+Vtilde_p         = [Rb A_p + (Rb-1) Ntilde_p] / (2Rb-1).</p>
+</dd>
+</dl>
+<p>The heuristic fallback drops FQUEST’s residual-autocorrelation correction,
+since the pooled batch quantiles come from independent paths.</p>
+</div></blockquote>
+<dl class="simple">
+<dt>The default batch counts s as a function of R are the article’s:</dt><dd><p>R = 2 -&gt; [14 11 8 5], R = 3 -&gt; [10 8 6 4], R = 4 -&gt; [6 5 4 3],
+5..9 -&gt; [5 4 3 2], 10..16 -&gt; [4 3 2 1], 17..22 -&gt; [3 2 1],
+23..32 -&gt; [2 1], R &gt;= 33 -&gt; [1].</p>
+</dd>
+<dt>Returns a struct with the fields OA_FQUEST returns, plus</dt><dd><p>R           - Number of replications
+truncated   - Observations deleted from the front of every replication</p>
+</dd>
+</dl>
+<p>and with b and m the per-replication batch count and batch size, so that
+n = R*b*m.</p>
+<p>Independent replications shorten the correlation the estimator has to fight,
+and they parallelize, but they reintroduce initialization bias in every path,
+so a short run length per replication is worse here than in OA_FQUEST. The
+article reports slight undercoverage at P = 0.99 when the total sample is
+under 500000, down to 90.8%.</p>
+<p class="rubric">Examples</p>
+<p>Y = exprnd(1, 40000, 5);
+r = sim_firquest(Y, 0.9, 0.05);
+[r.lower r.estimate r.upper]     % brackets -log(0.1) = 2.3026</p>
+<p>Reference: A. Lolos, C. Alexopoulos, D. Goldsman, K. D. Dingec, A. C. Mokashi,
+J. R. Wilson, “A Fixed-Sample-Size Procedure for Estimating Steady-State
+Quantiles Based on Independent Replications”, Proc. Winter Simulation
+Conference, 2025.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_STS_QUANTILE_AREAS</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_VONNEUMANN</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_SHAPIROWILK</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_asymvar_mm1">
+<span class="sig-name descname"><span class="pre">sim_asymvar_mm1</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">lambda</span></em>, <em class="sig-param"><span class="pre">mu</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_asymvar_mm1" title="Link to this definition"></a></dt>
+<dd><p>SIM_ASYMVAR_MM1 Asymptotic variance of the M/M/1 number-in-system process.</p>
+<p>THE QUANTITY THAT MATTERS FOR PLANNING is not the variance of the process but
+its ASYMPTOTIC VARIANCE, sigma^2 = lim t Var(time-average over [0,t]), which is
+twice the integral of the autocovariance. It is what says how long a run must
+be, because the time average of a positively correlated process converges at
+rate sigma^2/t, not at Var(X)/t.</p>
+<dl class="simple">
+<dt>For M/M/1 with utilization rho,</dt><dd><p>E[N] = rho/(1-rho),  Var(N) = rho/(1-rho)^2,
+sigma^2 = 2 rho (1+rho)/(mu (1-rho)^4).</p>
+</dd>
+</dl>
+<p>The FOURTH power is the whole story: the variance of the process grows like
+(1-rho)^-2, but the run length needed to average it away grows like (1-rho)^-4
+over the squared mean, i.e. like (1-rho)^-2. A queue at rho = 0.9 needs about
+100 times the run of one at rho = 0.</p>
+<p>Returns a struct with fields mean, variance, asymptoticVariance and
+relaxationTime (sigma^2/Var, the correlation time scale).</p>
+<p>Reference: W. Whitt (1989). Planning queueing simulations. Management Science
+35(11), 1341-1366; J. Abate, W. Whitt (1988). The correlation functions of RBM
+and M/M/1. Stochastic Models 4(2), 315-359.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_RUNLENGTH</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_CTMC</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_asymvar_ctmc">
+<span class="sig-name descname"><span class="pre">sim_asymvar_ctmc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">f</span></em>, <em class="sig-param"><span class="pre">pi</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_asymvar_ctmc" title="Link to this definition"></a></dt>
+<dd><p>SIM_ASYMVAR_CTMC Asymptotic variance of a reward on a CTMC.</p>
+<p>RESULT = SIM_ASYMVAR_CTMC(A, F) returns sigma^2 = 2 sum_x pi(x) g(x) d(x),
+where g = F - E_pi[F] and d solves A d = -g: the DEVIATION vector, the
+accumulated future excess reward started from each state.</p>
+<p>This is the general form of the quantity SIM_ASYMVAR_MM1 gives in closed form
+for M/M/1, and it is what run-length planning needs for any model LINE can
+build a generator for. A alone is singular: a constant may be added to d
+without changing the variance, so one normalization is needed to pin it.</p>
+<p>Returns a struct with fields mean, variance, asymptoticVariance and deviation.</p>
+<p>Reference: W. Whitt (1989). Planning queueing simulations. Management Science
+35(11), 1341-1366.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">SIM_RUNLENGTH</span></code>, <code class="docutils literal notranslate"><span class="pre">SIM_ASYMVAR_MM1</span></code>, <code class="docutils literal notranslate"><span class="pre">CTMC_SOLVE</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="sim_quest_heuristic_ci">
+<span class="sig-name descname"><span class="pre">sim_quest_heuristic_ci</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">bqe</span></em>, <em class="sig-param"><span class="pre">centre</span></em>, <em class="sig-param"><span class="pre">Ap</span></em>, <em class="sig-param"><span class="pre">Np</span></em>, <em class="sig-param"><span class="pre">nstar</span></em>, <em class="sig-param"><span class="pre">alpha</span></em>, <em class="sig-param"><span class="pre">useAutocorr</span></em><span class="sig-paren">)</span><a class="headerlink" href="#sim_quest_heuristic_ci" title="Link to this definition"></a></dt>
+<dd><p>OA_QUEST_HEURISTIC_CI Fallback interval used when a QUEST stage test fails.</p>
+<p>[LOWER, UPPER] = OA_QUEST_HEURISTIC_CI(BQE, CENTRE, AP, NP, NSTAR, ALPHA,
+USEAUTOCORR) builds the heuristic interval OA_FQUEST and OA_FIRQUEST deliver
+when the sample is too small for the four stage tests to pass at the smallest
+admissible batch count. BQE holds the K batched quantile estimators, pooled
+over replications for OA_FIRQUEST, CENTRE is the full-sample empirical
+quantile, AP and NP the two single-component variance-parameter estimators,
+and NSTAR the number of observations they were computed from.</p>
+<p>Three intervals are formed and the smallest interval containing all of them is
+returned, which is the article’s prescription:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>Two symmetric intervals of half-width</dt><dd><p>h = max(t_{1-alpha/2,K} sqrt(AP/NSTAR), t_{1-alpha/2,K-1} sqrt(NP/NSTAR)),</p>
+</dd>
+</dl>
+<p>one about CENTRE and one about the average of BQE. Taking the wider of the
+two variance components is deliberately conservative, since neither can be
+trusted once a stage test has failed.</p>
+<p>Willink’s asymmetric interval, which corrects the batched quantile
+estimators for skewness through the cube-root transform
+G(zeta) = ([1+6 gamma(zeta-gamma)]^(1/3)-1)/(2 gamma) with
+gamma = skewness/(6 sqrt(K)), evaluated at both t-quantiles so the two arms
+differ.</p>
+</div></blockquote>
+<p>USEAUTOCORR additionally scales the asymmetric arms by
+max(sqrt((1+phi1)/(1-phi1)), 1), with phi1 the lag-1 autocorrelation of BQE.
+Pass true for OA_FQUEST, where the batch quantiles come from one sample path
+and can stay correlated, and false for OA_FIRQUEST, where they come from
+independent replications and the article drops the correction.</p>
+<p>Reference: R. Willink, “A Confidence Interval and Test for the Mean of an
+Asymmetric Distribution”, Commun. Statist. Theory Methods 34, 2005;
+A. Lolos et al., Proc. Winter Simulation Conference, 2023, step 10, and
+Proc. Winter Simulation Conference, 2025, equations 8 to 10.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">OA_FQUEST</span></code>, <code class="docutils literal notranslate"><span class="pre">OA_FIRQUEST</span></code></p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.retrieval.html" class="btn btn-neutral float-left" title="api.retrieval" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.sn.html" class="btn btn-neutral float-right" title="api.sn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

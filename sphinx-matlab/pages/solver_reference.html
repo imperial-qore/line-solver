@@ -1,0 +1,1331 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solver Reference &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Examples" href="examples.html" />
+    <link rel="prev" title="Choosing the Right Solver" href="choosing_solver.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../generated/index.html">API Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../generated/index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../generated/opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Solver Reference</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/pages/solver_reference.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="choosing_solver.html" class="btn btn-neutral float-left" title="Choosing the Right Solver" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="examples.html" class="btn btn-neutral float-right" title="Examples" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solver-reference">
+<h1>Solver Reference<a class="headerlink" href="#solver-reference" title="Link to this heading"></a></h1>
+<p>This reference describes the main solver methods available in LINE. All solvers inherit from the <cite>NetworkSolver</cite> base class and share common methods for obtaining performance metrics. Each solver also provides specialized methods and algorithm options tailored to its solution approach.</p>
+<section id="common-networksolver-methods">
+<h2>Common NetworkSolver Methods<a class="headerlink" href="#common-networksolver-methods" title="Link to this heading"></a></h2>
+<p>The following methods are available for <strong>all</strong> LINE solvers (AG, AUTO, BA, CTMC, ENV, FLD, JMT, LDES, LN, LQNS, MAM, MVA, NC, SSA, UQ). These methods provide standard steady-state performance metrics.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Not all solvers support all advanced methods (distributions, transient analysis, state probabilities). See solver-specific sections below for details.</p>
+</div>
+<section id="steady-state-average-metrics">
+<h3>Steady-State Average Metrics<a class="headerlink" href="#steady-state-average-metrics" title="Link to this heading"></a></h3>
+<section id="basic-performance-metrics">
+<h4>Basic Performance Metrics<a class="headerlink" href="#basic-performance-metrics" title="Link to this heading"></a></h4>
+<p><strong>getAvg()</strong></p>
+<p>Returns mean performance metrics (queue length, utilization, response time, throughput) for each station and class.</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<p>Tuple of 5 matrices: <cite>[QN, UN, RN, TN, AN]</cite></p>
+<ul class="simple">
+<li><p><cite>QN</cite> - Queue length matrix [num_stations x num_classes]</p></li>
+<li><p><cite>UN</cite> - Utilization matrix [num_stations x num_classes]</p></li>
+<li><p><cite>RN</cite> - Response time matrix [num_stations x num_classes]</p></li>
+<li><p><cite>TN</cite> - Throughput matrix [num_stations x num_classes]</p></li>
+<li><p><cite>AN</cite> - Arrival rate matrix [num_stations x num_classes]</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="p">[</span><span class="n">QN</span><span class="p">,</span><span class="w"> </span><span class="n">UN</span><span class="p">,</span><span class="w"> </span><span class="n">RN</span><span class="p">,</span><span class="w"> </span><span class="n">TN</span><span class="p">,</span><span class="w"> </span><span class="n">AN</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvg</span><span class="p">();</span>
+
+<span class="c">% Access queue length at station 1, class 1</span>
+<span class="n">qlen</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">QN</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+</pre></div>
+</div>
+<p><strong>getAvgTable()</strong></p>
+<p>Returns the same metrics as <cite>getAvg()</cite> but formatted as a MATLAB table with station and class names for easier inspection.</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<p>MATLAB table with columns: [Node, JobClass, QLen, Util, RespT, ResidT, ArvR, Tput]</p>
+<ul class="simple">
+<li><p>Rows with all-zero metrics are filtered out</p></li>
+<li><p>Each row represents a station-class combination</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">T</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+<span class="nb">disp</span><span class="p">(</span><span class="n">T</span><span class="p">);</span>
+
+<span class="c">% Filter to specific station</span>
+<span class="n">queue1_metrics</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">T</span><span class="p">(</span><span class="nb">strcmp</span><span class="p">(</span><span class="n">T</span><span class="p">.</span><span class="n">Node</span><span class="p">,</span><span class="w"> </span><span class="s">'Queue1'</span><span class="p">),</span><span class="w"> </span><span class="p">:);</span>
+</pre></div>
+</div>
+<p><strong>getAvgNode() / getAvgNodeTable()</strong></p>
+<p>Returns metrics for each node (including sinks) and class.</p>
+<p><strong>Returns:</strong> Table with same structure as <cite>getAvgTable()</cite></p>
+<p><strong>getAvgChain() / getAvgChainTable()</strong></p>
+<p>Returns metrics aggregated by station and chain (instead of class).</p>
+<p><strong>Returns:</strong> Table with columns: [Station, Chain, QLen, Util, RespT, ResidT, ArvR, Tput]</p>
+<p><strong>getAvgNodeChain() / getAvgNodeChainTable()</strong></p>
+<p>Returns metrics aggregated by node and chain.</p>
+<p><strong>Returns:</strong> Table with columns: [Node, Chain, QLen, Util, RespT, ResidT, ArvR, Tput]</p>
+<p><strong>getAvgSys() / getAvgSysTable()</strong></p>
+<p>Returns system-level metrics (system response time and throughput) aggregated by chain.</p>
+<p><strong>getAvgSys() Returns:</strong>
+List <cite>[response_time, throughput]</cite> with system-level performance values</p>
+<p><strong>getAvgSysTable() Returns:</strong>
+Table with columns: [Chain, JobClasses, SysRespT, SysTput]</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>System metrics are only defined by chain to avoid ambiguity when jobs switch classes within a chain.</p>
+</div>
+</section>
+<section id="specialized-average-methods">
+<h4>Specialized Average Methods<a class="headerlink" href="#specialized-average-methods" title="Link to this heading"></a></h4>
+<p><strong>getAvgArvR()</strong></p>
+<p>Returns arrival rates for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgQLen()</strong></p>
+<p>Returns average queue length for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgRespT()</strong></p>
+<p>Returns average response time for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgResidT()</strong></p>
+<p>Returns average residence time for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgTput()</strong></p>
+<p>Returns average throughput for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgUtil()</strong></p>
+<p>Returns average utilization for each station and class.</p>
+<p><strong>Returns:</strong> Matrix [num_stations x num_classes]</p>
+<p><strong>getAvgSysRespT()</strong></p>
+<p>Returns system-level average response time.</p>
+<p><strong>Returns:</strong> Vector of system response times (one per class)</p>
+<p><strong>getAvgSysTput()</strong></p>
+<p>Returns system-level average throughput.</p>
+<p><strong>Returns:</strong> Vector of system throughputs (one per class)</p>
+</section>
+<section id="chain-based-metrics">
+<h4>Chain-Based Metrics<a class="headerlink" href="#chain-based-metrics" title="Link to this heading"></a></h4>
+<p>The following methods return metrics aggregated by routing chains instead of job classes:</p>
+<p><strong>getAvgQLenChain() / getAvgNodeQLenChain()</strong></p>
+<p>Returns queue length aggregated by chain.</p>
+<p><strong>getAvgRespTChain() / getAvgNodeRespTChain()</strong></p>
+<p>Returns response time aggregated by chain.</p>
+<p><strong>getAvgTputChain() / getAvgNodeTputChain()</strong></p>
+<p>Returns throughput aggregated by chain.</p>
+<p><strong>getAvgUtilChain() / getAvgNodeUtilChain()</strong></p>
+<p>Returns utilization aggregated by chain.</p>
+</section>
+</section>
+<section id="state-probability-methods">
+<h3>State Probability Methods<a class="headerlink" href="#state-probability-methods" title="Link to this heading"></a></h3>
+<p><strong>getProbAggr(node, state)</strong></p>
+<p>Returns marginal state probabilities for jobs of different classes at a given station.</p>
+<p><strong>Parameters:</strong></p>
+<ul class="simple">
+<li><p><cite>node</cite> - Network node (Queue, Delay, etc.) or node index (int)</p></li>
+<li><p><cite>state</cite> (optional) - State specification as vector. Default: empty (returns all states)</p></li>
+</ul>
+<p><strong>Returns:</strong></p>
+<ul class="simple">
+<li><p>Scalar probability value (if result is scalar)</p></li>
+<li><p>Matrix of probabilities (if multi-dimensional)</p></li>
+<li><p>Empty if computation fails or is not supported</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">queue1</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">nodes</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+
+<span class="c">% Get probability of specific state [2 jobs of class 1, 1 job of class 2]</span>
+<span class="n">queue1</span><span class="p">.</span><span class="n">setState</span><span class="p">([</span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">]);</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbAggr</span><span class="p">(</span><span class="n">queue1</span><span class="p">);</span><span class="w">  </span><span class="c">% Returns scalar</span>
+<span class="nb">fprintf</span><span class="p">(</span><span class="s">'Probability of state [2,1]: %f\n'</span><span class="p">,</span><span class="w"> </span><span class="n">prob</span><span class="p">);</span>
+
+<span class="c">% Get all state probabilities (returns matrix)</span>
+<span class="n">allProbs</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbAggr</span><span class="p">(</span><span class="n">queue1</span><span class="p">);</span>
+</pre></div>
+</div>
+<p><strong>Supported by:</strong> CTMC, FLUID, JMT, MAM, MVA</p>
+<p><strong>getProb(node, state)</strong></p>
+<p>Returns state probabilities at equilibrium at a given station, including phase information (full state space).</p>
+<p><strong>Parameters:</strong></p>
+<ul class="simple">
+<li><p><cite>node</cite> - Network node (Queue, Delay, etc.) or node index (int)</p></li>
+<li><p><cite>state</cite> (optional) - Complete state specification including phase. Default: empty</p></li>
+</ul>
+<p><strong>Returns:</strong></p>
+<ul class="simple">
+<li><p>Scalar probability value (if result is scalar)</p></li>
+<li><p>Array of probabilities (if multi-dimensional)</p></li>
+<li><p>Empty if computation fails</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">queue1</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">nodes</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+
+<span class="c">% Get probability for a specific state with phase information</span>
+<span class="n">prob</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProb</span><span class="p">(</span><span class="n">queue1</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">]);</span><span class="w">  </span><span class="c">% [class0_jobs, class1_jobs, phase]</span>
+</pre></div>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This method returns the full state space including phase information, whereas <cite>getProbAggr()</cite> aggregates over phases.</p>
+</div>
+<p><strong>Supported by:</strong> CTMC, SSA</p>
+<p><strong>getProbSys()</strong></p>
+<p>Returns joint probabilities for the entire system state (all stations).</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<ul class="simple">
+<li><p>Multi-dimensional array of joint state probabilities</p></li>
+<li><p>Empty if computation fails</p></li>
+</ul>
+<p><strong>Supported by:</strong> CTMC, SSA</p>
+<p><strong>getProbSysAggr()</strong></p>
+<p>Returns joint probabilities for jobs of different classes across all stations (aggregated over phases).</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<ul class="simple">
+<li><p>Struct containing:
+- <cite>probability</cite> - Array of joint probabilities
+- <cite>logNormConst</cite> - Log normalizing constant
+- <cite>isAggregated</cite> - true (for this method)</p></li>
+<li><p>Empty if computation fails</p></li>
+</ul>
+<p><strong>Supported by:</strong> CTMC, JMT, NC</p>
+<p><strong>getProbNormConstAggr()</strong></p>
+<p>Returns the normalizing constant of state probabilities.</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<ul class="simple">
+<li><p>Scalar: The normalizing constant value</p></li>
+<li><p>Empty if computation fails</p></li>
+</ul>
+<p><strong>Supported by:</strong> JMT, MVA, NC</p>
+</section>
+<section id="distribution-methods">
+<h3>Distribution Methods<a class="headerlink" href="#distribution-methods" title="Link to this heading"></a></h3>
+<p><strong>getCdfRespT()</strong></p>
+<p>Returns the cumulative distribution function (CDF) of response times for each station and class at steady-state.</p>
+<p><strong>Parameters:</strong> None</p>
+<p><strong>Returns:</strong></p>
+<p>Cell array with shape {num_stations x num_classes}. Each cell <cite>{i, k}</cite> is either
+empty (if not available for that station-class pair), or a matrix [n_points x 2]
+where:</p>
+<ul class="simple">
+<li><p>Column 1: Time points (response time values)</p></li>
+<li><p>Column 2: CDF values (cumulative probability from 0 to 1)</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">FLD</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">cdfData</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getCdfRespT</span><span class="p">();</span>
+
+<span class="c">% Access CDF for station 1, class 1</span>
+<span class="k">if</span><span class="w"> </span><span class="o">~</span><span class="nb">isempty</span><span class="p">(</span><span class="n">cdfData</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">})</span>
+<span class="w">    </span><span class="n">timePoints</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cdfData</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">}(:,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="w">    </span><span class="n">cdfValues</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">cdfData</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">}(:,</span><span class="w"> </span><span class="mi">2</span><span class="p">);</span>
+
+<span class="w">    </span><span class="c">% Plot CCDF (complementary CDF)</span>
+<span class="w">    </span><span class="nb">semilogx</span><span class="p">(</span><span class="n">timePoints</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">cdfValues</span><span class="p">);</span>
+<span class="k">end</span>
+</pre></div>
+</div>
+<p><strong>Supported by:</strong> CTMC, FLUID, JMT, MAM, SSA</p>
+<p><strong>getCdfPassT()</strong></p>
+<p>Returns the cumulative distribution function (CDF) of passage times between stations at steady-state.</p>
+<p><strong>Returns:</strong> Cell array with same structure as <cite>getCdfRespT()</cite></p>
+<p><strong>Supported by:</strong> CTMC</p>
+</section>
+<section id="transient-analysis-methods">
+<h3>Transient Analysis Methods<a class="headerlink" href="#transient-analysis-methods" title="Link to this heading"></a></h3>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Transient analysis requires specifying a <cite>timespan</cite> parameter when creating the solver. Example: <cite>solver = JMT(model, ‘timespan’, [0, 100])</cite></p>
+</div>
+<p><strong>getTranAvg()</strong></p>
+<p>Returns transient mean performance metrics (queue length, utilization, throughput) over time for every station and class.</p>
+<p><strong>Parameters:</strong> None (uses timespan from solver options)</p>
+<p><strong>Returns:</strong></p>
+<p>The return structure varies by solver:</p>
+<p><strong>FLD/CTMC:</strong> Struct with fields <cite>QNt</cite>, <cite>UNt</cite>, <cite>TNt</cite></p>
+<ul class="simple">
+<li><p>Each field is a cell array: {{station_0_classes}, {station_1_classes}, …}</p></li>
+<li><p>Each cell contains time series data</p></li>
+</ul>
+<p><strong>JMT:</strong> Tuple <cite>{QNclass_t, UNclass_t, TNclass_t}</cite></p>
+<ul class="simple">
+<li><p>Each element has shape {num_stations x num_classes}</p></li>
+<li><p>Each cell contains struct with fields:
+- <cite>handle</cite> - tuple of (station_obj, class_obj)
+- <cite>t</cite> - vector of time points
+- <cite>metric</cite> - vector of metric values at each time point</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Fluid solver - returns struct</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">FLD</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'timespan'</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">50</span><span class="p">]);</span>
+<span class="n">result</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getTranAvg</span><span class="p">();</span>
+
+<span class="n">QNt</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="n">QNt</span><span class="p">;</span><span class="w">  </span><span class="c">% Queue length over time</span>
+<span class="n">UNt</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="n">UNt</span><span class="p">;</span><span class="w">  </span><span class="c">% Utilization over time</span>
+<span class="n">TNt</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="n">TNt</span><span class="p">;</span><span class="w">  </span><span class="c">% Throughput over time</span>
+
+<span class="c">% Access queue length time series for station 1, class 1</span>
+<span class="n">qlenSeries</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">QNt</span><span class="p">{</span><span class="mi">1</span><span class="p">}{</span><span class="mi">1</span><span class="p">};</span><span class="w">  </span><span class="c">% matrix</span>
+
+<span class="c">% JMT solver - returns cell arrays</span>
+<span class="n">solverJmt</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">JMT</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'timespan'</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">]);</span>
+<span class="p">[</span><span class="n">QN_t</span><span class="p">,</span><span class="w"> </span><span class="n">UN_t</span><span class="p">,</span><span class="w"> </span><span class="n">TN_t</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverJmt</span><span class="p">.</span><span class="n">getTranAvg</span><span class="p">();</span>
+
+<span class="c">% Access specific station-class time series</span>
+<span class="k">if</span><span class="w"> </span><span class="o">~</span><span class="nb">isempty</span><span class="p">(</span><span class="n">QN_t</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">})</span>
+<span class="w">    </span><span class="n">timePoints</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">QN_t</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">}.</span><span class="n">t</span><span class="p">;</span>
+<span class="w">    </span><span class="n">qlenValues</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">QN_t</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">}.</span><span class="n">metric</span><span class="p">;</span>
+<span class="k">end</span>
+</pre></div>
+</div>
+<p><strong>Supported by:</strong> CTMC, FLUID, JMT</p>
+<p><strong>getTranCdfRespT()</strong></p>
+<p>Returns response time distribution in the transient regime.</p>
+<p><strong>Returns:</strong> Cell array with shape {num_stations x num_classes}, same structure as <cite>getCdfRespT()</cite></p>
+<p><strong>Supported by:</strong> JMT</p>
+<p><strong>getTranCdfPassT()</strong></p>
+<p>Returns first passage time distributions in the transient regime.</p>
+<p><strong>Supported by:</strong> FLUID</p>
+<p><strong>getTranProb(node)</strong></p>
+<p>Returns transient state probabilities for a specific node over time.</p>
+<p><strong>Parameters:</strong></p>
+<ul class="simple">
+<li><p><cite>node</cite> - Network node (Queue, Delay, etc.) or node index</p></li>
+</ul>
+<p><strong>Returns:</strong> Struct containing transient probabilities or empty</p>
+<p><strong>Supported by:</strong> CTMC</p>
+<p><strong>getTranProbAggr(node)</strong></p>
+<p>Returns transient marginal state probabilities aggregated by class for a specific node.</p>
+<p><strong>Supported by:</strong> CTMC</p>
+<p><strong>getTranProbSys()</strong></p>
+<p>Returns transient joint system state probabilities over time.</p>
+<p><strong>Supported by:</strong> CTMC</p>
+<p><strong>getTranProbSysAggr()</strong></p>
+<p>Returns transient joint probabilities aggregated by class for the entire system.</p>
+<p><strong>Supported by:</strong> CTMC</p>
+</section>
+<section id="sample-path-methods">
+<h3>Sample Path Methods<a class="headerlink" href="#sample-path-methods" title="Link to this heading"></a></h3>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Sample path methods generate discrete-event simulation traces showing the evolution of the system state over time. These are primarily used for validation, visualization, and detailed analysis of system dynamics.</p>
+</div>
+<p><strong>sample(node, numSamples)</strong></p>
+<p>Returns a sample path of the state evolution at a given node, including detailed phase information.</p>
+<p><strong>Parameters:</strong></p>
+<ul class="simple">
+<li><p><cite>node</cite> - Network node (Queue, Delay, etc.) to sample</p></li>
+<li><p><cite>numSamples</cite> - Number of samples/events to generate (int)</p></li>
+</ul>
+<p><strong>Returns:</strong></p>
+<p>Struct containing:</p>
+<ul class="simple">
+<li><p><cite>handle</cite> - Unique identifier (string)</p></li>
+<li><p><cite>t</cite> - Array of time points</p></li>
+<li><p><cite>state</cite> - State information at each time point (includes phase details)</p></li>
+<li><p><cite>event</cite> - Cell array of events that occurred</p></li>
+<li><p><cite>isAggregate</cite> - false (not aggregated)</p></li>
+<li><p><cite>nodeIndex</cite> - Index of the sampled node</p></li>
+<li><p><cite>numSamples</cite> - Number of samples collected</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">SSA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'seed'</span><span class="p">,</span><span class="w"> </span><span class="mi">12345</span><span class="p">);</span>
+<span class="n">queue1</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">nodes</span><span class="p">{</span><span class="mi">1</span><span class="p">};</span>
+
+<span class="n">sampleResult</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">sample</span><span class="p">(</span><span class="n">queue1</span><span class="p">,</span><span class="w"> </span><span class="mi">1000</span><span class="p">);</span>
+<span class="k">if</span><span class="w"> </span><span class="o">~</span><span class="nb">isempty</span><span class="p">(</span><span class="n">sampleResult</span><span class="p">)</span>
+<span class="w">    </span><span class="n">times</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">sampleResult</span><span class="p">.</span><span class="n">t</span><span class="p">;</span>
+<span class="w">    </span><span class="n">states</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">sampleResult</span><span class="p">.</span><span class="n">state</span><span class="p">;</span>
+<span class="w">    </span><span class="nb">events</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">sampleResult</span><span class="p">.</span><span class="n">event</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c">% Plot sample path</span>
+<span class="w">    </span><span class="nb">stairs</span><span class="p">(</span><span class="n">times</span><span class="p">,</span><span class="w"> </span><span class="n">states</span><span class="p">(:,</span><span class="w"> </span><span class="mi">1</span><span class="p">));</span><span class="w">  </span><span class="c">% State of first class</span>
+<span class="k">end</span>
+</pre></div>
+</div>
+<p><strong>Supported by:</strong> CTMC, SSA</p>
+<p><strong>sampleAggr(node, numSamples)</strong></p>
+<p>Returns a sample path with aggregated state (number of jobs per class, without phase information).</p>
+<p><strong>Returns:</strong> Struct with same structure as <cite>sample()</cite>, but with <cite>isAggregate = true</cite></p>
+<p><strong>Supported by:</strong> CTMC, JMT, SSA</p>
+<p><strong>sampleSys(numEvents)</strong></p>
+<p>Returns sample paths for all nodes in the system with detailed phase information.</p>
+<p><strong>Parameters:</strong></p>
+<ul class="simple">
+<li><p><cite>numEvents</cite> - Number of events to simulate (int)</p></li>
+</ul>
+<p><strong>Supported by:</strong> CTMC, SSA</p>
+<p><strong>sampleSysAggr(numEvents)</strong></p>
+<p>Returns sample paths for all nodes with aggregated state (job counts per class, no phase information).</p>
+<p><strong>Supported by:</strong> CTMC, JMT, SSA</p>
+</section>
+<section id="solver-options">
+<h3>Solver Options<a class="headerlink" href="#solver-options" title="Link to this heading"></a></h3>
+<p>All solvers accept an <cite>options</cite> parameter or name-value pairs. Common options include:</p>
+<ul class="simple">
+<li><p><cite>cache</cite> (bool) - Cache solver results (default: true)</p></li>
+<li><p><cite>cutoff</cite> (int) - Maximum jobs per station/class (required for CTMC with open classes)</p></li>
+<li><p><cite>force</cite> (bool) - Bypass solver feasibility checks (default: false)</p></li>
+<li><p><cite>iter_max</cite> (int) - Maximum iterations for iterative solvers (default: 1000)</p></li>
+<li><p><cite>iter_tol</cite> (float) - Iteration convergence tolerance (default: 1e-6)</p></li>
+<li><p><cite>keep</cite> (bool) - Store intermediate files for debugging (default: false)</p></li>
+<li><p><cite>method</cite> (string) - Algorithm selection (solver-specific)</p></li>
+<li><p><cite>samples</cite> (int) - Number of samples for simulation-based solvers (default: 10000)</p></li>
+<li><p><cite>seed</cite> (int) - Random seed for stochastic solvers</p></li>
+<li><p><cite>timespan</cite> (vector) - Time range for transient analysis (e.g., [0, 100])</p></li>
+<li><p><cite>tol</cite> (float) - General numerical tolerance (default: 1e-4)</p></li>
+<li><p><cite>verbose</cite> (int) - Verbosity level (0=silent, 1=standard, 2=debug)</p></li>
+</ul>
+</section>
+</section>
+<section id="individual-solvers">
+<h2>Individual Solvers<a class="headerlink" href="#individual-solvers" title="Link to this heading"></a></h2>
+<section id="auto-solver">
+<h3>AUTO Solver<a class="headerlink" href="#auto-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Automatic solver selection based on model properties. The AUTO solver analyzes the model structure and dynamically selects the most appropriate solution method from available solvers (CTMC, NC, JMT, SSA, etc.).</p>
+<p>The AUTO solver prioritizes analytical solvers over simulation and uses heuristics based on scheduling strategies, number of jobs, chains, and classes to make its selection. If the optimal solver does not support a requested function, it selects from feasible solvers in order of expected execution time.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">model</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Network</span><span class="p">(</span><span class="s">'mymodel'</span><span class="p">);</span>
+<span class="n">queue</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Queue</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Queue1'</span><span class="p">,</span><span class="w"> </span><span class="n">SchedStrategy</span><span class="p">.</span><span class="n">FCFS</span><span class="p">);</span>
+<span class="n">jobClass</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ClosedClass</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Class1'</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="n">queue</span><span class="p">);</span>
+<span class="n">queue</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">jobClass</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">1.0</span><span class="p">));</span>
+
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">AUTO</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+<span class="nb">disp</span><span class="p">(</span><span class="n">avgTable</span><span class="p">);</span>
+</pre></div>
+</div>
+<p><strong>Available Methods:</strong> All common NetworkSolver methods (the AUTO solver will delegate to an appropriate backend solver).</p>
+<p><strong>Configuration:</strong> No solver-specific options. The AUTO solver accepts standard options which it passes to the selected backend solver.</p>
+</section>
+<section id="ctmc-solver">
+<h3>CTMC Solver<a class="headerlink" href="#ctmc-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Continuous-Time Markov Chain (CTMC) solver providing <strong>exact solutions</strong> via explicit generation of the underlying CTMC state space. This is the only method that guarantees exact results for all Markovian models, but it suffers from state-space explosion for larger models.</p>
+<p>The CTMC solver is recommended for small to medium models (heuristically limited to ~6000 states) where exact solutions are required and the model is fully Markovian.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Steady-state analysis</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Transient analysis at time t=10</span>
+<span class="n">solverTransient</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'timespan'</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">]);</span>
+<span class="n">qnT</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverTransient</span><span class="p">.</span><span class="n">getTranAvg</span><span class="p">();</span>
+
+<span class="c">% State probabilities</span>
+<span class="n">probAggr</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbAggr</span><span class="p">(</span><span class="n">queue1</span><span class="p">);</span>
+<span class="n">probSys</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbSys</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getCdfRespT()</cite> - Response time distribution at steady-state</p></li>
+<li><p><cite>getTranCdfPassT()</cite> - First passage time distribution in transient regime</p></li>
+<li><p><cite>getTranCdfRespT()</cite> - Response time distribution in transient regime</p></li>
+<li><p><cite>getProb()</cite> - State probabilities at equilibrium</p></li>
+<li><p><cite>getProbAggr()</cite> - Marginal state probabilities by class</p></li>
+<li><p><cite>getProbSys()</cite> - Joint system state probabilities</p></li>
+<li><p><cite>getProbSysAggr()</cite> - Joint probabilities by class</p></li>
+<li><p><cite>getTranAvg()</cite> - Transient performance metrics</p></li>
+<li><p><cite>getTranProb()</cite>, <cite>getTranProbAggr()</cite>, <cite>getTranProbSys()</cite>, <cite>getTranProbSysAggr()</cite> - Various transient probability methods</p></li>
+<li><p><cite>sample()</cite> - Sample path for a station (with phase information)</p></li>
+<li><p><cite>sampleAggr()</cite> - Sample path for a station (aggregated by class)</p></li>
+<li><p><cite>sampleSys()</cite> - Sample paths for all stations (with phase information)</p></li>
+<li><p><cite>sampleSysAggr()</cite> - Sample paths for all stations (aggregated by class)</p></li>
+</ul>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> - Global balance solution (default)</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>cutoff</cite> (int) - <strong>Mandatory</strong> for models with open classes. Maximum number of jobs per station and class.</p></li>
+<li><p><cite>force</cite> (bool) - Bypass state-space size checks (use with caution)</p></li>
+<li><p><cite>timespan</cite> (vector) - Temporal range for transient analysis (e.g., [0, 50])</p></li>
+<li><p><cite>timestep</cite> (float) - Fixed time interval for transient sampling (adaptive by default)</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% CTMC with open classes requires cutoff</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'cutoff'</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
+
+<span class="c">% Transient analysis with specific timestep</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">CTMC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'timespan'</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">],</span><span class="w"> </span><span class="s">'timestep'</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="n">tranAvg</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getTranAvg</span><span class="p">();</span>
+</pre></div>
+</div>
+</section>
+<section id="fluid-solver">
+<h3>FLUID Solver<a class="headerlink" href="#fluid-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Approximates model behavior using Ordinary Differential Equation (ODE)-based mean-field approximations. The FLUID solver analyzes models via a system of ODEs, providing faster solutions than CTMC but with some approximation error.</p>
+<p>The FLUID approximation becomes exact in the limit for processor-sharing (PS) and infinite-server (INF) scheduling. It scales better than CTMC for larger models and is particularly effective for models with many jobs.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Steady-state analysis</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">FLD</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Response time distribution</span>
+<span class="n">cdfRespT</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getCdfRespT</span><span class="p">();</span>
+
+<span class="c">% Transient analysis</span>
+<span class="n">solverTransient</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">FLD</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'timespan'</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">50</span><span class="p">]);</span>
+<span class="n">tranAvg</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverTransient</span><span class="p">.</span><span class="n">getTranAvg</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getCdfRespT()</cite> - Response time distribution</p></li>
+<li><p><cite>getProbAggr()</cite> - Marginal state probabilities by class</p></li>
+<li><p><cite>getTranAvg()</cite> - Transient performance metrics</p></li>
+<li><p><cite>getTranCdfPassT()</cite> - First passage time distributions</p></li>
+</ul>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> or <cite>‘matrix’</cite> - ODE-based mean field approximations (default)</p></li>
+<li><p><cite>‘closing’</cite> - Fluid with closing method for open classes</p></li>
+<li><p><cite>‘statedep’</cite> - Kurtz’s mean field ODEs for closed models</p></li>
+<li><p><cite>‘softmin’</cite> - Smoothed statedep with softmin replacing min functions</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>stiff</cite> (bool) - Use stiff ODE solver (default: true)</p></li>
+<li><p><cite>iter_tol</cite> (float) - ODE solver tolerance (default: 1e-4)</p></li>
+<li><p><cite>iter_max</cite> (int) - Maximum iterations (default: 10)</p></li>
+<li><p><cite>timespan</cite> (vector) - Temporal range (default: [0, inf] for steady-state)</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Fluid with specific method and tolerance</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">FLD</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'statedep'</span><span class="p">,</span><span class="w"> </span><span class="s">'iter_tol'</span><span class="p">,</span><span class="w"> </span><span class="mf">1e-6</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+</section>
+<section id="jmt-solver">
+<h3>JMT Solver<a class="headerlink" href="#jmt-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Wrapper for the Java Modelling Tools (JMT) simulation (JSIM) and analytical solver (JMVA). The JMT solver supports the widest range of model features including non-Markovian distributions (Pareto, deterministic, empirical traces).</p>
+<p>JMT is the most comprehensive solver in LINE, supporting virtually all model features through discrete-event simulation. It can also invoke JMT’s analytical MVA solver for product-form models.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Simulation with specific seed and samples</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">JMT</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'seed'</span><span class="p">,</span><span class="w"> </span><span class="mi">23000</span><span class="p">,</span><span class="w"> </span><span class="s">'samples'</span><span class="p">,</span><span class="w"> </span><span class="mi">50000</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Sample path generation</span>
+<span class="n">samplePath</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">sampleAggr</span><span class="p">(</span><span class="n">queue</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">);</span>
+
+<span class="c">% Transient response time distribution</span>
+<span class="n">tranCdf</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getTranCdfRespT</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getCdfRespT()</cite> - Response time distribution</p></li>
+<li><p><cite>getProbAggr()</cite> - Marginal state probabilities</p></li>
+<li><p><cite>getProbSysAggr()</cite> - Joint probabilities by class</p></li>
+<li><p><cite>sampleAggr()</cite> - Sample path for a station (aggregated by class)</p></li>
+<li><p><cite>sampleSysAggr()</cite> - Sample path for system (aggregated by class)</p></li>
+<li><p><cite>getTranCdfRespT()</cite> - Transient response time distribution</p></li>
+<li><p><cite>getTranAvg()</cite> - Transient performance metrics</p></li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>JMT does NOT support <cite>sample()</cite> or <cite>sampleSys()</cite> with detailed phase information due to simulator limitations.</p>
+</div>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<p>Simulation methods:</p>
+<ul class="simple">
+<li><p><cite>‘jsim’</cite> or <cite>‘default’</cite> - Discrete-event simulation in JSIM (default)</p></li>
+</ul>
+<p>Analytical methods (product-form models only):</p>
+<ul class="simple">
+<li><p><cite>‘jmva’</cite> or <cite>‘jmva.mva’</cite> - Exact MVA in JMVA</p></li>
+<li><p><cite>‘jmva.recal’</cite> - Exact RECAL algorithm</p></li>
+<li><p><cite>‘jmva.comom’</cite> - Exact CoMoM algorithm</p></li>
+<li><p><cite>‘jmva.amva’</cite> or <cite>‘jmva.bs’</cite> - Bard-Schweitzer approximate MVA</p></li>
+<li><p><cite>‘jmva.aql’</cite> - AQL algorithm</p></li>
+<li><p><cite>‘jmva.chow’</cite> - Chow algorithm</p></li>
+<li><p><cite>‘jmva.dmlin’</cite> - De Souza-Muntz Linearizer</p></li>
+<li><p><cite>‘jmva.lin’</cite> - Linearizer algorithm</p></li>
+<li><p><cite>‘jmva.ls’</cite> - Logistic sampling</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>seed</cite> (int) - Random number generator seed for simulation (default: random)</p></li>
+<li><p><cite>samples</cite> (int) - Number of simulation samples per metric (minimum 5000, default: 10000)</p></li>
+<li><p><cite>para</cite> (bool) - Enable parallel simulation with multiple independent replicas</p></li>
+<li><p><cite>keep</cite> (bool) - Store intermediate .jsimg/.jsimw files for debugging</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% High-precision simulation</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">JMT</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'seed'</span><span class="p">,</span><span class="w"> </span><span class="mi">12345</span><span class="p">,</span><span class="w"> </span><span class="s">'samples'</span><span class="p">,</span><span class="w"> </span><span class="mi">100000</span><span class="p">,</span><span class="w"> </span><span class="s">'verbose'</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Use analytical JMVA solver</span>
+<span class="n">solverAnalytical</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">JMT</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'jmva.mva'</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverAnalytical</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+</section>
+<section id="ln-solver">
+<h3>LN Solver<a class="headerlink" href="#ln-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> LINE’s native solver for Layered Queueing Networks (LQNs) with task-entry activity graphs and inter-task calls. Supports decomposition of layers with iterative analysis and specialized cache modeling.</p>
+<p>The LN solver iteratively analyzes each layer of the network until convergence of steady-state measures, allowing flexible composition of different solver types for individual layers.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% LN solver with MVA for layer analysis</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">LN</span><span class="p">(</span><span class="n">layeredModel</span><span class="p">,</span><span class="w"> </span><span class="p">@(</span><span class="n">layer</span><span class="p">)</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">layer</span><span class="p">));</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Available Methods:</strong> All standard steady-state average methods (getAvg, getAvgTable, etc.)</p>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> - Default recursive solution based on mean values</p></li>
+<li><p><cite>‘moment3’</cite> - Solution by recursive 3-moment approximation of response time distributions</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>iter_tol</cite> (float) - Convergence tolerance for layer iterations (default: 1e-6)</p></li>
+</ul>
+</section>
+<section id="lqns-solver">
+<h3>LQNS Solver<a class="headerlink" href="#lqns-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Wrapper around the external LQNS solver for layered queueing networks. Transforms LINE models into LQNS XML format, invokes the external solver, and parses results back into LINE format.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Requires <cite>lqns</cite> and <cite>lqsim</cite> executables to be available on the system PATH.</p>
+</div>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">LQNS</span><span class="p">(</span><span class="n">layeredModel</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘std’</cite> or <cite>‘lqns’</cite> - LQNS analytical solver with default settings (default)</p></li>
+<li><p><cite>‘exact’</cite> - LQNS analytical solver with exact MVA method</p></li>
+<li><p><cite>‘srvn’</cite> - LQNS analytical solver with SRVN layering</p></li>
+<li><p><cite>‘srvnexact’</cite> - LQNS with SRVN layering and exact MVA</p></li>
+<li><p><cite>‘lqsim’</cite> - LQSIM simulator (specify simulation length via <cite>samples</cite> option)</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>samples</cite> (int) - Simulation length for lqsim method</p></li>
+</ul>
+</section>
+<section id="mam-solver">
+<h3>MAM Solver<a class="headerlink" href="#mam-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Matrix-Analytic Methods (MAM) solver providing <strong>exact solutions</strong> for open Markovian systems via quasi-birth-death (QBD) process analysis. Solves infinite state-space models exactly by exploiting repetitive CTMC structure.</p>
+<p>The MAM solver is particularly effective for open queueing models with MAP/PH arrivals and services, providing exact results without state-space truncation.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MAM</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Response time distribution</span>
+<span class="n">cdfRespT</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getCdfRespT</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getCdfRespT()</cite> - Response time distribution</p></li>
+<li><p><cite>getProbAggr()</cite> - Marginal state probabilities</p></li>
+</ul>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> - Matrix-analytic solution of structured QBDs (default)</p></li>
+<li><p><cite>‘dec.source’</cite> - Decomposition with arrivals as from the source</p></li>
+<li><p><cite>‘dec.poisson’</cite> - Decomposition based on Poisson arrival flows</p></li>
+<li><p><cite>‘dec.mna’</cite> - Decomposition based on MNA method</p></li>
+</ul>
+</section>
+<section id="mva-solver">
+<h3>MVA Solver<a class="headerlink" href="#mva-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Mean Value Analysis (MVA) solver providing fast approximate and exact solutions for product-form queueing networks. Typically the fastest solver with good accuracy for single-server stations.</p>
+<p>The MVA solver is ideal for closed and mixed queueing networks with product-form properties. It provides various approximation algorithms trading speed for accuracy, as well as exact methods for smaller models.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Exact MVA</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'exact'</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Approximate MVA (faster for large models)</span>
+<span class="n">solverApprox</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'qd'</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverApprox</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<p>All standard steady-state average methods are supported.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>MVA <strong>cannot</strong> produce response time distributions due to the nature of mean-value analysis.</p>
+</div>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<p>Approximation algorithms:</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite>, <cite>‘amva’</cite>, or <cite>‘qd’</cite> - Queue-dependent approximate MVA (default)</p></li>
+<li><p><cite>‘bs’</cite> - Bard-Schweitzer approximate MVA</p></li>
+<li><p><cite>‘lin’</cite> - Linearizer approximate MVA</p></li>
+<li><p><cite>‘qdlin’</cite> - Queue-dependent Linearizer approximate MVA</p></li>
+<li><p><cite>‘exact’</cite> - Exact solution (method depends on model features)</p></li>
+</ul>
+<p>Bounds methods:</p>
+<ul class="simple">
+<li><p><cite>‘aba.upper’</cite> / <cite>‘aba.lower’</cite> - Asymptotic bound analysis</p></li>
+<li><p><cite>‘bjb.upper’</cite> / <cite>‘bjb.lower’</cite> - Balanced job bounds</p></li>
+<li><p><cite>‘gb.upper’</cite> / <cite>‘gb.lower’</cite> - Geometric square-root bounds</p></li>
+<li><p><cite>‘pb.upper’</cite> / <cite>‘pb.lower’</cite> - Proportional bounds</p></li>
+<li><p><cite>‘sb.upper’</cite> / <cite>‘sb.lower’</cite> - Simple bounds</p></li>
+</ul>
+<p>Single-station formulas (for tandem/cyclic networks):</p>
+<ul class="simple">
+<li><p><cite>‘mm1’</cite> - Exact M/M/1 formula</p></li>
+<li><p><cite>‘mmk’</cite> - Exact M/M/k (Erlang-C) formula</p></li>
+<li><p><cite>‘mg1’</cite> - M/G/1 (Pollaczek-Khinchine) formula</p></li>
+<li><p><cite>‘gig1.klb’</cite>, <cite>‘gig1.allen’</cite>, <cite>‘gig1.heyman’</cite>, <cite>‘gig1.kingman’</cite>, <cite>‘gig1.kobayashi’</cite>, <cite>‘gig1.marchal’</cite> - Various GI/G/1 approximations</p></li>
+<li><p><cite>‘gigk’</cite> - Kingman approximation for GI/G/k</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>method</cite> (string) - Algorithm selection (see above)</p></li>
+<li><p><cite>iter_max</cite> (int) - Maximum iterations (default: 1000)</p></li>
+<li><p><cite>iter_tol</cite> (float) - Convergence tolerance (default: 1e-6)</p></li>
+</ul>
+<p>Advanced configuration (via <cite>config</cite> struct):</p>
+<ul class="simple">
+<li><p><cite>config.multiserver</cite> (string) - Multiserver handling (‘default’, ‘seidmann’, ‘softmin’)</p></li>
+<li><p><cite>config.np_priority</cite> (string) - Non-preemptive priority (‘default’/’cl’, ‘shadow’)</p></li>
+<li><p><cite>config.highvar</cite> (string) - High variance handling (‘default’, ‘interp’, ‘hvmva’)</p></li>
+<li><p><cite>config.fork_join</cite> (string) - Fork-join handling (‘default’/’mmt’, ‘ht’)</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% MVA with specific approximation and tolerance</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'lin'</span><span class="p">,</span><span class="w"> </span><span class="s">'iter_tol'</span><span class="p">,</span><span class="w"> </span><span class="mf">1e-8</span><span class="p">,</span><span class="w"> </span><span class="s">'iter_max'</span><span class="p">,</span><span class="w"> </span><span class="mi">5000</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% MVA with advanced multiserver configuration</span>
+<span class="n">options</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">.</span><span class="n">defaultOptions</span><span class="p">();</span>
+<span class="n">options</span><span class="p">.</span><span class="n">method</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s">'qd'</span><span class="p">;</span>
+<span class="n">options</span><span class="p">.</span><span class="n">config</span><span class="p">.</span><span class="n">multiserver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s">'seidmann'</span><span class="p">;</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">MVA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">);</span>
+</pre></div>
+</div>
+</section>
+<section id="nc-solver">
+<h3>NC Solver<a class="headerlink" href="#nc-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Normalizing Constant Analyzer (NC) providing exact and approximate solutions based on the normalizing constant of state probability distributions. Maps the problem to multidimensional integrals solved with Monte Carlo sampling and asymptotic expansions.</p>
+<p>The NC solver is particularly useful for obtaining marginal and joint state probabilities in closed queueing networks, offering multiple exact and approximate algorithms.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Exact convolution algorithm</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'ca'</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% State probabilities</span>
+<span class="n">probAggr</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbAggr</span><span class="p">(</span><span class="n">queue1</span><span class="p">);</span>
+<span class="n">probSysAggr</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbSysAggr</span><span class="p">();</span>
+<span class="n">normConst</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getProbNormConstAggr</span><span class="p">();</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getProbAggr()</cite> - Marginal state probabilities by class</p></li>
+<li><p><cite>getProbSysAggr()</cite> - Joint probabilities by class</p></li>
+<li><p><cite>getProbNormConstAggr()</cite> - Normalizing constant</p></li>
+</ul>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<p>Automatic selection:</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> or <cite>‘adaptive’</cite> - Automated choice of deterministic method (default)</p></li>
+<li><p><cite>‘exact’</cite> - Automated choice of exact solution method</p></li>
+<li><p><cite>‘sampling’</cite> - Automated selection of sampling method</p></li>
+</ul>
+<p>Exact methods:</p>
+<ul class="simple">
+<li><p><cite>‘ca’</cite> - Multiclass convolution algorithm</p></li>
+<li><p><cite>‘comom’</cite> - Class-oriented method of moments (for homogeneous models)</p></li>
+<li><p><cite>‘mva’</cite> - Product of throughputs on MVA lattice</p></li>
+</ul>
+<p>Approximation methods:</p>
+<ul class="simple">
+<li><p><cite>‘cub’</cite> - Grundmann-Moeller cubature rules</p></li>
+<li><p><cite>‘kt’</cite> - Knessl-Tier asymptotic expansion</p></li>
+<li><p><cite>‘bkt’</cite> - Knessl-Tier with the exact Stirling remainder subtracted</p></li>
+<li><p><cite>‘le’</cite> - Logistic asymptotic expansion</p></li>
+<li><p><cite>‘ble’</cite> - Logistic expansion with the bias correction; the default for normally-loaded closed models</p></li>
+<li><p><cite>‘lekt’</cite> - the estimator common to <cite>‘ble’</cite> and <cite>‘bkt’</cite>, on the cheaper side</p></li>
+<li><p><cite>‘aghq’</cite> - Adaptive Gauss-Hermite quadrature of the simplex factor</p></li>
+<li><p><cite>‘ls’</cite> - Logistic sampling</p></li>
+<li><p><cite>‘imci’</cite> - Improved Monte Carlo integration</p></li>
+<li><p><cite>‘bk’</cite> - Birman-Kogan saddle-point evaluation</p></li>
+<li><p><cite>‘bkue’</cite> - Birman-Kogan single-chain uniform expansion</p></li>
+<li><p><cite>‘lc’</cite> - Birman-Kogan load concealment</p></li>
+<li><p><cite>‘nrl’</cite> - Norlund-Rice integral with logit transformation</p></li>
+<li><p><cite>‘nrp’</cite> - Norlund-Rice integral with probit transformation</p></li>
+<li><p><cite>‘nre’</cite> - Norlund-Rice integral on a saddle-tilted contour, with an Edgeworth correction</p></li>
+<li><p><cite>‘pana’</cite> - Panacea asymptotic expansion</p></li>
+<li><p><cite>‘rd’</cite> - Reduction heuristic</p></li>
+</ul>
+<p>Loss network methods:</p>
+<ul class="simple">
+<li><p><cite>‘erlangfp’</cite> - Erlang fixed-point approximation for open loss networks with FCR (Finite Capacity Region)</p></li>
+<li><p><cite>‘asy’</cite> - Large-capacity (Kelly) limit of the loss network: link blocking from a convex dual problem, no state summation; accurate in heavy traffic and for large capacities</p></li>
+</ul>
+<p>Per-link measures (capacity, demand, occupancy, link blocking, route loss) of the last loss-network run are returned by <code class="docutils literal notranslate"><span class="pre">solver.getAvgLinkTable()</span></code>.</p>
+<p>Advanced configuration (via <code class="docutils literal notranslate"><span class="pre">config</span></code> struct):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">config.multiserver</span></code> (string) - How a finite multiserver station is represented.
+<code class="docutils literal notranslate"><span class="pre">'default'</span></code> keeps the historical dispatch: Seidmann’s approximation on method
+<code class="docutils literal notranslate"><span class="pre">'default'</span></code>, and the exact load-dependent lattice <code class="docutils literal notranslate"><span class="pre">mu(n)=min(n,c)</span></code> on method
+<code class="docutils literal notranslate"><span class="pre">'exact'</span></code>. <code class="docutils literal notranslate"><span class="pre">'seidmann'</span></code> forces Seidmann everywhere, including on <code class="docutils literal notranslate"><span class="pre">'exact'</span></code>.
+<code class="docutils literal notranslate"><span class="pre">'lld'</span></code> (or <code class="docutils literal notranslate"><span class="pre">'exact'</span></code>) forces the exact lattice everywhere it is admissible,
+including on method <code class="docutils literal notranslate"><span class="pre">'default'</span></code>, subject to a 6000-state population-lattice
+budget above which Seidmann remains the only affordable option. The SolverMVA
+rules NC has no counterpart for (<code class="docutils literal notranslate"><span class="pre">'softmin'</span></code>, <code class="docutils literal notranslate"><span class="pre">'conway'</span></code>, <code class="docutils literal notranslate"><span class="pre">'krzesinski'</span></code>,
+<code class="docutils literal notranslate"><span class="pre">'suri'</span></code>, <code class="docutils literal notranslate"><span class="pre">'erlang'</span></code>) warn and fall back to <code class="docutils literal notranslate"><span class="pre">'default'</span></code>.</p></li>
+</ul>
+<p><strong>Loss Network Auto-Detection:</strong></p>
+<p>The NC solver automatically uses the <cite>erlangfp</cite> method when detecting an open model
+with a single Delay node inside a Finite Capacity Region (FCR) configured with DROP
+policy. The FCR constraints are mapped to the Erlang fixed-point parameters:</p>
+<ul class="simple">
+<li><p><strong>Global max jobs</strong> -&gt; First capacity link (all classes contribute)</p></li>
+<li><p><strong>Per-class max jobs</strong> -&gt; Additional capacity links (one per class)</p></li>
+</ul>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">model</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Network</span><span class="p">(</span><span class="s">'Loss Network'</span><span class="p">);</span>
+<span class="n">source</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Source</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Source'</span><span class="p">);</span>
+<span class="n">delay</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Delay</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Delay'</span><span class="p">);</span>
+<span class="n">sink</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">Sink</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Sink'</span><span class="p">);</span>
+
+<span class="n">class1</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">OpenClass</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Class1'</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">);</span>
+<span class="n">class2</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">OpenClass</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'Class2'</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+
+<span class="n">source</span><span class="p">.</span><span class="n">setArrival</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">0.3</span><span class="p">));</span>
+<span class="n">source</span><span class="p">.</span><span class="n">setArrival</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">0.2</span><span class="p">));</span>
+<span class="n">delay</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">1.0</span><span class="p">));</span>
+<span class="n">delay</span><span class="p">.</span><span class="n">setService</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">Exp</span><span class="p">(</span><span class="mf">0.8</span><span class="p">));</span>
+
+<span class="n">P</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">initRoutingMatrix</span><span class="p">();</span>
+<span class="n">P</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">delay</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="n">P</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="n">delay</span><span class="p">,</span><span class="w"> </span><span class="n">sink</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="n">P</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">delay</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="n">P</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="n">delay</span><span class="p">,</span><span class="w"> </span><span class="n">sink</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">);</span>
+<span class="n">model</span><span class="p">.</span><span class="n">link</span><span class="p">(</span><span class="n">P</span><span class="p">);</span>
+
+<span class="c">% Add FCR with drop policy</span>
+<span class="n">fcr</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">model</span><span class="p">.</span><span class="n">addRegion</span><span class="p">({</span><span class="n">delay</span><span class="p">});</span>
+<span class="n">fcr</span><span class="p">.</span><span class="n">setGlobalMaxJobs</span><span class="p">(</span><span class="mi">5</span><span class="p">);</span>
+<span class="n">fcr</span><span class="p">.</span><span class="n">setClassMaxJobs</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+<span class="n">fcr</span><span class="p">.</span><span class="n">setClassMaxJobs</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">);</span>
+<span class="n">fcr</span><span class="p">.</span><span class="n">setDropRule</span><span class="p">(</span><span class="n">class1</span><span class="p">,</span><span class="w"> </span><span class="nb">true</span><span class="p">);</span><span class="w">  </span><span class="c">% true = drop</span>
+<span class="n">fcr</span><span class="p">.</span><span class="n">setDropRule</span><span class="p">(</span><span class="n">class2</span><span class="p">,</span><span class="w"> </span><span class="nb">true</span><span class="p">);</span>
+
+<span class="c">% NC solver automatically selects 'erlangfp' method</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">(</span><span class="n">model</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The NC solver requires DROP policy (not WAITQ/blocking) for FCR loss network analysis.</p>
+</div>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% NC on a multiserver model: the default uses Seidmann's approximation,</span>
+<span class="c">% 'lld' asks for the exact load-dependent lattice instead</span>
+<span class="n">options</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">.</span><span class="n">defaultOptions</span><span class="p">();</span>
+<span class="n">options</span><span class="p">.</span><span class="n">config</span><span class="p">.</span><span class="n">multiserver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s">'lld'</span><span class="p">;</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">);</span>
+
+<span class="c">% NC with specific exact method</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'comom'</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% NC with sampling for large models</span>
+<span class="n">solverSampling</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">NC</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'ls'</span><span class="p">,</span><span class="w"> </span><span class="s">'samples'</span><span class="p">,</span><span class="w"> </span><span class="mi">50000</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solverSampling</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+</section>
+<section id="ssa-solver">
+<h3>SSA Solver<a class="headerlink" href="#ssa-solver" title="Link to this heading"></a></h3>
+<p><strong>Purpose:</strong> Stochastic Simulation Algorithm (SSA) solver based on CTMC stochastic simulation. Estimates the probability distribution of system states by generating sample paths, deriving performance metrics indirectly.</p>
+<p>The SSA solver offers more efficient parallelization than JMT and can retrieve detailed node state evolution including active phases of service distributions.</p>
+<p><strong>Typical Usage:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% SSA simulation</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">SSA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'samples'</span><span class="p">,</span><span class="w"> </span><span class="mi">50000</span><span class="p">,</span><span class="w"> </span><span class="s">'seed'</span><span class="p">,</span><span class="w"> </span><span class="mi">12345</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+
+<span class="c">% Detailed sample path with phase information</span>
+<span class="n">samplePath</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">sample</span><span class="p">(</span><span class="n">queue</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">);</span>
+<span class="n">sampleSys</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">sampleSys</span><span class="p">(</span><span class="mi">100</span><span class="p">);</span>
+</pre></div>
+</div>
+<p><strong>Solver-Specific Methods:</strong></p>
+<ul class="simple">
+<li><p><cite>getCdfRespT()</cite> - Response time distribution (via simulation)</p></li>
+<li><p><cite>getProb()</cite> - State probabilities at equilibrium</p></li>
+<li><p><cite>getProbSys()</cite> - Joint system state probabilities</p></li>
+<li><p><cite>sample()</cite> - Sample path for a station (with phase information)</p></li>
+<li><p><cite>sampleAggr()</cite> - Sample path for a station (aggregated by class)</p></li>
+<li><p><cite>sampleSys()</cite> - Sample paths for all stations (with phase information)</p></li>
+<li><p><cite>sampleSysAggr()</cite> - Sample paths for all stations (aggregated by class)</p></li>
+</ul>
+<p><strong>Solution Methods</strong> (<cite>method</cite> option):</p>
+<ul class="simple">
+<li><p><cite>‘default’</cite> - Alias for ‘nrm’ if model supports it, otherwise ‘serial’ (default)</p></li>
+<li><p><cite>‘nrm’</cite> - Next reaction method for population models (PS/INF scheduling only)</p></li>
+<li><p><cite>‘serial’</cite> - CTMC stochastic simulation on single core</p></li>
+<li><p><cite>‘para’</cite> - Parallel simulations with independent replicas on multiple cores</p></li>
+</ul>
+<p><strong>Key Options:</strong></p>
+<ul class="simple">
+<li><p><cite>samples</cite> (int) - Number of simulation samples (default: 10000)</p></li>
+<li><p><cite>seed</cite> (int) - Random number generator seed</p></li>
+<li><p><cite>para</cite> (bool) - Enable parallel execution</p></li>
+</ul>
+<p><strong>Example:</strong></p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="c">% Parallel SSA with many samples</span>
+<span class="n">solver</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">SSA</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="s">'method'</span><span class="p">,</span><span class="w"> </span><span class="s">'para'</span><span class="p">,</span><span class="w"> </span><span class="s">'samples'</span><span class="p">,</span><span class="w"> </span><span class="mi">100000</span><span class="p">,</span><span class="w"> </span><span class="s">'seed'</span><span class="p">,</span><span class="w"> </span><span class="mi">42</span><span class="p">);</span>
+<span class="n">avgTable</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">solver</span><span class="p">.</span><span class="n">getAvgTable</span><span class="p">();</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="solver-compatibility-matrix">
+<h2>Solver Compatibility Matrix<a class="headerlink" href="#solver-compatibility-matrix" title="Link to this heading"></a></h2>
+<p>This table summarizes which methods are supported by each solver.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Method</p></th>
+<th class="head"><p>AUTO</p></th>
+<th class="head"><p>CTMC</p></th>
+<th class="head"><p>FLUID</p></th>
+<th class="head"><p>JMT</p></th>
+<th class="head"><p>MAM</p></th>
+<th class="head"><p>MVA</p></th>
+<th class="head"><p>NC</p></th>
+<th class="head"><p>SSA</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>getAvg() / getAvgTable()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>getCdfRespT()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+</tr>
+<tr class="row-even"><td><p>getProbAggr()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+</tr>
+<tr class="row-odd"><td><p>getProb()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+</tr>
+<tr class="row-even"><td><p>getProbSysAggr()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+</tr>
+<tr class="row-odd"><td><p>getTranAvg()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+</tr>
+<tr class="row-even"><td><p>sample() / sampleSys()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+</tr>
+<tr class="row-odd"><td><p>sampleAggr()</p></td>
+<td><p>Yes</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>No</p></td>
+<td><p>Yes</p></td>
+</tr>
+</tbody>
+</table>
+<p><strong>See also:</strong> <a class="reference internal" href="choosing_solver.html"><span class="doc">Choosing the Right Solver</span></a></p>
+<p><strong>See also:</strong> <a class="reference internal" href="quickstart.html"><span class="doc">Quick Start</span></a></p>
+<p><strong>See also:</strong> <a class="reference internal" href="examples.html"><span class="doc">Examples</span></a></p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="choosing_solver.html" class="btn btn-neutral float-left" title="Choosing the Right Solver" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="examples.html" class="btn btn-neutral float-right" title="Examples" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -1,0 +1,9 @@
+<map id="line::cache::CacheGammaResult&lt; T &gt;" name="line::cache::CacheGammaResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of cache_gamma_lp, mirroring [gamma,u,n,h]." alt="" coords="5,293,276,319"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="71,197,210,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="143,237,143,293,138,293,138,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="76,101,205,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="143,141,143,197,138,197,138,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="121,5,160,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="143,45,143,101,138,101,138,45"/>
+</map>

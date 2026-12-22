@@ -1,0 +1,30 @@
+<map id="line::mva::AvgResult&lt; T &gt;" name="line::mva::AvgResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The metrics getAvg returns, after filtering." alt="" coords="1248,238,1443,263"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="297,325,383,350"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="397,351,502,377,643,401,722,409,802,412,883,409,962,399,1070,370,1172,331,1259,292,1320,261,1322,266,1262,297,1174,336,1071,375,963,404,884,414,802,417,721,414,642,406,501,382,396,356"/>
+<area shape="rect" id="Node000007" href="$structline_1_1solvers_1_1LossnInfo.html" title="self.result.LossN." alt="" coords="987,238,1157,263"/>
+<area shape="poly" id="edge16_Node000007_Node000002" title=" " alt="" coords="396,320,442,311,592,289,741,273,986,253,987,258,742,278,592,294,443,316,397,325"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="647,323,833,349"/>
+<area shape="poly" id="edge14_Node000012_Node000002" title=" " alt="" coords="397,334,647,334,647,339,397,340"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,317,144,357"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="158,335,297,335,297,340,158,340"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="640,71,840,111"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="854,105,963,127,1063,154,1161,184,1310,235,1308,240,1159,189,1062,159,962,132,853,110"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="55,78,94,103"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="106,77,167,60,293,38,392,26,491,27,617,44,657,54,695,68,693,73,656,59,615,49,491,32,392,31,294,43,169,65,108,82"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="261,78,419,103"/>
+<area shape="poly" id="edge6_Node000006_Node000005" title=" " alt="" coords="108,88,261,88,261,93,108,93"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="275,185,405,210"/>
+<area shape="poly" id="edge10_Node000009_Node000005" title=" " alt="" coords="108,102,262,166,305,182,303,187,260,170,106,106"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="433,88,640,88,640,93,433,93"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="1171,248,1248,248,1248,253,1171,253"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="657,194,823,219"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="837,217,987,237,986,242,836,222"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="419,196,657,202,657,207,418,202"/>
+<area shape="poly" id="edge15_Node000012_Node000009" title=" " alt="" coords="390,212,641,301,699,321,697,326,639,307,388,217"/>
+<area shape="rect" id="Node000010" href="$classline_1_1Matrix.html" title=" " alt="" coords="655,137,825,162"/>
+<area shape="poly" id="edge11_Node000007_Node000010" title=" " alt="" coords="840,150,902,159,964,176,1017,205,1058,236,1055,240,1014,209,962,181,901,164,839,155"/>
+<area shape="rect" id="Node000011" href="$classline_1_1Matrix.html" title=" " alt="" coords="273,131,407,157"/>
+<area shape="poly" id="edge12_Node000010_Node000011" title=" " alt="" coords="421,142,654,146,654,151,421,148"/>
+<area shape="poly" id="edge13_Node000007_Node000012" title=" " alt="" coords="847,334,905,327,962,313,1013,289,1053,261,1056,266,1016,293,964,319,906,332,847,339"/>
+</map>

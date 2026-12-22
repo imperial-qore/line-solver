@@ -1,0 +1,19 @@
+<map id="line::wfn::ResourceLoads" name="line::wfn::ResourceLoads">
+<area shape="rect" id="Node000001" title="The table of get_resource_loads." alt="" coords="207,348,391,373"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,212,192,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="124,245,170,283,225,322,272,346,270,350,223,326,166,287,120,249"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="38,116,125,141"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="82,155,85,187,95,211,90,213,80,189,77,155"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="12,5,151,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="84,59,84,116,79,116,79,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="251,116,381,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="255,147,197,168,153,191,116,214,113,210,150,186,195,163,253,142"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="216,212,381,237"/>
+<area shape="poly" id="edge7_Node000007_Node000005" title=" " alt="" coords="314,155,303,212,298,211,309,154"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="405,212,555,237"/>
+<area shape="poly" id="edge9_Node000008_Node000005" title=" " alt="" coords="361,144,400,163,467,209,464,214,397,168,358,149"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="297,13,335,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="319,52,319,116,313,116,313,52"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="301,251,301,348,296,348,296,251"/>
+<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="474,252,454,290,440,309,423,326,399,341,373,350,371,345,397,336,420,322,436,306,450,287,469,249"/>
+</map>

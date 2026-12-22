@@ -1,0 +1,38 @@
+<map id="include/line/api/fj/fj_ism_green.h" name="include/line/api/fj/fj_ism_green.h">
+<area shape="rect" id="Node000001" title="Green&#39;s independent server model of simultaneous server requests." alt="" coords="393,5,528,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="477,313,548,339"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="529,43,600,70,679,110,718,136,754,166,785,200,811,239,816,253,811,267,793,281,768,292,702,308,628,319,562,325,561,319,628,314,701,303,767,287,791,276,806,264,810,253,806,241,781,203,750,170,715,140,676,115,598,75,527,48"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="733,240,796,265"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="487,43,740,230,737,234,484,48"/>
+<area shape="rect" id="Node000004" href="$fj__harmonic_8h.html" title="Harmonic number H_K = sum_{k=1..K} 1/k." alt="" coords="196,93,372,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="419,48,324,90,322,85,417,43"/>
+<area shape="rect" id="Node000005" href="$fj__types_8h.html" title="Shared return types and arithmetic helpers for the templated fork&#45;join port." alt="" coords="225,167,376,192"/>
+<area shape="poly" id="edge16_Node000001_Node000005" title=" " alt="" coords="449,47,422,83,386,121,332,161,329,157,383,117,418,79,445,44"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="24,240,168,265"/>
+<area shape="poly" id="edge17_Node000001_Node000009" title=" " alt="" coords="393,31,344,36,289,48,235,67,186,95,156,125,133,161,117,197,106,227,101,226,112,195,129,158,152,122,183,91,233,62,288,43,343,31,392,25"/>
+<area shape="rect" id="Node000014" href="$error_8h.html" title="The exception types the port throws." alt="" coords="406,240,523,265"/>
+<area shape="poly" id="edge18_Node000001_Node000014" title=" " alt="" coords="463,45,467,226,461,226,458,45"/>
+<area shape="rect" id="Node000017" href="$matrix_8h.html" title="Dense matrix and non&#45;owning view." alt="" coords="498,167,628,192"/>
+<area shape="poly" id="edge19_Node000001_Node000017" title=" " alt="" coords="476,44,550,154,545,157,471,47"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="290,118,297,153,292,154,284,120"/>
+<area shape="poly" id="edge15_Node000004_Node000009" title=" " alt="" coords="271,121,124,234,120,230,267,117"/>
+<area shape="poly" id="edge6_Node000005_Node000002" title=" " alt="" coords="313,190,348,225,395,263,434,286,473,305,471,310,432,291,392,268,344,229,309,194"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="10,313,73,339"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="225,188,163,195,100,206,47,221,27,231,15,242,9,255,10,270,25,301,21,303,5,272,3,254,10,238,24,226,45,216,99,201,163,190,224,183"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="193,240,280,265"/>
+<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="292,194,258,232,254,228,288,191"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="288,313,347,339"/>
+<area shape="poly" id="edge8_Node000005_Node000008" title=" " alt="" coords="304,192,317,299,312,300,299,193"/>
+<area shape="poly" id="edge9_Node000005_Node000009" title=" " alt="" coords="268,195,143,238,141,233,267,190"/>
+<area shape="poly" id="edge12_Node000005_Node000014" title=" " alt="" coords="328,190,426,232,424,237,326,194"/>
+<area shape="poly" id="edge10_Node000009_Node000006" title=" " alt="" coords="89,267,61,304,57,301,85,264"/>
+<area shape="poly" id="edge11_Node000009_Node000008" title=" " alt="" coords="133,263,276,308,274,314,131,268"/>
+<area shape="poly" id="edge13_Node000014_Node000002" title=" " alt="" coords="475,264,499,301,495,304,470,267"/>
+<area shape="poly" id="edge14_Node000014_Node000008" title=" " alt="" coords="442,268,355,310,353,305,440,263"/>
+<area shape="poly" id="edge20_Node000017_Node000002" title=" " alt="" coords="562,193,538,266,524,301,519,299,533,264,557,191"/>
+<area shape="poly" id="edge22_Node000017_Node000003" title=" " alt="" coords="596,190,721,233,719,238,595,195"/>
+<area shape="poly" id="edge23_Node000017_Node000009" title=" " alt="" coords="498,193,183,241,182,236,497,188"/>
+<area shape="poly" id="edge24_Node000017_Node000014" title=" " alt="" coords="549,194,493,234,490,230,546,190"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="598,240,709,265"/>
+<area shape="poly" id="edge21_Node000017_Node000018" title=" " alt="" coords="579,190,630,229,626,233,576,194"/>
+</map>

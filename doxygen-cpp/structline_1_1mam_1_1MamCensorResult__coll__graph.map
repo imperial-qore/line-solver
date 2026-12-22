@@ -1,0 +1,12 @@
+<map id="line::mam::MamCensorResult&lt; T &gt;" name="line::mam::MamCensorResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The metrics of the &#39;censor&#39; method and its INFO." alt="" coords="73,348,327,373"/>
+<area shape="rect" id="Node000002" href="$structline_1_1mam_1_1MamCensorInfo.html" title="What solver_mam_censor.m reports in INFO, all indices 1&#45;based." alt="" coords="101,252,299,277"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="203,291,203,348,197,348,197,291"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,129,192,154"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="119,163,193,250,188,254,115,166"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="137,5,266,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="172,41,154,56,125,95,106,130,102,127,121,92,150,53,169,37"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="217,121,391,161"/>
+<area shape="poly" id="edge5_Node000006_Node000004" title=" " alt="" coords="238,36,259,53,284,87,299,120,295,122,279,90,255,56,235,40"/>
+<area shape="poly" id="edge4_Node000002_Node000006" title=" " alt="" coords="291,175,273,202,251,230,221,254,218,250,247,226,269,199,286,172"/>
+</map>

@@ -1,0 +1,747 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>api.lossn &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="api.lqn" href="api.lqn.html" />
+    <link rel="prev" title="api.infer" href="api.infer.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">api.lossn</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/api.lossn.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="api.infer.html" class="btn btn-neutral float-left" title="api.infer" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.lqn.html" class="btn btn-neutral float-right" title="api.lqn" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-lossn">
+<h1>api.lossn<a class="headerlink" href="#api-lossn" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-api.lossn">
+<dt class="sig sig-object mat" id="lossn_links">
+<span class="sig-name descname"><span class="pre">lossn_links</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_links" title="Link to this definition"></a></dt>
+<dd><p>Link-level performance measures of a product-form loss network</p>
+<p>For a loss network with offered loads nu, requirement matrix A and capacities C (A n &lt;= C), returns for every link j and route r the probability E(j,r) that link j alone lacks the A(j,r) free units a route-r call needs, the mean occupancy of each link, and the route losses. With the exact methods the link blocking is</p>
+<p>E(j,r) = 1 - G(C - A(j,r) e_j) / G(C),</p>
+<p>where G is the product-form normalization constant and e_j the j-th unit vector, computed from one extra constant per distinct (j, A(j,r)) pair. A route-r call is lost when ANY of its links blocks, so Loss_r is at least max_j E(j,r). The mean occupancy of link j is sum_r A(j,r) QLen_r.</p>
+<p>Supported methods: ‘exact’    (or ‘manjunath’, ‘ms’) Manjunath-style exact recursion ‘rec’      recursive decision diagram (Kirby-Wang style) normalization ‘erlangfp’ Erlang fixed point; E is the per-link Kaufman-Roberts blocking on the reduced loads ‘asy’      Kelly limit; E(j,r) = 1 - (1-a_j)^A(j,r) ‘mci’      Monte Carlo summation; E from the same samples as Loss</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route r (1xR)</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (JxR)</p></li>
+<li><p><strong>C</strong> – Capacity of link j (Jx1)</p></li>
+<li><p><strong>method</strong> – ‘exact’ (default), ‘rec’, ‘erlangfp’, ‘asy’ or ‘mci’</p></li>
+<li><p><strong>options</strong> – lossn_mci options (samples, seed, alpha, gamma), used by ‘mci’</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>E</em> – Blocking probability of route r on link j (JxR; 0 where A(j,r)=0)
+Occ: Mean number of busy units on link j (Jx1)
+Loss: Loss probability of route r (1xR)
+QLen: Mean number of route-r calls in progress (1xR)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">Occ</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">QLen</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_links</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+<span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">Occ</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">QLen</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_links</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">method</span><span class="p">)</span>
+<span class="p">[</span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">Occ</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">QLen</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_links</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">method</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_asy">
+<span class="sig-name descname"><span class="pre">lossn_asy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_asy" title="Link to this definition"></a></dt>
+<dd><p>Computes the fluid limit of a loss network by convex duality</p>
+<p>Scales offered loads nu and capacities C together, nu -&gt; N nu and C -&gt; N C, and returns the limit of the class loss probabilities as N grows (Kelly 1986; Ross 1995, Theorem 5.13). In this limit link j blocks independently with probability a_j, and the a_j solve the complementary slackness conditions</p>
+<p>sum_k A(j,k) nu_k prod_i (1-a_i)^A(i,k) = C_j  if a_j &gt; 0, &lt;= C_j  if a_j = 0,</p>
+<p>the route loss being 1 - prod_j (1-a_j)^A(j,k). With y_j = -log(1-a_j) these are the optimality conditions of the strictly convex problem</p>
+<p>minimize  sum_k nu_k exp(-sum_j A(j,k) y_j) + sum_j C_j y_j,  y &gt;= 0,</p>
+<p>solved here by cyclic coordinate descent, each coordinate by Newton’s method on a concave increasing function. The result needs no summation over states and costs O(J R) per sweep, so it scales to any capacity; it reports zero loss on links that are underloaded at the fluid scale, so it is accurate in heavy (overloaded) traffic and for large C. A and C need not be integral.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route (class) r (1xR)</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (JxR, nonnegative)</p></li>
+<li><p><strong>C</strong> – Capacity of link j (Jx1, nonnegative)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QLen</em> – Mean number of route-r calls in progress, nu_r (1-Loss_r) (1xR)
+Loss: Limiting loss probability of route r (1xR)
+a: Limiting blocking probability of link j (Jx1)
+niter: Number of coordinate-descent sweeps</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QLen</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">a</span><span class="p">,</span><span class="w"> </span><span class="n">niter</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_asy</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>F. P. Kelly, “Blocking probabilities in large circuit-switched networks”,
+Adv. Appl. Probab. 18, 1986. F. P. Kelly, “Loss Networks”, Ann. Appl.
+Probab. 1(3), 1991. K. W. Ross, “Multiservice Loss Models for Broadband
+Telecommunication Networks”, Springer, 1995, Sec. 5.8.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="test_lossn_ross95">
+<span class="sig-name descname"><span class="pre">test_lossn_ross95</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#test_lossn_ross95" title="Link to this definition"></a></dt>
+<dd><p>TEST_LOSSN_ROSS95 Validate the multirate link, asymptotic, per-link and
+revenue-sensitivity functions of the lossn API against the worked examples
+of K. W. Ross, “Multiservice Loss Models for Broadband Telecommunication
+Networks”, Springer, 1995, and against exact references.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_revsens">
+<span class="sig-name descname"><span class="pre">lossn_revsens</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">w</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_revsens" title="Link to this definition"></a></dt>
+<dd><p>Derivative of the long-run revenue rate with respect to offered loads</p>
+<p>A loss network with offered loads nu (unit mean holding times), requirement matrix A and capacities C earns w_k per unit time for each route-k call in progress, so its revenue rate is W = sum_k w_k QLen_k. This function returns the sensitivity dW/dnu_k and the implied costs: the expected revenue lost over the lifetime of an admitted route-k call through the extra blocking it causes to later calls. They satisfy (Ross 1995, Theorem 5.11)</p>
+<p>dW/dnu_k = (1 - B_k) (w_k - c_k),   c_k = W(C) - W(C - A e_k),</p>
+<p>so admitting a route-k call raises revenue only if w_k exceeds c_k. The link implied cost (shadow price) of route k on link j is W(C) - W(C - A(j,k) e_j), the revenue lost when link j alone loses the units of one route-k call.</p>
+<p>Supported methods: ‘exact’ (or ‘manjunath’, ‘ms’), ‘rec’ Theorem 5.11 with exact normalization constants ‘erlangfp’ reduced-load approximation of the implied costs: the link costs c(j,k) solve Ross (1995) eq. 5.21, c(j,k) = sum_l D(j,l,k) eta(j,l) [w_l - sum_{i~=j} c(i,l)], with eta the Erlang fixed point reduced loads and D the change of the Kaufman-Roberts blocking of route l on link j when its capacity drops by A(j,k); then dW/dnu_k = prod_j (1 - E(j,k)) (w_k - sum_j c(j,k)) ‘mci’    Monte Carlo summation: dW/dnu_l = Cov(X_l, r(X))/nu_l from the importance samples, with delta-method confidence intervals</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route k (1xR)</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route k (JxR)</p></li>
+<li><p><strong>C</strong> – Capacity of link j (Jx1)</p></li>
+<li><p><strong>w</strong> – Revenue per unit time of a route-k call in progress (1xR)</p></li>
+<li><p><strong>method</strong> – ‘exact’ (default), ‘rec’, ‘erlangfp’ or ‘mci’</p></li>
+<li><p><strong>options</strong> – lossn_mci options (samples, seed, alpha, gamma), used by ‘mci’</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>dW</em> – Revenue sensitivity dW/dnu_k (1xR)
+c: Route implied cost c_k (1xR; NaN if a route-k call never fits)
+W: Revenue rate sum_k w_k QLen_k
+clink: Link implied cost of route k on link j (JxR; 0 where A(j,k)=0)
+ci: ‘mci’ only: struct with .revsens (1xR), .revsensCI (Rx2) and</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">dW</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">W</span><span class="p">,</span><span class="w"> </span><span class="n">clink</span><span class="p">,</span><span class="w"> </span><span class="n">ci</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_revsens</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">w</span><span class="p">)</span>
+<span class="p">[</span><span class="n">dW</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">W</span><span class="p">,</span><span class="w"> </span><span class="n">clink</span><span class="p">,</span><span class="w"> </span><span class="n">ci</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_revsens</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">w</span><span class="p">,</span><span class="w"> </span><span class="n">method</span><span class="p">)</span>
+<span class="p">[</span><span class="n">dW</span><span class="p">,</span><span class="w"> </span><span class="n">c</span><span class="p">,</span><span class="w"> </span><span class="n">W</span><span class="p">,</span><span class="w"> </span><span class="n">clink</span><span class="p">,</span><span class="w"> </span><span class="n">ci</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_revsens</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">w</span><span class="p">,</span><span class="w"> </span><span class="n">method</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>K. W. Ross, “Multiservice Loss Models for Broadband Telecommunication
+Networks”, Springer, 1995, Sec. 5.7 and 6.3. F. P. Kelly, “Routing in
+circuit-switched networks: optimization, shadow prices and
+decentralization”, Adv. Appl. Probab. 20, 1988.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_kr_asy">
+<span class="sig-name descname"><span class="pre">lossn_kr_asy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rho</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_kr_asy" title="Link to this definition"></a></dt>
+<dd><p>Normal approximation of multirate single-link blocking for large C</p>
+<p>In the critically loaded regime, where C and the offered loads grow together with sum_k b_k rho_k / C -&gt; 1, the normalized occupancy of a stochastic knapsack converges to a truncated multivariate normal law (Kelly 1991; Ross 1995, Theorem 2.8) and blocking is asymptotically proportional to the call size (Ross 1995, Corollary 2.7). For a knapsack of fixed capacity C the resulting approximation is</p>
+<p>alpha   = (C - sum_k b_k rho_k) / sqrt(C), sigma^2 = sum_k b_k^2 rho_k / C, delta   = phi(alpha/sigma) / (sigma Phi(alpha/sigma)), B_k     = b_k delta / sqrt(C),</p>
+<p>with phi and Phi the standard normal density and distribution function. B_k is capped at 1. The approximation is accurate when |alpha| is small (roughly below 1); far from critical loading use lossn_kr for the exact values, or lossn_asy for the fluid (Kelly) limit.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (1xK, nonnegative)</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (1xK, nonnegative)</p></li>
+<li><p><strong>C</strong> – Link capacity (positive)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>B</em> – Approximate blocking probability of class k (1xK)
+alpha: Normalized spare capacity (C - sum b rho)/sqrt(C)
+sigma: Normalized occupancy standard deviation
+delta: Blocking per unit of call size, times sqrt(C)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="nb">alpha</span><span class="p">,</span><span class="w"> </span><span class="n">sigma</span><span class="p">,</span><span class="w"> </span><span class="n">delta</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_kr_asy</span><span class="p">(</span><span class="n">rho</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>K. W. Ross, “Multiservice Loss Models for Broadband Telecommunication
+Networks”, Springer, 1995, Sec. 2.7. M. I. Reiman, “A critically loaded
+multirate link with trunk reservation”, Queueing Systems 9, 1991.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_kr">
+<span class="sig-name descname"><span class="pre">lossn_kr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rho</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_kr" title="Link to this definition"></a></dt>
+<dd><p>Exact occupancy distribution and per-class blocking of a stochastic knapsack</p>
+<p>A single link of C bandwidth units is offered K classes of calls. Class k arrives as a Poisson process with offered load rho_k (arrival rate times mean holding time) and holds b_k units for the whole call; a call that finds fewer than b_k free units is lost. The occupancy distribution q(n) = P(n units busy), n = 0..C, satisfies the Kaufman-Roberts recursion</p>
+<p>n q(n) = sum_k b_k rho_k q(n - b_k),   q(n) = 0 for n &lt; 0,</p>
+<p>and a class-k call is blocked when more than C - b_k units are busy,</p>
+<p>B_k = sum_{n = C-b_k+1}^{C} q(n).</p>
+<p>The result is insensitive to the holding-time distributions beyond their means. A class with b_k = 0 is never blocked; a class with b_k &gt; C always is.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (1xK, nonnegative)</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (1xK, nonnegative integers)</p></li>
+<li><p><strong>C</strong> – Link capacity in bandwidth units (nonnegative integer)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>q</em> – Occupancy distribution, q(n+1) = P(n units busy), n = 0..C (1x(C+1))
+B: Blocking probability of class k (1xK)
+QLen: Mean number of class-k calls in progress, rho_k (1 - B_k) (1xK)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">q</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">,</span><span class="w"> </span><span class="n">QLen</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_kr</span><span class="p">(</span><span class="n">rho</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>J. S. Kaufman, “Blocking in a Shared Resource Environment”, IEEE Trans.
+Commun. 29(10), 1981. J. W. Roberts, “A Service System with Heterogeneous
+User Requirements”, 1981. K. W. Ross, “Multiservice Loss Models for
+Broadband Telecommunication Networks”, Springer, 1995, Sec. 2.2.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="test_lossn_mci">
+<span class="sig-name descname"><span class="pre">test_lossn_mci</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#test_lossn_mci" title="Link to this definition"></a></dt>
+<dd><p>TEST_LOSSN_MCI Validate Monte Carlo summation for loss networks
+against exact enumeration, Erlang-B, and the Erlang fixed point.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="test_lossn_manjunath">
+<span class="sig-name descname"><span class="pre">test_lossn_manjunath</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#test_lossn_manjunath" title="Link to this definition"></a></dt>
+<dd><p>TEST_LOSSN_MS Validate the Manjunath-Sikdar transform for loss networks
+against Erlang-B, exact box enumeration, and the Monte Carlo estimator.</p>
+</dd></dl>
+
+<dl class="mat script">
+<dt class="sig sig-object mat" id="mexify_lossn">
+<span class="sig-name descname"><span class="pre">mexify_lossn</span></span><a class="headerlink" href="#mexify_lossn" title="Link to this definition"></a></dt>
+<dd><p>&#64;brief MATLAB Coder script to generate MEX functions for <a href="#id1"><span class="problematic" id="id2">lossn_</span></a> module.</p>
+<p>This script generates MEX (MATLAB Executable) versions of loss-network
+functions for improved performance.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">CODER</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.CONFIG</span></code>, <code class="docutils literal notranslate"><span class="pre">CODER.TYPEOF</span></code>, <code class="docutils literal notranslate"><span class="pre">CODEGEN</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_rec">
+<span class="sig-name descname"><span class="pre">lossn_rec</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_rec" title="Link to this definition"></a></dt>
+<dd><p>[QLEN, LOSS, LG, NITER] = LOSSN_REC(NU, A, C)
+Exact analysis of a loss network by MDD-rec: the normalising constant is the
+sum of a product form over the admissible set {n &gt;= 0 : A n &lt;= C}, which is
+what a decision diagram holding that set computes in one memoised walk.</p>
+<p>A Kelly loss network carries offered load nu_r on route r and admits a call
+only while the resource constraint A n &lt;= C still holds after it. The
+stationary law is the truncation of independent Poisson counts to that set,</p>
+<blockquote>
+<div><p>P(n) = (1/G) prod_r nu_r^{n_r} / n_r!,   G = sum_{A n &lt;= C} prod_r …,</p>
+</div></blockquote>
+<p>so g_r(k) = nu_r^k/k! and MDD_REC returns G. By PASTA the acceptance
+probability of a class-r call is the ratio of two such constants,</p>
+<blockquote>
+<div><p>1 - B_r = G(C - A e_r) / G(C),</p>
+</div></blockquote>
+<p>which is one further diagram per class.</p>
+<p>WHY THIS EXISTS ALONGSIDE LOSSN_MANJUNATH. The Manjunath-Sikdar transform
+evaluates G exactly as a multidimensional residue, and the residue argument
+counts WHOLE UNITS: it needs an integral A and C. On a region declaring a
+fractional class size or capacity the analyzer had no exact route at all and
+fell back to the Erlang fixed point, an approximation. MDD-rec needs only
+that the admissible set be finite and bounded coordinate by coordinate, which
+a fractional constraint still is, so it is exact there too. It is also an
+exact alternative to the Monte Carlo summation LOSSN_MCI estimates.</p>
+<p>– Input
+NU   : 1 x K offered load per class
+A    : J x K non-negative resource requirement matrix
+C    : J x 1 capacity vector
+– Output
+QLEN : 1 x K mean number of class-r calls in progress (the carried load)
+LOSS : 1 x K blocking probability
+LG   : log of the normalising constant G(C)
+NITER: number of diagram walks performed, K + 1</p>
+<p>– Reference
+F. P. Kelly, “Loss networks”, Annals of Applied Probability 1(3), 1991.
+S. Balsamo, A. Marin, I. Stojic, “Computation of the normalising constant for
+product-form models of distributed systems with synchronisation”, Future
+Generation Computer Systems 111 (2020) 475-490.</p>
+<p>See also <code class="docutils literal notranslate"><span class="pre">LOSSN_MANJUNATH</span></code>, <code class="docutils literal notranslate"><span class="pre">LOSSN_ERLANGFP</span></code>, <code class="docutils literal notranslate"><span class="pre">LOSSN_MCI</span></code>, <code class="docutils literal notranslate"><span class="pre">MDD_REC</span></code>.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_mci">
+<span class="sig-name descname"><span class="pre">lossn_mci</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_mci" title="Link to this definition"></a></dt>
+<dd><p>Estimates the product-form normalization constant and class blocking probabilities of a loss network by Monte Carlo summation.</p>
+<p>Implements the importance-sampling Monte Carlo summation method of Ross and Wang, “Monte Carlo Summation Applied to Product-Form Loss Networks”, Probability in the Engineering and Informational Sciences, 6 (1992), 323-348.</p>
+<p>A loss network has links j=1..J with capacity C(j) and classes (routes) r=1..R with offered load nu(r) and per-link circuit requirement A(j,r). The state n=(n_1,..,n_R) is feasible iff A*n &lt;= C (set Omega). The equilibrium distribution is product form with normalization constant g(C) = sum_{n in Omega} prod_r nu(r)^n_r / n_r! . The class-r acceptance probability is 1-beta_r = g(C-A(:,r))/g(C).</p>
+<p>States are sampled from the importance distribution (Eq. 6) p(n) = (1/c) prod_r gamma_r^n_r / n_r!,  n in {0..N_1}x..x{0..N_R}, with N_r = min_j floor(C_j/A_jr) over A_jr&gt;0. Ratio estimators (Eq. 8) give unbiased/consistent g and consistent blocking with delta-method confidence intervals.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route (class) r (1xR vector)</p></li>
+<li><p><strong>A</strong> – Circuit requirement of link j for route r (JxR matrix)</p></li>
+<li><p><strong>C</strong> – Available capacity of link j (Jx1 vector)</p></li>
+<li><p><strong>options</strong> – struct with optional fields: samples (default 1e5),</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QLen</em> – Mean carried load (E[n_r]) for route r (1xR)
+Loss: Blocking probability beta_r for route r (1xR)
+lG: Log of the estimated normalization constant g(C)
+ci: struct with confidence intervals and point estimates:
+nsamples: Number of Monte Carlo samples used</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QLen</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">lG</span><span class="p">,</span><span class="w"> </span><span class="n">ci</span><span class="p">,</span><span class="w"> </span><span class="n">nsamples</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_mci</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+<span class="p">[</span><span class="n">QLen</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">lG</span><span class="p">,</span><span class="w"> </span><span class="n">ci</span><span class="p">,</span><span class="w"> </span><span class="n">nsamples</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_mci</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_kr_dim">
+<span class="sig-name descname"><span class="pre">lossn_kr_dim</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">rho</span></em>, <em class="sig-param"><span class="pre">b</span></em>, <em class="sig-param"><span class="pre">Btarget</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_kr_dim" title="Link to this definition"></a></dt>
+<dd><p>Dimensions a multirate link by the Kaufman-Roberts recursion</p>
+<p>Returns the smallest integer capacity C such that every class of the stochastic knapsack (see lossn_kr) has blocking B_k(C) no larger than its target. The unnormalized Kaufman-Roberts terms</p>
+<p>n q(n) = sum_k b_k rho_k q(n - b_k),   q(0) = 1,</p>
+<p>do not depend on C, so the search extends a single recursion one unit at a time and evaluates B_k(C) = sum_{n&gt;C-b_k} q(n) / sum_{n&lt;=C} q(n) at each step, at a total cost of O(C K). The search scans every C upwards rather than bisecting because the blocking of a wide class need not decrease monotonically in C (Ross 1995, Sec. 2.6).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>rho</strong> – Offered load of class k (1xK, nonnegative)</p></li>
+<li><p><strong>b</strong> – Bandwidth units held by a class-k call (1xK, nonnegative integers)</p></li>
+<li><p><strong>Btarget</strong> – Blocking target, scalar or 1xK, each in (0,1]</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>C</em> – Smallest capacity with B_k(C) &lt;= Btarget_k for all k
+B: Blocking probabilities at that capacity (1xK)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">C</span><span class="p">,</span><span class="w"> </span><span class="n">B</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_kr_dim</span><span class="p">(</span><span class="n">rho</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">Btarget</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_erlangfp">
+<span class="sig-name descname"><span class="pre">lossn_erlangfp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_erlangfp" title="Link to this definition"></a></dt>
+<dd><p>Computes performance metrics for loss networks using Erlang FP</p>
+<p>Uses the Erlang fixed point (reduced-load) approximation to compute performance metrics for loss networks. Calls on route r arrive according to Poisson rate nu_r with unit mean service times. Link capacity requirements are: sum_r A(j,r) n(j,r) &lt;= C(j) for all links j. Each link is solved in isolation by the Kaufman-Roberts recursion on the loads thinned by the other links, so a route asking for A(j,r) &gt; 1 units is blocked when fewer than A(j,r) units are free; with unit requirements this is Kelly’s Erlang fixed point.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Arrival rate of route (class) r (1xR vector)</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (JxR matrix)</p></li>
+<li><p><strong>C</strong> – Available capacity of link j (Jx1 vector)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QLen</em> – Mean queue-length for route r
+Loss: Loss probability for route r
+E: Blocking probability of route r on link j (JxR matrix)
+niter: Number of iterations required for convergence</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QLen</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">E</span><span class="p">,</span><span class="w"> </span><span class="n">niter</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_erlangfp</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>[QLen,Loss,E,niter] = LOSSN_ERLANGFP(nu,A,C)
+Erlang fixed point (reduced-load) approximation for loss networks</p>
+<p>Calls (i.e., jobs) on route (i.e., class) r arrive according to Poisson
+rate nu_r, r=1..R. Call service times on route r have unit mean.</p>
+<dl class="simple">
+<dt>Link capacity requirements are:</dt><dd><p>sum_r A(j,r) n(j,r) &lt;= C(j)</p>
+</dd>
+</dl>
+<p>for all links j=1..J, where n(j,r) counts the calls on route r on link j.</p>
+<p>Link j sees route r offered at nu_r thinned by the blocking of r on every
+OTHER link, and its occupancy distribution is the Kaufman-Roberts one
+(Kaufman 1981, Roberts 1981), so B(j,r) = P(more than C(j)-A(j,r) units
+busy). Unit requirements reduce this to Kelly’s Erlang fixed point; the
+earlier form fed the multi-unit load to Erlang B, which counted a call of
+size a as a single unit and ran to the iteration cap 40% low.</p>
+<p>INPUT:
+nu  (1xR): arv. rate of route (class) r = 1..R
+A   (J,R): capacity requirement of link j for route r = 1..R
+C   (J,1): available capacity of link j</p>
+<p>OUTPUT:
+Q   (1xR): mean queue-length for route r = 1..R calls
+L   (1xR): loss probability for route r = 1..R calls
+E   (JxR): blocking probability of route r on link j</p>
+<p>NOTE: nu_r may be replaced by a utilization rho_r=nu_r/mu_r, where mu_r
+is the service rate for route r.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="lossn_manjunath">
+<span class="sig-name descname"><span class="pre">lossn_manjunath</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nu</span></em>, <em class="sig-param"><span class="pre">A</span></em>, <em class="sig-param"><span class="pre">C</span></em><span class="sig-paren">)</span><a class="headerlink" href="#lossn_manjunath" title="Link to this definition"></a></dt>
+<dd><p>Exact normalization constant and blocking probabilities of a loss network</p>
+<p>Calls on route r arrive according to a Poisson process of rate nu_r with unit mean holding time, so nu_r is the offered load. A call is admitted only if it leaves every link within capacity,</p>
+<p>sum_r A(j,r) n_r &lt;= C(j),   j = 1 … J,</p>
+<p>and is lost otherwise. The admissible set is coordinate convex, so by Kelly’s truncation theorem the stationary distribution is the truncated product form</p>
+<p>p(n) = (1/g(C)) prod_r nu_r^{n_r} / n_r!,   A n &lt;= C,</p>
+<p>and every metric follows from ratios of the normalization constant</p>
+<p>g(C) = sum_{A n &lt;= C} prod_r nu_r^{n_r} / n_r! E[n_r]  = nu_r g(C - A e_r) / g(C) Loss_r  = 1 - g(C - A e_r) / g(C)</p>
+<p>because a class r call is blocked exactly when the state cannot absorb one more unit of its own requirement vector.</p>
+<p>g(C) is evaluated exactly by the transform technique of Manjunath and Sikdar. Writing the indicator of each constraint as a contour integral turns the sum into a J-fold integral over the unit circle whose integrand factorizes into the z-transforms of the per-route terms,</p>
+<p>g(C) = oint … oint prod_j [ (z_j^{C_j+1}-1) / (z_j^{C_j+1}(z_j-1)) ] prod_r Fcal_r(z_1^{A_1r} … z_J^{A_Jr}) dz_1 … dz_J.</p>
+<p>Inside the unit circle the only pole in z_j is at the origin, of order C_j+1, so each integration is a residue and hence a Taylor coefficient. The routine therefore builds the generating function as a multivariate power series truncated at degree C_j in z_j, one shift-and-accumulate convolution per route, and each ‘&lt;=’ constraint is discharged by summing the coefficients of degrees 0 … C_j along that dimension. Truncation is exact because A is nonnegative: a monomial above degree C_j can never contribute to an extracted coefficient.</p>
+<p>Contour integrations are interleaved with the product rather than deferred to the end: variable z_j is created when the first route with A(j,r) ~= 0 is multiplied in and integrated out immediately after the last one, so the peak memory is the product of (C_j+1) over the simultaneously live links, an induced width, rather than over all J links.</p>
+<p>Unlike lossn_erlangfp this is exact rather than a reduced-load approximation, and unlike lossn_mci it carries no sampling error, which matters for rare blocking: a loss probability of 1e-4 recovered from a simulated or sampled throughput is dominated by the estimator variance. The cost is prod_j (C_j+1) memory over the live links, so it is exact but not unconditionally cheap; use lossn_mci when that product is prohibitive.</p>
+<p>A and C must be integer valued, since the residue argument counts whole units of capacity. Each row is divided by the greatest common divisor of its entries and of C(j), which is exact and shrinks the corresponding dimension. Routes appearing in no constraint never block and contribute a factor exp(nu_r) to g(C).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>nu</strong> – Offered load of route (class) r (1xR vector)</p></li>
+<li><p><strong>A</strong> – Capacity requirement of link j for route r (JxR nonnegative integers)</p></li>
+<li><p><strong>C</strong> – Available capacity of link j (Jx1 nonnegative integers)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>QLen</em> – Mean carried load E[n_r] for route r (1xR)
+Loss: Blocking probability for route r (1xR)
+lG: Log of the exact normalization constant g(C)
+niter: Number of iterations, always 1 (direct method)</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">QLen</span><span class="p">,</span><span class="w"> </span><span class="n">Loss</span><span class="p">,</span><span class="w"> </span><span class="n">lG</span><span class="p">,</span><span class="w"> </span><span class="n">niter</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">lossn_manjunath</span><span class="p">(</span><span class="n">nu</span><span class="p">,</span><span class="w"> </span><span class="n">A</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="p">)</span>
+</pre></div>
+</div>
+<p class="rubric">References</p>
+<p>D. Manjunath and B. Sikdar, Integral Expressions for the Numerical
+Evaluation of Product Form Expressions Over Irregular Multidimensional
+Integer Spaces.</p>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="api.infer.html" class="btn btn-neutral float-left" title="api.infer" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="api.lqn.html" class="btn btn-neutral float-right" title="api.lqn" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

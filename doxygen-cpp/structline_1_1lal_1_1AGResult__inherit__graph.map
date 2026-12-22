@@ -1,0 +1,5 @@
+<map id="line::lal::AGResult" name="line::lal::AGResult">
+<area shape="rect" id="Node000001" title="The result of an AG decomposition (LALRCATResult, LALMeanFieldResult, LALGroupedResult)." alt="" coords="5,79,144,104"/>
+<area shape="rect" id="Node000002" href="$structline_1_1lal_1_1Result.html" title="The result container shared by the LAL solver paths (LALCTMCResult, the AG decomposition results,..." alt="" coords="15,5,134,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="77,44,77,79,72,79,72,44"/>
+</map>

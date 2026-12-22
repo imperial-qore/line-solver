@@ -1,0 +1,23 @@
+<map id="line::sym::CtmcMeasures" name="line::sym::CtmcMeasures">
+<area shape="rect" id="Node000001" title="Stationary distribution together with the measures taken from it." alt="" coords="1135,169,1321,194"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="823,131,1009,157"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1024,154,1135,168,1134,173,1023,159"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="193,273,280,298"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="294,290,304,291,373,291,692,280,831,269,1009,247,1060,239,1110,225,1198,192,1200,197,1111,231,1061,244,1010,252,832,274,692,285,373,296,304,296,293,295"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="244,259,265,216,282,196,303,179,332,170,381,163,520,152,822,142,823,148,520,157,381,168,333,175,305,184,286,199,270,219,249,261"/>
+<area shape="rect" id="Node000009" href="$structline_1_1sym_1_1CtmcMeasure.html" title="One weighted sum of the stationary distribution, or a ratio of two." alt="" coords="397,229,577,254"/>
+<area shape="poly" id="edge11_Node000009_Node000003" title=" " alt="" coords="294,286,333,286,373,281,419,268,459,252,461,256,421,273,374,287,333,291,294,292"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,265,144,305"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="157,283,193,283,193,288,157,288"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="423,53,552,78"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="566,67,696,78,799,92,849,109,892,129,889,134,847,114,798,97,695,83,566,73"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="847,13,985,38"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="553,47,601,39,731,27,846,23,847,28,732,32,602,44,554,52"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="835,197,997,237"/>
+<area shape="poly" id="edge12_Node000008_Node000005" title=" " alt="" coords="524,82,602,120,723,163,835,195,833,200,722,168,600,125,522,87"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="217,53,256,78"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="270,63,423,63,423,68,270,68"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="963,41,1034,71,1112,108,1209,166,1206,171,1109,113,1032,76,961,46"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="1011,219,1061,218,1110,213,1153,204,1192,192,1194,197,1155,209,1111,219,1061,224,1011,225"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="591,233,834,219,835,225,591,238"/>
+</map>

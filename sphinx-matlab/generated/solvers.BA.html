@@ -1,0 +1,862 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>solvers.BA &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="solvers.CTMC" href="solvers.CTMC.html" />
+    <link rel="prev" title="solvers.AUTO" href="solvers.AUTO.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.constant.html">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">solvers.BA</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/solvers.BA.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="solvers.AUTO.html" class="btn btn-neutral float-left" title="solvers.AUTO" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.CTMC.html" class="btn btn-neutral float-right" title="solvers.CTMC" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="solvers-ba">
+<h1>solvers.BA<a class="headerlink" href="#solvers-ba" title="Link to this heading"></a></h1>
+<dl class="mat function" id="module-solvers.BA">
+<dt class="sig sig-object mat" id="ba_open_aba_bjb">
+<span class="sig-name descname"><span class="pre">ba_open_aba_bjb</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_open_aba_bjb" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X] = BA_OPEN_ABA_BJB(SN, METHOD)</p>
+<p>Asymptotic (ABA) and balanced job (BJB) bounds for a single-class OPEN
+(transaction) workload, Lazowska et al. (1984), Tables 5.1 and 5.2; the
+balanced bounds are Zahorjan et al. (1982).</p>
+<p>With arrival rate lambda, queueing-station demands D_k = V_k/mu_k, their sum
+D, their maximum Dmax and the mean Davg = D/K+ over the K+ stations with
+positive demand:</p>
+<blockquote>
+<div><p>throughput   X = lambda, exact, for lambda &lt; 1/Dmax (lambda_sat = 1/Dmax)
+ABA          R &gt;= D, and no finite pessimistic bound exists
+BJB          D/(1-lambda*Davg) &lt;= R &lt;= D/(1-lambda*Dmax)</p>
+</div></blockquote>
+<p>The BJB pair follows from R = sum_k D_k/(1-lambda*D_k) on a separable
+single-server network: each term is at most D_k/(1-lambda*Dmax), and
+x/(1-lambda*x) is convex, so Jensen over the K+ loaded stations gives the
+balanced lower bound. Delay stations add their demand Z to both sides.</p>
+<p>Per station, T = lambda*V and U = lambda*D are exact on both sides. The
+per-visit residence time is bracketed by 1/mu &lt;= R_k &lt;= (1/mu)/(1-lambda*Dmax)
+under BJB (the balanced lower bound holds for the sum, not station by
+station, so the per-station lower side stays the ABA one), and by
+1/mu &lt;= R_k &lt;= Inf under ABA. C is the system response time.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_snc_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_snc_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_snc_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ENV] = SOLVER_BA_SNC_ANALYZER(SN, OPTIONS)</p>
+<p>Stochastic network calculus UPPER bound on the mean response times and queue
+lengths of a feed-forward open network, valid for EVERY work-conserving
+scheduling policy at every station. The api family in matlab/src/api/snc
+supplies the envelope algebra; this analyzer maps the LINE model onto it,
+propagates envelopes hop by hop, and reads the bound back per station and
+class.</p>
+<p>UNITS ARE JOBS, NOT WORK. The arrival envelope counts jobs and the service
+element is snc_srv_exp, the counting process of an Exp(mu) server. That is
+what lets a departure envelope from one station be the arrival envelope of
+the next: a service-time work unit differs from station to station, a job
+does not. On a single M/M/1 the resulting backlog bound decays as
+(lambda/mu)^n and the delay bound as exp(-(mu-lambda)*d), both exact rates.</p>
+<p>BOUND CONVENTION. R(i,r) is snc_mean_delay of the (arrival, service) envelope
+pair at that station, i.e. the integral of the delay tail bound, so each
+entry is a valid upper bound on its own. Q follows by Little’s law from the
+bounded R and the EXACT throughput T (an open network’s per-class rates are
+fixed by the traffic equations, not by the policy), and so does the per-class
+system response time C. U is exact for the same reason.</p>
+<dl class="simple">
+<dt>WHAT IS ASSUMED, and refused when it does not hold:</dt><dd><ul class="simple">
+<li><p>fully open network with a Source, no delay station, one server per station</p></li>
+<li><p>exponential service; the source may be any Markovian (D0,D1) process</p></li>
+<li><p>FEED-FORWARD at the station level: the station graph must be acyclic, so
+that the cross traffic of a station is always determined upstream of it</p></li>
+<li><p>DETERMINISTIC ROUTING downstream of the Source: a probabilistic split of
+an already-queued flow has no exponential-form envelope short of bounding
+the split by the whole flow, which would report a false instability.
+Splitting AT a Poisson Source is exact and is allowed</p></li>
+<li><p>classes sharing a station must have the SAME service rate, since the
+blind-multiplexing leftover subtracts job counts from a job-count
+capacity</p></li>
+<li><p>independence of the flow of interest and its cross traffic, and of the
+stations; the dependent case needs a Hoelder split that the elementary
+envelope algebra does not implement</p></li>
+</ul>
+</dd>
+</dl>
+<p>TIGHTNESS. This is a policy-robust bound, so it is loose on the mean: 2.4x
+the exact M/M/1 mean response time at rho = 0.1 and 10.4x at rho = 0.95. Its
+sharp object is the TAIL, whose decay rate it reproduces exactly; reach it
+through SolverBA.getDelayPerc / getBacklogPerc / getPercTable rather than
+through the mean columns when the quantile is what matters.</p>
+<p>Reference: M. Fidler and A. Rizk (2015). A Guide to the Stochastic Network
+Calculus. IEEE Communications Surveys and Tutorials 17(1), 92-105.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_qrf_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_qrf_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_qrf_analyzer" title="Link to this definition"></a></dt>
+<dd><p>SOLVER_BA_QRF_ANALYZER Adapter for QRF library functions within SolverBA</p>
+<p>[QN,UN,RN,TN,CN,XN,RUNTIME] = SOLVER_BA_QRF_ANALYZER(SN, OPTIONS)</p>
+<p>Bridges the LINE sn struct to QRF (Quadratic Reduction Framework) library
+functions for approximating performance metrics of single-class closed
+queueing networks with PH service.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_bpt_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_bpt_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_bpt_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME] = SOLVER_BA_BPT_ANALYZER(SN, OPTIONS)</p>
+<p>Achievable-region LOWER bound on the mean response times of a multiclass
+open Markovian network, valid for EVERY non-idling scheduling policy at
+every station. The polyhedron is the first-order linear-programming
+relaxation of the achievable region (NPFQN_BND_BPT); this analyzer maps the
+LINE model onto it and reads the bound back per station and class.</p>
+<p>CLASS SPACE. The reference’s “class” is a buffer: one exponential service
+rate, one Markovian routing law. LINE’s (station, job class) pair is exactly
+that, so a pair carrying traffic becomes one LP class, the Source is absorbed
+into the external arrival vector, and class switching needs no special
+treatment because sn.rt already carries it.</p>
+<p>BOUND CONVENTION. R(i,r) is obtained by minimizing x over the polyhedron
+with the objective set to the unit vector of that pair, so each entry is a
+valid lower bound on its own. Q follows by Little’s law from the bounded
+R and the EXACT throughput T (an open network’s per-class rates are fixed by
+the traffic equations, not by the policy), and so does the per-class system
+response time C. U is exact for the same reason.</p>
+<p>TIGHTNESS. The relaxation is exact on M/M/1 and tight on the externally fed
+classes, but it is weak on a class whose arrivals are all internal: the
+only term coupling x_r to the second-moment block carries the factor
+lambda0_r, so an internally fed class can fall back to its own mean service
+time. That is a property of the first-order relaxation, not of this port;
+the reference’s remedy is the higher-order (nonlinear/semidefinite)
+characterizations of its Section 5.</p>
+<p>Reference: D. Bertsimas, I. Paschalidis, J. Tsitsiklis (1994). Optimization
+of multiclass queueing networks: polyhedral and nonlinear characterizations
+of achievable performance. Annals of Applied Probability 4(1), 43-75.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_spnlp_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_spnlp_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_spnlp_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME] = SOLVER_BA_SPNLP_ANALYZER(SN, OPTIONS)</p>
+<p>Linear-programming bounds on the mean marking and the throughputs of a
+stochastic timed Petri net. The polytope and the LP are SPN_LPBND; this
+analyzer maps the LINE model onto them and reads one side of the bracket back
+per place and class.</p>
+<p>METHOD NAMES. Four, in two families:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>spnlp2.upper     Markovian LP, upper side          exponential firing,</dt><dd><p>phase-type expanded</p>
+</dd>
+</dl>
+<p>spnlp2.lower     Markovian LP, lower side          (Liu 1998, Sec. 7)
+spnlp1.upper  operational LP, upper side        any phase-type firing
+spnlp1.lower  operational LP, lower side        any phase-type firing</p>
+</div></blockquote>
+<p>The operational variant drops the second-moment, covariance and Little’s-law
+families and the whole E[X_p e_t] block with them, which is what removes the
+exponential requirement. It is much looser, and is the reference’s own
+“without Markovian assumption” column.</p>
+<p>BOUND CONVENTION. Q(i,r) is the reported side of the bracket on the mean
+number of class-r tokens in place i. T(i,r) is the same side of the bracket
+on the token throughput of that place, and R follows by Little’s law from the
+two. U(i,r) = Q(i,r) DELIBERATELY: a Place is an INF station and LINE reports
+U = Q at an infinite server, which is what SolverCTMC and
+SOLVER_NC_SPN_ANALYZER both do on the same net. The reference’s place
+utilization 1 - P(m = 0) is a different quantity and is not this column.</p>
+<p>A TRANSITION GETS NO ROW. It is a StatefulNode and not a Station, so it has
+no station index; the mode throughputs and enabling probabilities the LP also
+brackets stay inside SPN_LPBND’s return value, the same way SPN_METRICS keeps
+modeTput and modeUtil off the table.</p>
+<p>THE TWO SIDES ARE NOT ONE SOLVE. Each reported cell is its own linear form,
+minimised and maximised over the same polytope, so a ‘.upper’ run and a
+‘.lower’ run cost the same and neither is derivable from the other.</p>
+<p>HOW TIGHT. The reference’s own Table 2 measures it on a four-server
+production line: the upper side lands 2% to 11% above simulation and the
+lower side 30% to 40% below it, both comfortably inside the operational
+bounds it also reports. Expect a usable upper bound and a weak lower one.</p>
+<p>Reference: Z. Liu (1998). Performance analysis of stochastic timed Petri nets
+using linear programming approach. IEEE Transactions on Software Engineering
+24(11), 1014-1030.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME,ITER] = SOLVER_BA_ANALYZER(QN, OPTIONS)</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_spnlp_refusal">
+<span class="sig-name descname"><span class="pre">ba_spnlp_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_spnlp_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = BA_SPNLP_REFUSAL(SN, METHOD)</p>
+<p>The structural premises of the ‘spnlp’ family, in one place: the reason the
+resolved METHOD cannot bound the net SN, or ‘’ when it can. Empty for every
+name outside the family.</p>
+<p>ONE PREDICATE, TWO CALLERS. solver_ba_spnlp_analyzer asks it before building
+the polytope and raises what it returns; BA_METHOD_REFUSAL asks it so that
+supportsModelMethod, findSolver and listValidMethods report the same
+sentence. Until it existed the mode rules lived in SPN_LPBND alone, so on a
+net with an Erlang mode model.help called ‘spnlp2.upper’ runnable and the run
+raised; and with no rule at all a queueing network answered
+supportsModelMethod(‘spnlp2.upper’) with yes.</p>
+<p>THE RULES ARE SPN_LPBND’S OWN, restated over sn.nodeparam so that a
+predicate can answer them without assembling an LP: the model must hold
+Transition and Place nodes; a Place must not carry an embedded queue (the
+relaxation has one variable per (place, class) marking and no notion of a
+local queue); and every firing mode must be timed with a finite constant
+rate – an IMMEDIATE mode and a marking-dependent rate (setFiringRateDependence)
+are each refused by name, as is a firing law that is not phase-type at all. A
+MULTI-SERVER mode is expanded into K single-server copies (the reference’s
+Section 7 K-fold transitions), which needs a finite bound on its enabling
+degree and an exponential firing time: an infinite-server mode whose input
+levels no P-invariant bounds, and a multi-server phase-type mode, are refused. A PHASE-TYPE law with more than one phase is where the
+two variants part: the operational pair ‘spnlp1.*’ reads only its mean and
+admits it as it is; the Markovian pair ‘spnlp2.upper’/’spnlp2.lower’ expands
+it into the state machine of its phases (the reference’s Section 7), which
+LINE’s restart-on-disable semantics matches only when no other mode can
+disable it before it fires, so a phase-type mode that another mode can
+disable (by removing tokens from one of its input levels or adding tokens to
+one of its inhibitor levels) is refused there. SPN_LPBND keeps its own copies
+of these tests as the library’s guard; the sentences here are the same ones
+it raises.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="solver_ba_bgt_analyzer">
+<span class="sig-name descname"><span class="pre">solver_ba_bgt_analyzer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#solver_ba_bgt_analyzer" title="Link to this definition"></a></dt>
+<dd><p>[Q,U,R,T,C,X,LG,RUNTIME] = SOLVER_BA_BGT_ANALYZER(SN, OPTIONS)</p>
+<p>Piecewise-linear Lyapunov UPPER bound on the steady-state queue lengths of a
+multitype open Markovian network, valid for EVERY work-conserving Markovian
+policy. The polyhedron and the bound are NPFQN_BND_BGT; this analyzer maps
+the LINE model onto them and reads the bound back per station and class.</p>
+<p>CLASS SPACE. The reference’s network is a MULTITYPE one: each type follows a
+FIXED sequence of stages, and stage k of type i is its own buffer. LINE’s
+(station, job class) pair is that buffer, so the analyzer walks the routing
+matrix from the Source and turns each open class into one type whose stages
+are the pairs it visits. Two gates follow from the model and are enforced by
+name rather than approximated:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>ROUTING MUST BE DETERMINISTIC: a pair sends everything to one successor,
+or everything to the Sink. A probabilistic split is a different network.</p></li>
+<li><p>ROUTES MUST NOT MERGE: a pair belongs to exactly one type. Where two
+types share a buffer the reference’s class index (i,k) is not defined,
+and its arrival term L^j(i,1) lambda_i would be ambiguous.</p></li>
+</ul>
+</div></blockquote>
+<p>A re-entrant line is expressible: give the revisits distinct LINE classes
+(class switching), so each visit is its own pair.</p>
+<p>BOUND CONVENTION. Q(i,r) is the Theorem 4 bound; R follows by Little’s law
+from it and the EXACT throughput T (an open network’s per-class rates are
+fixed by the traffic equations, not by the policy), as does C. U is exact for
+the same reason.</p>
+<p>THE BOUND IS LOOSE, and knowingly so: the exception parameter of the smoothed
+Lyapunov function carries (Lmax+gamma)^3/gamma^2 and dominates as soon as
+there is more than one station. On M/M/1 it is 18x to 56x the exact mean
+queue length (tighter as the load rises); on a two-station tandem it is three
+orders of magnitude above. What is sharp is the STABILITY CERTIFICATE – a
+feasible gamma &gt; 0 proves every work-conserving policy stable, and the LP
+correctly refuses the Lu-Kumar network at per-station loads of 0.7, where
+global stability genuinely fails – and the geometric tail RATE.</p>
+<p>Reference: D. Bertsimas, D. Gamarnik, J. N. Tsitsiklis (2001). Performance of
+multiclass Markovian queueing networks via piecewise linear Lyapunov
+functions. Annals of Applied Probability 11(4), 1384-1428, Section 5.1.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_resolve_method">
+<span class="sig-name descname"><span class="pre">ba_resolve_method</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_resolve_method" title="Link to this definition"></a></dt>
+<dd><p>Resolves ‘default’, ‘auto’, ‘qr’ and ‘lr’ to the method they name</p>
+<p>‘default’ selects the tightest noniterative upper bound (geometric); bare ‘auto’ is the AUTO composite’s upper side; ‘qr’ is the friendly alias of the QRF quadratic reduction bound; bare ‘lr’ is the LP-based Linear Reduction upper bound (Mapqn_bnd_lr_pf, simplex), NOT an alias of ‘qrf.mmi.linear’, which is “linear” only in its explicit Aeq/beq constraint representation while its objective is the nonlinear MMI mutual information.</p>
+<p>Any other name is returned unchanged. Kept as one function so that runAnalyzer, listValidMethods and getBounds all judge a method by the same resolved name: gating on the raw ‘default’ would let the geometric bound through every check written against ‘gb.upper’.</p>
+<p>BARE ‘auto’ IS DELIBERATELY ABSENT FROM SolverBA.listAllMethods, and the arm here is live rather than dead. SolverBA is the one Network solver that does not pass through NetworkSolver.runAnalyzerChecks, so no name gate ever reads a list before this resolution runs: runAnalyzer dispatches on the RESOLVED ‘auto.upper’, which listAllMethods does carry. Three production callers set it – SolverAUTO’s ‘bound’ intent (SolverAUTO.m), its baSolver fallback, and resolveMethodToken’s bare ‘ba’ token, all added with ‘bound’ in 160dd688f. Listing it would put it in listValidMethods too (that list is a narrowing of listAllMethods), which enumerates into the qn/jqn sanity baselines; the alias needs no listing to work, so it stays unlisted.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>method</strong> – SolverBA bound method name as given</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>method</em> – The resolved method name</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">method</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ba_resolve_method</span><span class="p">(</span><span class="n">method</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_open_refusal">
+<span class="sig-name descname"><span class="pre">ba_open_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_open_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = BA_OPEN_REFUSAL(SN, METHOD)</p>
+<p>The structural premises of the three OPEN-network bound families, ‘bpt’,
+‘bgt’ and ‘snc’, in one place: the reason the resolved METHOD cannot bound
+SN, or ‘’ when it can. Empty for every other method.</p>
+<p>ONE PREDICATE, TWO CALLERS. Each of solver_ba_bpt_analyzer,
+solver_ba_bgt_analyzer and solver_ba_snc_analyzer asks it before touching the
+model and raises what it returns; BA_METHOD_REFUSAL asks it so that
+supportsModelMethod, findSolver and listValidMethods report the same
+sentence. Until it existed the routing rules lived in the analyzers alone, so
+model.help called ‘bgt.upper’ runnable on an open model with a probabilistic
+split and ‘snc.upper’ runnable on a station graph with a cycle, and both
+raised the moment they were run.</p>
+<p>WHAT IS CHECKED, family by family. All three: a fully open model with a
+Source, one server per queueing station and no delay (each bound is derived
+for one exponential server per station), and exponential service at every
+(station, class) pair that CARRIES TRAFFIC – the traffic equations are
+solved here, as the analyzers solve them, so a service time given to a pair
+its class never visits is not held against the model. ‘bgt’ additionally
+needs DETERMINISTIC, NON-MERGING routes: a pair sends everything to one
+successor or everything to the Sink, and belongs to exactly one type. ‘snc’
+needs deterministic routing downstream of the Source (a split AT a Poisson
+Source is exact and allowed, a split of any other Markovian source is not),
+one service rate per station across the classes it serves, and a
+FEED-FORWARD station graph. The arrival law is deliberately NOT checked: ‘snc’
+consumes any Markovian (D0,D1) source, and for ‘bpt’/’bgt’ the exponential
+arrival premise is a registry-expressible delta in SolverBA.getMethodFeatureSet.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_method_refusal">
+<span class="sig-name descname"><span class="pre">ba_method_refusal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em>, <em class="sig-param"><span class="pre">options</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_method_refusal" title="Link to this definition"></a></dt>
+<dd><p>REASON = BA_METHOD_REFUSAL(SN, METHOD, OPTIONS)</p>
+<p>The STRUCTURAL premises of the SolverBA bound families, in one place: the
+reason METHOD cannot bound the model SN, or ‘’ when it can.</p>
+<p>ONE PREDICATE, TWO CALLERS. &#64;SolverBA/runAnalyzer and solver_ba_analyzer ask
+it before dispatching and raise the reason it returns; SolverBA.supportsModelMethod
+asks it after the feature gate and reports the same sentence, which is what
+findSolver, listValidMethods and SolverAUTO’s ranked choice all read. A second
+copy of any rule below is how the report and the run drift apart: the report
+offers a pair that raises the moment it is run, which is the defect this
+function exists to remove.</p>
+<p>WHAT BELONGS HERE AND WHAT DOES NOT. Only the rules the feature registry
+cannot name. SolverFeatureSet.fields has no entry for “one class”, for a
+server count, for a station count, for a binding buffer, for “FCFS with a
+non-exponential law” (a conjunction of two names the registry holds
+separately) or for “a Transition node is present”, so those rules are
+structural and live here. Rules of the form “this family does not accept a
+delay station”, “does not accept an open class” or “does not read a MAP” ARE
+nameable, and belong in SolverBA.getMethodFeatureSet, which drops
+SchedStrategy_INF / ClosedClass / MAP from the offending method’s set instead
+– a feature set can refuse a model for HAVING a construct, never for
+lacking one.</p>
+<dl class="simple">
+<dt>THE PREMISES, family by family:</dt><dd><dl class="simple">
+<dt>single-class closed  aba, bjb, pb, sb, gb, harel, lr, pbh, bjbh, cbh,</dt><dd><p>ssd, sib, scb, ldac, kriz, ibjb, ldsy, mapamva,
+qr/qrf.* and the auto
+composite. Every one of them is a function of the
+single-chain demand vector D = V./rates (or of the
+single-chain phase-type chain, for the QRF and
+MAP-AMVA reductions), the think time Z and the
+population N, which a multiclass or open model does
+not have.</p>
+</dd>
+<dt>fully closed         mw, cub, mbjb, looping. These are the multiclass</dt><dd><p>families: they take a per-chain demand matrix and a
+population VECTOR, so several classes are fine but an
+infinite population is not.</p>
+</dd>
+<dt>fully open           bpt, bgt, snc, judged in BA_OPEN_REFUSAL together</dt><dd><p>with the routing premises of bgt and snc.</p>
+</dd>
+<dt>one server           every family above except ssd, ldac, ldsy, auto and</dt><dd><p>the two load-dependent QRF arms. ssd is the
+multiserver bound (Suri-Dallery), ldac is a lower
+bound that stays one when a station gains servers,
+ldsy (Shanthikumar-Yao) reads the whole rate function
+mu(n) = lldscaling(n)*min(n,c), auto composes
+whichever candidates survive, and ‘qrf.mmi.ld’ /
+‘qrf.mmi.linear’ carry alpha(i,n) = min(n,c).</p>
+</dd>
+<dt>product form         every family parameterized by demands – all of the</dt><dd><p>single-class closed and fully closed ones above except
+mw and the phase-type reductions – is derived for a
+BCMP network and reads the service MEAN alone, so a
+FCFS station whose law is not exponential is refused:
+the arm would return the bound of the exponential
+network, which is a bracket for a different system. PS,
+LCFSPR and INF are insensitive and admit any law. The
+three multiclass BCMP families (cub, mbjb, looping)
+also refuse class-dependent FCFS rates, which BCMP
+type 1 does not allow. mw is the exception: it is
+derived for NBUE service at FIFO and priority stations,
+so there it admits Exp, Erlang, Det and Uniform and
+refuses a law the registry cannot certify as NBUE.</p>
+</dd>
+<dt>phase-type chain     qr/qrf.* and mapamva. Their chain carries ONE phase</dt><dd><p>per station, the phase of the job in service, which
+is FCFS semantics: a multi-phase law at a PS or LCFSPR
+single server would describe a different chain (that
+station’s true law is the exponential one, by
+insensitivity), so it is refused. SN_TO_QRF_ALPHA owns
+the delay / multiserver / load-dependent rate law of
+the QRF arms and the one restriction that survives
+there (exponential service where a station serves
+several jobs at once); the alpha-free arms refuse any
+such station by naming the two arms that serve it. The
+blocking arms need the tables SN_TO_QRF_BLOCKING
+derives and the capacities SN_TO_QRF_CAPACITY reads.
+mapamva additionally carries phases at ONE station.</p>
+</dd>
+<dt>finite buffer        every family but the QRF blocking bounds and spnlp</dt><dd><p>(BA_IGNORES_BLOCKING) presumes unbounded buffers, so a
+buffer that BINDS refuses it. ‘default’, ‘auto’ and
+‘auto.upper’ are first routed to ‘qrf.bas’ where that
+bound applies (BA_RESOLVE_MODEL_METHOD), and the
+refusal otherwise says why the routing did not.</p>
+</dd>
+<dt>Petri net            spnlp.* alone bounds a model holding Transition nodes,</dt><dd><p>and bounds nothing else; its own mode rules are in
+BA_SPNLP_REFUSAL.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+<p>METHOD is taken as the caller spells it and resolved through
+BA_RESOLVE_MODEL_METHOD, so ‘default’ is judged as the gb.upper it runs as
+(or as the qrf.bas it runs as on a blocked model) and the reason names that.
+OPTIONS is optional and is read for the QRF overrides (config.qrf_params,
+config.qrf_maxvars) exactly as solver_ba_qrf_analyzer reads them.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_method_degenerate">
+<span class="sig-name descname"><span class="pre">ba_method_degenerate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_method_degenerate" title="Link to this definition"></a></dt>
+<dd><p>REASON = BA_METHOD_DEGENERATE(SN, METHOD)</p>
+<p>Whether METHOD APPLIES to SN but its bound carries no information there, and
+why. Empty when the bound is informative, and empty for every method that has
+no such regime.</p>
+<p>THIS IS A DIFFERENT QUESTION FROM BA_METHOD_REFUSAL, which is why it is a
+different function. That one answers “is this model outside the method’s
+domain”, and its answer is what the analyzer raises. This one answers “inside
+the domain, does the formula still say anything”, and its answer is NOT
+raised: a degenerate bound is a VALID bound, just a vacuous one, so an
+analyzer asked for it by name is entitled to publish it. What must not happen
+is OFFERING it: findSolver and listValidMethods exist to name the pairs a
+caller can act on, and a table of zeros over a network with jobs circulating
+in it is not something anyone can act on.</p>
+<p>THE ONE METHOD WITH SUCH A REGIME IS ‘ldac.lower’. The Anselmi-Cremonesi
+bound is built from the population SURPLUS a = N - Qhat, where Qhat is the
+occupancy the non-bottleneck stations and the think time would hold in the
+open network fed at the bottleneck’s saturation rate. pfqn_ldbcmp returns NaN
+below the regime (a &lt; 0), which solver_ba_analyzer already refuses by name;
+AT the boundary a = 0 it returns Xlo = 0, which is formally the trivial bound
+X &gt;= 0 and propagates into a table whose queue lengths, utilizations and
+throughputs are all zero. Every entry of that table is a true lower bound and
+none of them is usable, and a caller cannot tell it from a real answer of
+zero. So the bound is computed here and the name withheld when it degenerates.</p>
+<p>The cost is one pfqn_ldbcmp evaluation, a closed form plus a scalar fixed
+point, and only for the single method that has the regime – every other name
+returns immediately.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_ignores_blocking">
+<span class="sig-name descname"><span class="pre">ba_ignores_blocking</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_ignores_blocking" title="Link to this definition"></a></dt>
+<dd><p>True when METHOD bounds a model as if its buffers were unbounded</p>
+<p>Every bound family in SolverBA except the QRF BLOCKING bounds is parameterized by demands (visits x service time) and a population alone, which is the BCMP parameterization: the buffers are unbounded and the equilibrium distribution factorizes. A finite buffer that BINDS breaks both premises – the truncation couples the station occupancies – so the resulting numbers do not bracket the blocked model. On cqn_bas_blocking (Queue2 capped at 1, N = 2) gb.upper reports QLen 1.28 at a station that can never hold more than one job, which is not a loose bound but a wrong one, and the lower sides are not one-sided at all.</p>
+<p>The exceptions are ‘qrf.bas*’ and ‘qrf.rsrd’, the Quadratic Reduction Framework bounds that carry the blocking tables (MM, MM1, ZZ, ZM, BB, F) explicitly and therefore model the finite buffer rather than ignore it, and ‘spnlp.*’, whose polytope is indexed by the marking itself: a bounded place enters it as a variable upper bound and as the P-invariant equality that produced the bound, so the buffer is modelled and not assumed away.</p>
+<p>METHOD is the RESOLVED name (after the ‘default’/’auto’/’qr’/’lr’ aliases), so a caller must resolve before asking.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>method</strong> – Resolved SolverBA bound method name</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>bool</em> – True if the method assumes unbounded buffers</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="n">bool</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ba_ignores_blocking</span><span class="p">(</span><span class="n">method</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_blocking_default">
+<span class="sig-name descname"><span class="pre">ba_blocking_default</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_blocking_default" title="Link to this definition"></a></dt>
+<dd><p>Selects the QRF BAS bound as the default of a blocked model</p>
+<p>‘default’ resolves to the geometric upper bound, which is parameterized by demands and a population alone and therefore bounds a blocked model as if its buffers were unbounded. BA_IGNORES_BLOCKING refuses that, which is right; but refusing is not the whole answer, because ‘qrf.bas’ DOES model the finite buffer and the model itself says everything that bound needs. So a blocked model that fits the QRF shape gets ‘qrf.bas’ as its default, exactly as SolverMVA routes a BAS model to ‘sqd’ through SN_IS_BAS_MODEL.</p>
+<p>The shape is the one <cite>listValidMethods</cite> already calls “reducible” and <cite>solver_ba_qrf_analyzer</cite> gates on: single class, closed, no delay station, no multiserver station. On top of that the blocking tables must actually derive, which is asked of SN_TO_QRF_BLOCKING rather than re-tested here – it owns the single-finite-buffer rule and the size guard, and a second copy of either is how the two drift apart.</p>
+<p>WHY is the derivation’s own reason when the routing does not apply, so the caller is told what about THIS model rules the blocking bound out (two binding buffers, an oversized enumeration) instead of a generic refusal. It is empty when the model is simply not blocked.</p>
+<p>Only the UPPER side is routed. <cite>qrf.bas</cite> is solved in the ‘max’ direction alone by the analyzer, so ‘auto.lower’ has no blocking counterpart and keeps refusing rather than being answered with the wrong side.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>sn</strong> – Network structure</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>method</em> – ‘qrf.bas’ when the blocked model admits it, otherwise empty
+why: Reason the blocking bound does not apply, empty when it does or when the model is unblocked</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">method</span><span class="p">,</span><span class="w"> </span><span class="n">why</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ba_blocking_default</span><span class="p">(</span><span class="n">sn</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+<dl class="mat function">
+<dt class="sig sig-object mat" id="ba_resolve_model_method">
+<span class="sig-name descname"><span class="pre">ba_resolve_model_method</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">sn</span></em>, <em class="sig-param"><span class="pre">method</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ba_resolve_model_method" title="Link to this definition"></a></dt>
+<dd><p>The concrete bound method NAME runs as on the model SN</p>
+<p>Two resolutions in one place, so that runAnalyzer, SolverBA.resolveMethod, BA_METHOD_REFUSAL and SolverBA.getMethodFeatureSet all judge a name by the same target. First the model-free aliases of BA_RESOLVE_METHOD (‘default’ -&gt; gb.upper, ‘auto’ -&gt; auto.upper, ‘qr’ -&gt; qrf.mmi, ‘lr’ -&gt; lr.upper). Then the finite-buffer routing of BA_BLOCKING_DEFAULT: on a model whose buffer BINDS, ‘default’, ‘auto’ and ‘auto.upper’ run as ‘qrf.bas’, the one upper bound that models the buffer, when the model has the shape that bound needs.</p>
+<p>WHY is the reason the routing did NOT apply – the delay station, the multiserver station, the second binding buffer or the oversized enumeration that BA_BLOCKING_DEFAULT names – and is empty when it applied, when the name is not one of the three routable ones, or when the model is unblocked. BA_METHOD_REFUSAL appends it to the blocking refusal so that a caller is told what about THIS model rules the blocking bound out.</p>
+<p>Only the UPPER side routes: the analyzer solves ‘qrf.bas’ in the ‘max’ direction alone, so ‘auto.lower’ keeps refusing rather than being answered with the wrong side.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>sn</strong> – Network structure</p></li>
+<li><p><strong>method</strong> – SolverBA bound method name as given</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><em>method</em> – The method the name runs as on this model
+why: Reason the finite-buffer routing did not apply, ‘’ otherwise</p>
+</dd>
+</dl>
+<p class="rubric">Examples</p>
+<div class="highlight-matlab notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">method</span><span class="p">,</span><span class="w"> </span><span class="n">why</span><span class="p">]</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="n">ba_resolve_model_method</span><span class="p">(</span><span class="n">sn</span><span class="p">,</span><span class="w"> </span><span class="n">method</span><span class="p">)</span>
+</pre></div>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="solvers.AUTO.html" class="btn btn-neutral float-left" title="solvers.AUTO" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="solvers.CTMC.html" class="btn btn-neutral float-right" title="solvers.CTMC" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

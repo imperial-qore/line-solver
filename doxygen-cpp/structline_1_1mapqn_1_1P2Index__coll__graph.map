@@ -1,0 +1,9 @@
+<map id="line::mapqn::P2Index" name="line::mapqn::P2Index">
+<area shape="rect" id="Node000001" title="Flat index of the joint variable p2(j,nj,k,i,ni,h)." alt="" coords="5,313,164,339"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="15,197,154,223"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="87,237,87,313,82,313,82,237"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="20,101,149,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="87,141,87,197,82,197,82,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="65,5,104,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="87,45,87,101,82,101,82,45"/>
+</map>

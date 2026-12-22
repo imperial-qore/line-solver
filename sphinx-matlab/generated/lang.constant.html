@@ -1,0 +1,2822 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lang.constant &mdash; LINE Solver (MATLAB) 3.0.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=410a57b6"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="lang.lal" href="lang.lal.html" />
+    <link rel="prev" title="lang.+State" href="lang.%2BState.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            LINE Solver (MATLAB)
+              <img src="../_static/imperial_logo.png" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="../pages/installation.html">Installation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#installing-line">Installing LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#starting-line">Starting LINE</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/installation.html#verifying-installation">Verifying Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/quickstart.html">Quick Start Guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#creating-a-simple-model">Creating a Simple Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/quickstart.html#available-solvers">Available Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/choosing_solver.html">Choosing the Right Solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#ask-the-model">Ask the model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#selection-guidelines">Selection Guidelines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#performance-considerations">Performance Considerations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/choosing_solver.html#see-also">See Also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/solver_reference.html">Solver Reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#common-networksolver-methods">Common NetworkSolver Methods</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#steady-state-average-metrics">Steady-State Average Metrics</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#basic-performance-metrics">Basic Performance Metrics</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#specialized-average-methods">Specialized Average Methods</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../pages/solver_reference.html#chain-based-metrics">Chain-Based Metrics</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#state-probability-methods">State Probability Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#distribution-methods">Distribution Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#transient-analysis-methods">Transient Analysis Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#sample-path-methods">Sample Path Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#solver-options">Solver Options</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#individual-solvers">Individual Solvers</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#auto-solver">AUTO Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ctmc-solver">CTMC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#fluid-solver">FLUID Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#jmt-solver">JMT Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ln-solver">LN Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#lqns-solver">LQNS Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mam-solver">MAM Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#mva-solver">MVA Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#nc-solver">NC Solver</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/solver_reference.html#ssa-solver">SSA Solver</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/solver_reference.html#solver-compatibility-matrix">Solver Compatibility Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/examples.html">Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#gallery-examples">Gallery Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#single-server-models">Single Server Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#multi-server-and-specialized-models">Multi-Server and Specialized Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#network-models">Network Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#basic-examples">Basic Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#open-queueing-networks">Open Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#closed-queueing-networks">Closed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#mixed-queueing-networks">Mixed Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#fork-join-networks">Fork-Join Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#priority-and-scheduling-models">Priority and Scheduling Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#class-switching-models">Class Switching Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#cache-models">Cache Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-queueing-networks">Layered Queueing Networks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#stochastic-petri-nets">Stochastic Petri Nets</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#advanced-examples">Advanced Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-probabilities">State Probabilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#state-dependent-routing">State-Dependent Routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#initial-state-specification">Initial State Specification</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#load-dependent-services">Load-Dependent Services</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#random-environment-models">Random Environment Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#switchover-times">Switchover Times</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#reward-models">Reward Models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/examples.html#layered-cache-queueing-models">Layered Cache-Queueing Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#getting-started">Getting Started</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/examples.html#example-code-pattern">Example Code Pattern</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/core_reference.html">Core Modules</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#network-models-matlab-src-lang">Network Models (matlab/src/lang/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#main-classes">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#node-classes-matlab-src-lang-nodes">Node Classes (matlab/src/lang/nodes/)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#job-class-classes">Job Class Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#support-classes">Support Classes</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#solvers-matlab-src-solvers">Solvers (matlab/src/solvers/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-solver-classes-and-common-methods">Base Solver Classes and Common Methods</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#analytical-solvers">Analytical Solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#external-solver-wrappers">External Solver Wrappers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#composite-model-solvers">Composite Model Solvers</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#distributions-matlab-src-lang-processes">Distributions (matlab/src/lang/processes/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#base-distribution-classes">Base Distribution Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#continuous-distributions">Continuous Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#phase-type-distributions">Phase-Type Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#markovian-arrival-processes">Markovian Arrival Processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#discrete-distributions">Discrete Distributions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#special-distributions">Special Distributions</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/core_reference.html#layered-networks-matlab-src-lang-layered">Layered Networks (matlab/src/lang/layered/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#id1">Main Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#network-elements">Network Elements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/core_reference.html#cache-tasks">Cache Tasks</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../pages/constants_reference.html">Utilities and Constants</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#constants-and-enumerations-matlab-src-lang-constant">Constants and Enumerations (matlab/src/lang/constant/)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#scheduling-strategies-schedstrategy">Scheduling Strategies (SchedStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#routing-strategies-routingstrategy">Routing Strategies (RoutingStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#process-types-processtype">Process Types (ProcessType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#node-types-nodetype">Node Types (NodeType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#job-class-types-jobclasstype">Job Class Types (JobClassType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#service-strategies-servicestrategy">Service Strategies (ServiceStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#solver-types-solvertype">Solver Types (SolverType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#metric-types-metrictype">Metric Types (MetricType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#drop-strategies-dropstrategy">Drop Strategies (DropStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#replacement-strategies-replacementstrategy">Replacement Strategies (ReplacementStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#join-strategies-joinstrategy">Join Strategies (JoinStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#call-types-calltype">Call Types (CallType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#activity-precedence-types-activityprecedencetype">Activity Precedence Types (ActivityPrecedenceType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#polling-types-pollingtype">Polling Types (PollingType)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#verbose-levels-verboselevel">Verbose Levels (VerboseLevel)</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#globalconstants">GlobalConstants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pages/constants_reference.html#usage-examples">Usage Examples</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-scheduling-strategy">Setting Scheduling Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-routing-strategy">Setting Routing Strategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../pages/constants_reference.html#setting-distribution-type">Setting Distribution Type</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="index.html#model-language-lang">Model language (lang)</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="lang.html">lang</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.%2BState.html">lang.+State</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">lang.constant</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.lal.html">lang.lal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.layered.html">lang.layered</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.nodes.html">lang.nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.processes.html">lang.processes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.sections.html">lang.sections</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lang.workflow.html">lang.workflow</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#algorithm-api-api">Algorithm API (api)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="api.aoi.html">api.aoi</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.cache.html">api.cache</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.da.html">api.da</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dpfqn.html">api.dpfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.dqsys.html">api.dqsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fes.html">api.fes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.fj.html">api.fj</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.infer.html">api.infer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lossn.html">api.lossn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lqn.html">api.lqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lsn.html">api.lsn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.lti.html">api.lti</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mam.html">api.mam</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mapqn.html">api.mapqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mc.html">api.mc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.mdd.html">api.mdd</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.me.html">api.me</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.moment.html">api.moment</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.npfqn.html">api.npfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.pfqn.html">api.pfqn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.polling.html">api.polling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.qsys.html">api.qsys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.retrieval.html">api.retrieval</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sim.html">api.sim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sn.html">api.sn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.snc.html">api.snc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.spn.html">api.spn</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.sum.html">api.sum</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wf.html">api.wf</a></li>
+<li class="toctree-l3"><a class="reference internal" href="api.wfn.html">api.wfn</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#solvers-solvers">Solvers (solvers)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="solvers.html">solvers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AG.html">solvers.AG</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.AUTO.html">solvers.AUTO</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.BA.html">solvers.BA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.CTMC.html">solvers.CTMC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.ENV.html">solvers.ENV</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.FLD.html">solvers.FLD</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.LN.html">solvers.LN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MAM.html">solvers.MAM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.MVA.html">solvers.MVA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.NC.html">solvers.NC</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.SSA.html">solvers.SSA</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.TR.html">solvers.TR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.UQ.html">solvers.UQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.JMT.html">solvers.wrappers.JMT</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LDES.html">solvers.wrappers.LDES</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers.wrappers.LQNS.html">solvers.wrappers.LQNS</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#input-output-io">Input/output (io)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="io.html">io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bcppbridge.html">io.+cppbridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bjlinebridge.html">io.+jlinebridge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.html">io.+linemodel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bdist.html">io.+linemodel.+dist</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Blinemodel.%2Bnode.html">io.+linemodel.+node</a></li>
+<li class="toctree-l3"><a class="reference internal" href="io.%2Bpybridge.html">io.+pybridge</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#model-generators-gen">Model generators (gen)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="gen.html">gen</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="index.html#optimization-opt">Optimization (opt)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.html">opt.+opt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bde.html">opt.+opt.+de</a></li>
+<li class="toctree-l3"><a class="reference internal" href="opt.%2Bopt.%2Bsens.html">opt.+opt.+sens</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">LINE Solver (MATLAB)</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">API Reference</a></li>
+      <li class="breadcrumb-item active">lang.constant</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/generated/lang.constant.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul><div class="rst-breadcrumbs-buttons" role="navigation" aria-label="Sequential page navigation">
+        <a href="lang.%2BState.html" class="btn btn-neutral float-left" title="lang.+State" accesskey="p"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.lal.html" class="btn btn-neutral float-right" title="lang.lal" accesskey="n">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+  </div>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="lang-constant">
+<h1>lang.constant<a class="headerlink" href="#lang-constant" title="Link to this heading"></a></h1>
+<dl class="mat class" id="module-lang.constant">
+<dt class="sig sig-object mat" id="PollingTimer">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">PollingTimer</span></span><a class="headerlink" href="#PollingTimer" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of polling visit-time limits</p>
+<p>NONE    visits are bounded only by the polling discipline.
+LOCAL   a holding timer per buffer (Haverkort sections 9.6 and 16.2.2):</p>
+<blockquote>
+<div><p>at each polling instant of buffer i a fresh timer T_i starts, and
+the visit ends when the discipline ends it or the timer expires,
+whichever comes first.</p>
+</div></blockquote>
+<dl class="simple">
+<dt>GLOBAL  timed token (Tangemann’s global time limit, Haverkort section</dt><dd><p>9.6; FDDI-like, section 9.5.2): every buffer i keeps a token
+rotation timer TRT_i, restarted from a fresh target rotation time
+T_i at each polling instant of i. At that instant the visit may
+last only the time TRT_i still has to run, so the budget of a
+visit is T_i minus the length of the preceding cycle, and a late
+token (TRT_i expired) is passed on at once.</p>
+</dd>
+</dl>
+<p>On expiry during a service the job in service is either allowed to
+complete (non-preemptive, the token-ring THT case) or returned to the head
+of its buffer (preemptive), see Queue.setPollingTimer.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingTimer.GLOBAL">
+<span class="sig-name descname"><span class="pre">GLOBAL</span></span><a class="headerlink" href="#PollingTimer.GLOBAL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingTimer.LOCAL">
+<span class="sig-name descname"><span class="pre">LOCAL</span></span><a class="headerlink" href="#PollingTimer.LOCAL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingTimer.NONE">
+<span class="sig-name descname"><span class="pre">NONE</span></span><a class="headerlink" href="#PollingTimer.NONE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingTimer.fromName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingTimer.fromName" title="Link to this definition"></a></dt>
+<dd><p>ID = FROMNAME(NAME) - Inverse of toName.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingTimer.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingTimer.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingTimer.toName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingTimer.toName" title="Link to this definition"></a></dt>
+<dd><p>NAME = TONAME(TYPE) - Canonical name used on the JSON wire.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingTimer.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingTimer.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="VerboseLevel">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">VerboseLevel</span></span><a class="headerlink" href="#VerboseLevel" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of verbosity levels.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="VerboseLevel.DEBUG">
+<span class="sig-name descname"><span class="pre">DEBUG</span></span><a class="headerlink" href="#VerboseLevel.DEBUG" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="VerboseLevel.SILENT">
+<span class="sig-name descname"><span class="pre">SILENT</span></span><a class="headerlink" href="#VerboseLevel.SILENT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="VerboseLevel.STD">
+<span class="sig-name descname"><span class="pre">STD</span></span><a class="headerlink" href="#VerboseLevel.STD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="TimingStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">TimingStrategy</span></span><a class="headerlink" href="#TimingStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of timing policies in Petri nets transitions.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="TimingStrategy.IMMEDIATE">
+<span class="sig-name descname"><span class="pre">IMMEDIATE</span></span><a class="headerlink" href="#TimingStrategy.IMMEDIATE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="TimingStrategy.TIMED">
+<span class="sig-name descname"><span class="pre">TIMED</span></span><a class="headerlink" href="#TimingStrategy.TIMED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="TimingStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#TimingStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SignalType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SignalType</span></span><a class="headerlink" href="#SignalType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of signal types for signal classes.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="SignalType.CATASTROPHE">
+<span class="sig-name descname"><span class="pre">CATASTROPHE</span></span><a class="headerlink" href="#SignalType.CATASTROPHE" title="Link to this definition"></a></dt>
+<dd><p>Catastrophe signal (removes ALL jobs)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SignalType.NEGATIVE">
+<span class="sig-name descname"><span class="pre">NEGATIVE</span></span><a class="headerlink" href="#SignalType.NEGATIVE" title="Link to this definition"></a></dt>
+<dd><p>Negative customer signal (removes jobs)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SignalType.REPLY">
+<span class="sig-name descname"><span class="pre">REPLY</span></span><a class="headerlink" href="#SignalType.REPLY" title="Link to this definition"></a></dt>
+<dd><p>Reply signal (triggers unblocking)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SignalType.TRIGGER">
+<span class="sig-name descname"><span class="pre">TRIGGER</span></span><a class="headerlink" href="#SignalType.TRIGGER" title="Link to this definition"></a></dt>
+<dd><p>Triggered customer movement (moves one job to another station, Gelenbe 1993)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SignalType.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SignalType.fromText" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMTEXT(TEXT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SignalType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SignalType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ServiceStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ServiceStrategy</span></span><a class="headerlink" href="#ServiceStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of service strategies</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServiceStrategy.CD">
+<span class="sig-name descname"><span class="pre">CD</span></span><a class="headerlink" href="#ServiceStrategy.CD" title="Link to this definition"></a></dt>
+<dd><p>ClassDependent</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServiceStrategy.JD">
+<span class="sig-name descname"><span class="pre">JD</span></span><a class="headerlink" href="#ServiceStrategy.JD" title="Link to this definition"></a></dt>
+<dd><p>JointDependent</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServiceStrategy.LD">
+<span class="sig-name descname"><span class="pre">LD</span></span><a class="headerlink" href="#ServiceStrategy.LD" title="Link to this definition"></a></dt>
+<dd><p>LoadDependent</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServiceStrategy.LI">
+<span class="sig-name descname"><span class="pre">LI</span></span><a class="headerlink" href="#ServiceStrategy.LI" title="Link to this definition"></a></dt>
+<dd><p>LoadIndependent</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServiceStrategy.SD">
+<span class="sig-name descname"><span class="pre">SD</span></span><a class="headerlink" href="#ServiceStrategy.SD" title="Link to this definition"></a></dt>
+<dd><p>StateDependent</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ServiceStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">strategy</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServiceStrategy.toText" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ServerType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ServerType</span></span><a class="headerlink" href="#ServerType" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#Element" title="Element"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Element</span></code></a></p>
+<p>ServerType Represents a type of server within a heterogeneous multiserver queue</p>
+<p>ServerType defines a group of identical servers with:
+- A unique name identifying this server type
+- A count of servers of this type
+- A list of job classes that are compatible with (can be served by) this type</p>
+<p>Server types enable modeling of heterogeneous multiserver queues where different
+servers may have different service rates and serve different subsets of job classes.</p>
+<p>Example:
+&#64;code
+fastServer = ServerType(‘Fast’, 2);
+fastServer.setCompatible([classA, classB]);
+queue.addServerType(fastServer);
+queue.setService(classA, fastServer, Exp(2.0));
+&#64;endcode</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Constructor Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.ServerType">
+<span class="sig-name descname"><span class="pre">ServerType</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em>, <em class="sig-param"><span class="pre">numOfServers</span></em>, <em class="sig-param"><span class="pre">compatibleClasses</span></em>, <em class="sig-param"><span class="pre">rate</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.ServerType" title="Link to this definition"></a></dt>
+<dd><p>SERVERTYPE Create a new server type</p>
+<p>self = SERVERTYPE(name, numOfServers) creates a server type with
+the specified name and number of servers. Compatible classes can
+be added later using setCompatible() or addCompatible().</p>
+<p>self = SERVERTYPE(name, numOfServers, compatibleClasses) creates
+a server type with initial compatible classes.</p>
+<p>&#64;param name String name identifying this server type
+&#64;param numOfServers Number of servers of this type (must be &gt;= 1)
+&#64;param compatibleClasses (optional) Cell array or array of JobClass objects</p>
+</dd></dl>
+
+</dd>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServerType.compatibleClasses">
+<span class="sig-name descname"><span class="pre">compatibleClasses</span></span><a class="headerlink" href="#ServerType.compatibleClasses" title="Link to this definition"></a></dt>
+<dd><p>Cell array of compatible JobClass objects (or, on a layered server, of compatible Task/Entry operands)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServerType.id">
+<span class="sig-name descname"><span class="pre">id</span></span><a class="headerlink" href="#ServerType.id" title="Link to this definition"></a></dt>
+<dd><p>Unique identifier within the queue</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServerType.numOfServers">
+<span class="sig-name descname"><span class="pre">numOfServers</span></span><a class="headerlink" href="#ServerType.numOfServers" title="Link to this definition"></a></dt>
+<dd><p>Number of servers of this type</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServerType.parentQueue">
+<span class="sig-name descname"><span class="pre">parentQueue</span></span><a class="headerlink" href="#ServerType.parentQueue" title="Link to this definition"></a></dt>
+<dd><p>The Queue or LayeredNetworkElement this server type belongs to</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ServerType.rate">
+<span class="sig-name descname"><span class="pre">rate</span></span><a class="headerlink" href="#ServerType.rate" title="Link to this definition"></a></dt>
+<dd><p>Per-server rate of this pool; read on a LAYERED server, where the rate law is per pool</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.addCompatible">
+<span class="sig-name descname"><span class="pre">addCompatible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jobClass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.addCompatible" title="Link to this definition"></a></dt>
+<dd><p>ADDCOMPATIBLE Add a job class to the compatible list</p>
+<p>self = ADDCOMPATIBLE(jobClass) adds a job class to the list of
+classes that can be served by this server type.</p>
+<p>&#64;param jobClass The JobClass to add</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getCompatibleClasses">
+<span class="sig-name descname"><span class="pre">getCompatibleClasses</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getCompatibleClasses" title="Link to this definition"></a></dt>
+<dd><p>GETCOMPATIBLECLASSES Get the list of compatible job classes</p>
+<p>classes = GETCOMPATIBLECLASSES() returns a cell array of
+compatible JobClass objects.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getId">
+<span class="sig-name descname"><span class="pre">getId</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getId" title="Link to this definition"></a></dt>
+<dd><p>GETID Get the server type ID</p>
+<p>id = GETID() returns the unique identifier of this server type
+within its queue, or -1 if not yet added to a queue.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getNumCompatibleClasses">
+<span class="sig-name descname"><span class="pre">getNumCompatibleClasses</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getNumCompatibleClasses" title="Link to this definition"></a></dt>
+<dd><p>GETNUMCOMPATIBLECLASSES Get the number of compatible classes</p>
+<p>n = GETNUMCOMPATIBLECLASSES() returns the count of compatible classes.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getNumOfServers">
+<span class="sig-name descname"><span class="pre">getNumOfServers</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getNumOfServers" title="Link to this definition"></a></dt>
+<dd><p>GETNUMOFSERVERS Get the number of servers of this type</p>
+<p>n = GETNUMOFSERVERS() returns the number of servers.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getParentQueue">
+<span class="sig-name descname"><span class="pre">getParentQueue</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getParentQueue" title="Link to this definition"></a></dt>
+<dd><p>GETPARENTQUEUE Get the parent queue</p>
+<p>queue = GETPARENTQUEUE() returns the Queue this server type
+belongs to, or [] if not yet added to a queue.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.getRate">
+<span class="sig-name descname"><span class="pre">getRate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.getRate" title="Link to this definition"></a></dt>
+<dd><p>R = GETRATE() Per-server rate of this pool.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.hasCompatibleClasses">
+<span class="sig-name descname"><span class="pre">hasCompatibleClasses</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.hasCompatibleClasses" title="Link to this definition"></a></dt>
+<dd><p>HASCOMPATIBLECLASSES Check if any compatible classes are defined</p>
+<p>result = HASCOMPATIBLECLASSES() returns true if at least one
+compatible class is defined.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.isCompatible">
+<span class="sig-name descname"><span class="pre">isCompatible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jobClass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.isCompatible" title="Link to this definition"></a></dt>
+<dd><p>ISCOMPATIBLE Check if a job class is compatible with this server type</p>
+<p>result = ISCOMPATIBLE(jobClass) returns true if the job class
+can be served by this server type.</p>
+<p>&#64;param jobClass The JobClass to check
+&#64;return result Boolean indicating compatibility</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.removeCompatible">
+<span class="sig-name descname"><span class="pre">removeCompatible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">jobClass</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.removeCompatible" title="Link to this definition"></a></dt>
+<dd><p>REMOVECOMPATIBLE Remove a job class from the compatible list</p>
+<p>self = REMOVECOMPATIBLE(jobClass) removes a job class from the
+list of compatible classes.</p>
+<p>&#64;param jobClass The JobClass to remove</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.setCompatible">
+<span class="sig-name descname"><span class="pre">setCompatible</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">classes</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.setCompatible" title="Link to this definition"></a></dt>
+<dd><p>SETCOMPATIBLE Set the list of compatible job classes</p>
+<p>self = SETCOMPATIBLE(classes) sets the list of job classes that
+can be served by this server type.</p>
+<p>&#64;param classes Array or cell array of JobClass objects</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.setId">
+<span class="sig-name descname"><span class="pre">setId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.setId" title="Link to this definition"></a></dt>
+<dd><p>SETID Set the server type ID</p>
+<p>self = SETID(id) sets the unique identifier. This is typically
+called by the Queue when the server type is added.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.setNumOfServers">
+<span class="sig-name descname"><span class="pre">setNumOfServers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">n</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.setNumOfServers" title="Link to this definition"></a></dt>
+<dd><p>SETNUMOFSERVERS Set the number of servers of this type</p>
+<p>self = SETNUMOFSERVERS(n) sets the number of servers (must be &gt;= 1).</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.setParentQueue">
+<span class="sig-name descname"><span class="pre">setParentQueue</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">queue</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.setParentQueue" title="Link to this definition"></a></dt>
+<dd><p>SETPARENTQUEUE Set the parent queue</p>
+<p>self = SETPARENTQUEUE(queue) sets the parent queue. This is
+typically called by the Queue when the server type is added.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.setRate">
+<span class="sig-name descname"><span class="pre">setRate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">r</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.setRate" title="Link to this definition"></a></dt>
+<dd><p>SELF = SETRATE(R) Set the per-server rate of this pool.</p>
+</dd></dl>
+
+<dl class="mat method">
+<dt class="sig sig-object mat" id="ServerType.summary">
+<span class="sig-name descname"><span class="pre">summary</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#ServerType.summary" title="Link to this definition"></a></dt>
+<dd><p>SUMMARY Print a summary of this server type</p>
+<p>SUMMARY() displays information about this server type.</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SchedStrategyType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SchedStrategyType</span></span><a class="headerlink" href="#SchedStrategyType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of scheduling strategy types</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.NP">
+<span class="sig-name descname"><span class="pre">NP</span></span><a class="headerlink" href="#SchedStrategyType.NP" title="Link to this definition"></a></dt>
+<dd><p>Non-preemptive</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.NPPrio">
+<span class="sig-name descname"><span class="pre">NPPrio</span></span><a class="headerlink" href="#SchedStrategyType.NPPrio" title="Link to this definition"></a></dt>
+<dd><p>Non-preemptive priority</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.PNR">
+<span class="sig-name descname"><span class="pre">PNR</span></span><a class="headerlink" href="#SchedStrategyType.PNR" title="Link to this definition"></a></dt>
+<dd><p>Preemptive non-resume</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.PNRPrio">
+<span class="sig-name descname"><span class="pre">PNRPrio</span></span><a class="headerlink" href="#SchedStrategyType.PNRPrio" title="Link to this definition"></a></dt>
+<dd><p>Preemptive non-resume priority</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.PR">
+<span class="sig-name descname"><span class="pre">PR</span></span><a class="headerlink" href="#SchedStrategyType.PR" title="Link to this definition"></a></dt>
+<dd><p>Preemptive resume</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategyType.PRPrio">
+<span class="sig-name descname"><span class="pre">PRPrio</span></span><a class="headerlink" href="#SchedStrategyType.PRPrio" title="Link to this definition"></a></dt>
+<dd><p>Preemptive resume priority</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategyType.getTypeId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">getTypeId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">strategy</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategyType.getTypeId" title="Link to this definition"></a></dt>
+<dd><p>TYPEID = GETTYPEID(STRATEGY)
+Classifies the scheduling strategy type.</p>
+<p>This IS the classification stored in schedPolicy: Queue.m calls
+it and keeps no table of its own, and the JAR
+SchedStrategyType.getTypeId and the native python get_type_id are
+the same table. The three were written out separately until
+2026-09-17 and disagreed on eleven disciplines. Nothing in any
+codebase READS schedPolicy, so the disagreement was never a wrong
+number, only a wrong label – which is exactly why it survived.</p>
+<p>The preemption axis follows each discipline’s own definition in
+SchedStrategy.m. PI is “preemptive independent”, i.e. the
+preempted job RESTARTS, so it is non-resume and not resume;
+SRPT, PSJF, FB, LRPT, FSP and EDF are preemptive there, against
+SJF, LJF, SEPT, LEPT, EDD and SETF, which rank the same jobs
+without preempting. A discipline that also carries a priority
+order is reported by its Prio type rather than by the plain one.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategyType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategyType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="SchedStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">SchedStrategy</span></span><a class="headerlink" href="#SchedStrategy" title="Link to this definition"></a></dt>
+<dd><p>SchedStrategy Enumeration of queueing scheduling disciplines and strategies</p>
+<p>SchedStrategy defines constants for all supported scheduling disciplines
+in LINE queueing systems. These strategies determine the order in which
+jobs are selected for service from queues, affecting system performance
+and fairness characteristics.</p>
+<p>&#64;brief Comprehensive enumeration of queueing scheduling disciplines</p>
+<p>Key scheduling categories:
+- Order-based: FCFS, LCFS, SIRO (service order policies)
+- Size-based: SJF, LJF, SEPT, LEPT (job length policies)
+- Sharing: PS, DPS, GPS (processor sharing variants)
+- Priority: HOL, PSPRIO, DPSPRIO, GPSPRIO (priority disciplines)
+- Special: INF, FORK, POLLING, EXT, REF (specialized strategies)</p>
+<p>Common scheduling strategies:
+- FCFS: First-Come-First-Served (FIFO)
+- LCFS: Last-Come-First-Served (LIFO/Stack)
+- PS: Processor Sharing (round-robin with infinitesimal time slices)
+- SJF: Shortest Job First (non-preemptive, size known on arrival;</p>
+<blockquote>
+<div><p>SRPT and PSJF are the preemptive size-based variants)</p>
+</div></blockquote>
+<ul class="simple">
+<li><p>HOL: Head-of-Line priority (non-preemptive priority)</p></li>
+<li><p>INF: Infinite server (delay station, no queueing)</p></li>
+</ul>
+<p>SchedStrategy is used in:
+- Queue node configuration
+- Service discipline specification
+- Performance analysis parameterization
+- Model validation and compatibility checking
+- Solver method selection</p>
+<p>Example:
+&#64;code
+queue1 = Queue(model, ‘Server1’, SchedStrategy.FCFS);
+queue2 = Queue(model, ‘Server2’, SchedStrategy.PS);
+delay = Queue(model, ‘ThinkTime’, SchedStrategy.INF);
+&#64;endcode</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.DPS">
+<span class="sig-name descname"><span class="pre">DPS</span></span><a class="headerlink" href="#SchedStrategy.DPS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.DPSPRIO">
+<span class="sig-name descname"><span class="pre">DPSPRIO</span></span><a class="headerlink" href="#SchedStrategy.DPSPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.EDD">
+<span class="sig-name descname"><span class="pre">EDD</span></span><a class="headerlink" href="#SchedStrategy.EDD" title="Link to this definition"></a></dt>
+<dd><p>Earliest Due Date (non-preemptive)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.EDF">
+<span class="sig-name descname"><span class="pre">EDF</span></span><a class="headerlink" href="#SchedStrategy.EDF" title="Link to this definition"></a></dt>
+<dd><p>Earliest Deadline First (preemptive)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.EXT">
+<span class="sig-name descname"><span class="pre">EXT</span></span><a class="headerlink" href="#SchedStrategy.EXT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FB">
+<span class="sig-name descname"><span class="pre">FB</span></span><a class="headerlink" href="#SchedStrategy.FB" title="Link to this definition"></a></dt>
+<dd><p>Feedback / Least Attained Service (priority by age)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFM">
+<span class="sig-name descname"><span class="pre">FCFM</span></span><a class="headerlink" href="#SchedStrategy.FCFM" title="Link to this definition"></a></dt>
+<dd><p>First-come-first-matched (stochastic matching node over a class compatibility graph)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFS">
+<span class="sig-name descname"><span class="pre">FCFS</span></span><a class="headerlink" href="#SchedStrategy.FCFS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFSPI">
+<span class="sig-name descname"><span class="pre">FCFSPI</span></span><a class="headerlink" href="#SchedStrategy.FCFSPI" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFSPIPRIO">
+<span class="sig-name descname"><span class="pre">FCFSPIPRIO</span></span><a class="headerlink" href="#SchedStrategy.FCFSPIPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFSPR">
+<span class="sig-name descname"><span class="pre">FCFSPR</span></span><a class="headerlink" href="#SchedStrategy.FCFSPR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFSPRIO">
+<span class="sig-name descname"><span class="pre">FCFSPRIO</span></span><a class="headerlink" href="#SchedStrategy.FCFSPRIO" title="Link to this definition"></a></dt>
+<dd><p>Alias for HOL</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FCFSPRPRIO">
+<span class="sig-name descname"><span class="pre">FCFSPRPRIO</span></span><a class="headerlink" href="#SchedStrategy.FCFSPRPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FORK">
+<span class="sig-name descname"><span class="pre">FORK</span></span><a class="headerlink" href="#SchedStrategy.FORK" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.FSP">
+<span class="sig-name descname"><span class="pre">FSP</span></span><a class="headerlink" href="#SchedStrategy.FSP" title="Link to this definition"></a></dt>
+<dd><p>Fair Sojourn Protocol (preemptive; ranks by virtual PS finish time)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.GPS">
+<span class="sig-name descname"><span class="pre">GPS</span></span><a class="headerlink" href="#SchedStrategy.GPS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.GPSPRIO">
+<span class="sig-name descname"><span class="pre">GPSPRIO</span></span><a class="headerlink" href="#SchedStrategy.GPSPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.HOL">
+<span class="sig-name descname"><span class="pre">HOL</span></span><a class="headerlink" href="#SchedStrategy.HOL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.INF">
+<span class="sig-name descname"><span class="pre">INF</span></span><a class="headerlink" href="#SchedStrategy.INF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LAS">
+<span class="sig-name descname"><span class="pre">LAS</span></span><a class="headerlink" href="#SchedStrategy.LAS" title="Link to this definition"></a></dt>
+<dd><p>Alias for FB (Least Attained Service)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFS">
+<span class="sig-name descname"><span class="pre">LCFS</span></span><a class="headerlink" href="#SchedStrategy.LCFS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFSPI">
+<span class="sig-name descname"><span class="pre">LCFSPI</span></span><a class="headerlink" href="#SchedStrategy.LCFSPI" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFSPIPRIO">
+<span class="sig-name descname"><span class="pre">LCFSPIPRIO</span></span><a class="headerlink" href="#SchedStrategy.LCFSPIPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFSPR">
+<span class="sig-name descname"><span class="pre">LCFSPR</span></span><a class="headerlink" href="#SchedStrategy.LCFSPR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFSPRIO">
+<span class="sig-name descname"><span class="pre">LCFSPRIO</span></span><a class="headerlink" href="#SchedStrategy.LCFSPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LCFSPRPRIO">
+<span class="sig-name descname"><span class="pre">LCFSPRPRIO</span></span><a class="headerlink" href="#SchedStrategy.LCFSPRPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LEPT">
+<span class="sig-name descname"><span class="pre">LEPT</span></span><a class="headerlink" href="#SchedStrategy.LEPT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LJF">
+<span class="sig-name descname"><span class="pre">LJF</span></span><a class="headerlink" href="#SchedStrategy.LJF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LPS">
+<span class="sig-name descname"><span class="pre">LPS</span></span><a class="headerlink" href="#SchedStrategy.LPS" title="Link to this definition"></a></dt>
+<dd><p>Limited Processor Sharing</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.LRPT">
+<span class="sig-name descname"><span class="pre">LRPT</span></span><a class="headerlink" href="#SchedStrategy.LRPT" title="Link to this definition"></a></dt>
+<dd><p>Longest Remaining Processing Time</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.OI">
+<span class="sig-name descname"><span class="pre">OI</span></span><a class="headerlink" href="#SchedStrategy.OI" title="Link to this definition"></a></dt>
+<dd><p>Order-independent queue (pass-and-swap specialization with empty/zero swap graph)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.PAS">
+<span class="sig-name descname"><span class="pre">PAS</span></span><a class="headerlink" href="#SchedStrategy.PAS" title="Link to this definition"></a></dt>
+<dd><p>Pass-and-swap (order-independent queue with class compatibility/swap graph)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.POLLING">
+<span class="sig-name descname"><span class="pre">POLLING</span></span><a class="headerlink" href="#SchedStrategy.POLLING" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.PS">
+<span class="sig-name descname"><span class="pre">PS</span></span><a class="headerlink" href="#SchedStrategy.PS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.PSJF">
+<span class="sig-name descname"><span class="pre">PSJF</span></span><a class="headerlink" href="#SchedStrategy.PSJF" title="Link to this definition"></a></dt>
+<dd><p>Preemptive Shortest Job First (priority by original size)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.PSPRIO">
+<span class="sig-name descname"><span class="pre">PSPRIO</span></span><a class="headerlink" href="#SchedStrategy.PSPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.REF">
+<span class="sig-name descname"><span class="pre">REF</span></span><a class="headerlink" href="#SchedStrategy.REF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.RR">
+<span class="sig-name descname"><span class="pre">RR</span></span><a class="headerlink" href="#SchedStrategy.RR" title="Link to this definition"></a></dt>
+<dd><p>Round robin with a finite time slice (quantum), preemptive-resume to the queue tail (Haverkort 6.4)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SEPT">
+<span class="sig-name descname"><span class="pre">SEPT</span></span><a class="headerlink" href="#SchedStrategy.SEPT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SET">
+<span class="sig-name descname"><span class="pre">SET</span></span><a class="headerlink" href="#SchedStrategy.SET" title="Link to this definition"></a></dt>
+<dd><p>Alias for SETF</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SETF">
+<span class="sig-name descname"><span class="pre">SETF</span></span><a class="headerlink" href="#SchedStrategy.SETF" title="Link to this definition"></a></dt>
+<dd><p>Shortest Elapsed Time First (non-preemptive FB)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SIRO">
+<span class="sig-name descname"><span class="pre">SIRO</span></span><a class="headerlink" href="#SchedStrategy.SIRO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SJF">
+<span class="sig-name descname"><span class="pre">SJF</span></span><a class="headerlink" href="#SchedStrategy.SJF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SRPT">
+<span class="sig-name descname"><span class="pre">SRPT</span></span><a class="headerlink" href="#SchedStrategy.SRPT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="SchedStrategy.SRPTPRIO">
+<span class="sig-name descname"><span class="pre">SRPTPRIO</span></span><a class="headerlink" href="#SchedStrategy.SRPTPRIO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.fromId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.fromId" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMID(ID)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.fromText" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMTEXT(TEXT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.toFeature">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toFeature</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.toFeature" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOFEATURE(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.toProperty">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toProperty</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.toProperty" title="Link to this definition"></a></dt>
+<dd><p>PROPERTY = TOPROPERTY(TEXT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="SchedStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#SchedStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="RoutingStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">RoutingStrategy</span></span><a class="headerlink" href="#RoutingStrategy" title="Link to this definition"></a></dt>
+<dd><p>RoutingStrategy Enumeration of job routing policies and load balancing strategies</p>
+<p>RoutingStrategy defines constants for routing policies that determine how
+jobs are directed from one node to another in queueing networks. These
+strategies control load distribution, traffic balancing, and path selection
+throughout the network topology.</p>
+<p>&#64;brief Comprehensive enumeration of job routing and load balancing strategies</p>
+<p>Key routing categories:
+- Probabilistic: RAND, PROB (random and probability-based routing)
+- Load balancing: JSQ, SQ (queue length-based decisions)
+- Round-robin: RROBIN, WRROBIN (cyclic and weighted distribution)
+- Advanced: FIRING (event-based routing)
+- Control: DISABLED (no routing for specific classes)</p>
+<p>Common routing strategies:
+- RAND: Random routing (equal probability to all destinations)
+- PROB: Probabilistic routing (user-specified probabilities)
+- RROBIN: Round-robin (cyclic distribution)
+- JSQ: Join Shortest Queue (dynamic load balancing)
+- SQ: Shortest queue of d, SQ(d) (formerly KCHOICES)
+- SDR: Krzesinski product-form state-dependent routing
+- DISABLED: No routing (class blocked at this node)</p>
+<p>RoutingStrategy is used in:
+- Node output section configuration
+- Network topology specification
+- Load balancing implementation
+- Traffic distribution control
+- Router and dispatcher configuration</p>
+<p>Example:
+&#64;code
+router.setRouting(jobClass, RoutingStrategy.PROB, [queue1, queue2], [0.7, 0.3]);
+loadBalancer.setRouting(jobClass, RoutingStrategy.JSQ);
+roundRobin.setRouting(jobClass, RoutingStrategy.RROBIN);
+&#64;endcode</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.DISABLED">
+<span class="sig-name descname"><span class="pre">DISABLED</span></span><a class="headerlink" href="#RoutingStrategy.DISABLED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.FIRING">
+<span class="sig-name descname"><span class="pre">FIRING</span></span><a class="headerlink" href="#RoutingStrategy.FIRING" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.JSQ">
+<span class="sig-name descname"><span class="pre">JSQ</span></span><a class="headerlink" href="#RoutingStrategy.JSQ" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.PROB">
+<span class="sig-name descname"><span class="pre">PROB</span></span><a class="headerlink" href="#RoutingStrategy.PROB" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.RAND">
+<span class="sig-name descname"><span class="pre">RAND</span></span><a class="headerlink" href="#RoutingStrategy.RAND" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.RROBIN">
+<span class="sig-name descname"><span class="pre">RROBIN</span></span><a class="headerlink" href="#RoutingStrategy.RROBIN" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.SDR">
+<span class="sig-name descname"><span class="pre">SDR</span></span><a class="headerlink" href="#RoutingStrategy.SDR" title="Link to this definition"></a></dt>
+<dd><p>Krzesinski (1987) product-form state-dependent routing</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.SQ">
+<span class="sig-name descname"><span class="pre">SQ</span></span><a class="headerlink" href="#RoutingStrategy.SQ" title="Link to this definition"></a></dt>
+<dd><p>shortest queue of d, SQ(d)</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>KCHOICES is now SQ</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RoutingStrategy.WRROBIN">
+<span class="sig-name descname"><span class="pre">WRROBIN</span></span><a class="headerlink" href="#RoutingStrategy.WRROBIN" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RoutingStrategy.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RoutingStrategy.fromText" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMTEXT(TEXT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RoutingStrategy.toFeature">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toFeature</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RoutingStrategy.toFeature" title="Link to this definition"></a></dt>
+<dd><p>FEATURE = TOFEATURE(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RoutingStrategy.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RoutingStrategy.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RoutingStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RoutingStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="RetrialPolicy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">RetrialPolicy</span></span><a class="headerlink" href="#RetrialPolicy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of retrial policies for an orbiting population.</p>
+<p>The policy fixes how the aggregate rate at which the orbit attempts to
+re-enter the station depends on the orbit size n:</p>
+<blockquote>
+<div><dl class="simple">
+<dt>LINEAR   - each orbiting customer retries independently at rate nu, so</dt><dd><p>the aggregate retrial rate is n*nu. This is the classical
+retrial queue of Falin and Templeton.</p>
+</dd>
+<dt>CONSTANT - the orbit as a whole retries at rate nu whenever it is</dt><dd><p>non-empty, independently of n. This models a single retrial
+controller shared by the orbit rather than per-customer
+timers.</p>
+</dd>
+</dl>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="RetrialPolicy.CONSTANT">
+<span class="sig-name descname"><span class="pre">CONSTANT</span></span><a class="headerlink" href="#RetrialPolicy.CONSTANT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RetrialPolicy.LINEAR">
+<span class="sig-name descname"><span class="pre">LINEAR</span></span><a class="headerlink" href="#RetrialPolicy.LINEAR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RetrialPolicy.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RetrialPolicy.fromText" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMTEXT(TEXT)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RetrialPolicy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RetrialPolicy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ReplacementStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ReplacementStrategy</span></span><a class="headerlink" href="#ReplacementStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of cache replacement strategies</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.CLIMB">
+<span class="sig-name descname"><span class="pre">CLIMB</span></span><a class="headerlink" href="#ReplacementStrategy.CLIMB" title="Link to this definition"></a></dt>
+<dd><p>move-up-one-position on hit (transposition rule)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.FIFO">
+<span class="sig-name descname"><span class="pre">FIFO</span></span><a class="headerlink" href="#ReplacementStrategy.FIFO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.HLRU">
+<span class="sig-name descname"><span class="pre">HLRU</span></span><a class="headerlink" href="#ReplacementStrategy.HLRU" title="Link to this definition"></a></dt>
+<dd><p>h lists, LRU discipline, promote i-&gt;i+1 on hit</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>hierarchical/k-LRU</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.LRU">
+<span class="sig-name descname"><span class="pre">LRU</span></span><a class="headerlink" href="#ReplacementStrategy.LRU" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.QLRU">
+<span class="sig-name descname"><span class="pre">QLRU</span></span><a class="headerlink" href="#ReplacementStrategy.QLRU" title="Link to this definition"></a></dt>
+<dd><p>LRU discipline with probabilistic admission q on a miss</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>q-LRU</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.RR">
+<span class="sig-name descname"><span class="pre">RR</span></span><a class="headerlink" href="#ReplacementStrategy.RR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ReplacementStrategy.SFIFO">
+<span class="sig-name descname"><span class="pre">SFIFO</span></span><a class="headerlink" href="#ReplacementStrategy.SFIFO" title="Link to this definition"></a></dt>
+<dd><p>strict fifo</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ReplacementStrategy.toFeature">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toFeature</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ReplacementStrategy.toFeature" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOFEATURE(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ReplacementStrategy.toString">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toString</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ReplacementStrategy.toString" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOSTRING(ID)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ReplacementStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ReplacementStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(ID)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="RemovalPolicy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">RemovalPolicy</span></span><a class="headerlink" href="#RemovalPolicy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of removal policies for negative signals in G-networks.</p>
+<p>When a negative signal (or catastrophe) arrives at a queue and removes
+positive customers, the removal policy determines which customers are
+selected for removal.</p>
+<p>Policies:
+- RANDOM: Uniform random selection from all jobs at the station
+- FCFS: Remove oldest jobs first (first-come-first-served order)
+- LCFS: Remove newest jobs first (last-come-first-served order)</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="RemovalPolicy.FCFS">
+<span class="sig-name descname"><span class="pre">FCFS</span></span><a class="headerlink" href="#RemovalPolicy.FCFS" title="Link to this definition"></a></dt>
+<dd><p>Remove oldest jobs first</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RemovalPolicy.LCFS">
+<span class="sig-name descname"><span class="pre">LCFS</span></span><a class="headerlink" href="#RemovalPolicy.LCFS" title="Link to this definition"></a></dt>
+<dd><p>Remove newest jobs first</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="RemovalPolicy.RANDOM">
+<span class="sig-name descname"><span class="pre">RANDOM</span></span><a class="headerlink" href="#RemovalPolicy.RANDOM" title="Link to this definition"></a></dt>
+<dd><p>Uniform random selection</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RemovalPolicy.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RemovalPolicy.fromText" title="Link to this definition"></a></dt>
+<dd><p>POLICY = FROMTEXT(TEXT) Convert text to policy constant</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="RemovalPolicy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">policy</span></em><span class="sig-paren">)</span><a class="headerlink" href="#RemovalPolicy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(POLICY) Convert policy to text representation</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ProcessType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ProcessType</span></span><a class="headerlink" href="#ProcessType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of process ts</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.APH">
+<span class="sig-name descname"><span class="pre">APH</span></span><a class="headerlink" href="#ProcessType.APH" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.BERNOULLI">
+<span class="sig-name descname"><span class="pre">BERNOULLI</span></span><a class="headerlink" href="#ProcessType.BERNOULLI" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.BINOMIAL">
+<span class="sig-name descname"><span class="pre">BINOMIAL</span></span><a class="headerlink" href="#ProcessType.BINOMIAL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.BMAP">
+<span class="sig-name descname"><span class="pre">BMAP</span></span><a class="headerlink" href="#ProcessType.BMAP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.BMMAPT">
+<span class="sig-name descname"><span class="pre">BMMAPT</span></span><a class="headerlink" href="#ProcessType.BMMAPT" title="Link to this definition"></a></dt>
+<dd><p>a block is
+indexed by segment, mark and batch size, and one epoch releases
+a batch of jobs that all carry the same mark. It reduces to
+MMAPT when every batch size is 1 and to BMAP when the schedule
+is flat, and like MPH it keeps an id of its own so a solver that
+cannot release batches refuses it by name.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>BMMAPT crosses the BATCH axis with the two above</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.COX2">
+<span class="sig-name descname"><span class="pre">COX2</span></span><a class="headerlink" href="#ProcessType.COX2" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.COXIAN">
+<span class="sig-name descname"><span class="pre">COXIAN</span></span><a class="headerlink" href="#ProcessType.COXIAN" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DEFECTIVE">
+<span class="sig-name descname"><span class="pre">DEFECTIVE</span></span><a class="headerlink" href="#ProcessType.DEFECTIVE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DET">
+<span class="sig-name descname"><span class="pre">DET</span></span><a class="headerlink" href="#ProcessType.DET" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DISABLED">
+<span class="sig-name descname"><span class="pre">DISABLED</span></span><a class="headerlink" href="#ProcessType.DISABLED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DISCRETESAMPLER">
+<span class="sig-name descname"><span class="pre">DISCRETESAMPLER</span></span><a class="headerlink" href="#ProcessType.DISCRETESAMPLER" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DMAP">
+<span class="sig-name descname"><span class="pre">DMAP</span></span><a class="headerlink" href="#ProcessType.DMAP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.DUNIFORM">
+<span class="sig-name descname"><span class="pre">DUNIFORM</span></span><a class="headerlink" href="#ProcessType.DUNIFORM" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.EMPIRICALCDF">
+<span class="sig-name descname"><span class="pre">EMPIRICALCDF</span></span><a class="headerlink" href="#ProcessType.EMPIRICALCDF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.ERLANG">
+<span class="sig-name descname"><span class="pre">ERLANG</span></span><a class="headerlink" href="#ProcessType.ERLANG" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.EXP">
+<span class="sig-name descname"><span class="pre">EXP</span></span><a class="headerlink" href="#ProcessType.EXP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.GAMMA">
+<span class="sig-name descname"><span class="pre">GAMMA</span></span><a class="headerlink" href="#ProcessType.GAMMA" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.GEOMETRIC">
+<span class="sig-name descname"><span class="pre">GEOMETRIC</span></span><a class="headerlink" href="#ProcessType.GEOMETRIC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.HYPEREXP">
+<span class="sig-name descname"><span class="pre">HYPEREXP</span></span><a class="headerlink" href="#ProcessType.HYPEREXP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.IMMEDIATE">
+<span class="sig-name descname"><span class="pre">IMMEDIATE</span></span><a class="headerlink" href="#ProcessType.IMMEDIATE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.LOGLOGISTIC">
+<span class="sig-name descname"><span class="pre">LOGLOGISTIC</span></span><a class="headerlink" href="#ProcessType.LOGLOGISTIC" title="Link to this definition"></a></dt>
+<dd><p>Reliability families (Trivedi-Bobbio 2017, Sec. 3.2.7, 3.2.10-11).
+LOGLOGISTIC is a general law read through its parameters, like
+WEIBULL. MASSATORIGIN and DEFECTIVE WRAP another distribution, adding
+an atom at zero and a mass at infinity respectively; a Defective law
+has an infinite mean, so no solver accepts it in a Network.</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.LOGNORMAL">
+<span class="sig-name descname"><span class="pre">LOGNORMAL</span></span><a class="headerlink" href="#ProcessType.LOGNORMAL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MAP">
+<span class="sig-name descname"><span class="pre">MAP</span></span><a class="headerlink" href="#ProcessType.MAP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MAPT">
+<span class="sig-name descname"><span class="pre">MAPT</span></span><a class="headerlink" href="#ProcessType.MAPT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MASSATORIGIN">
+<span class="sig-name descname"><span class="pre">MASSATORIGIN</span></span><a class="headerlink" href="#ProcessType.MASSATORIGIN" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.ME">
+<span class="sig-name descname"><span class="pre">ME</span></span><a class="headerlink" href="#ProcessType.ME" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MMAP">
+<span class="sig-name descname"><span class="pre">MMAP</span></span><a class="headerlink" href="#ProcessType.MMAP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MMAPT">
+<span class="sig-name descname"><span class="pre">MMAPT</span></span><a class="headerlink" href="#ProcessType.MMAPT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MMPP2">
+<span class="sig-name descname"><span class="pre">MMPP2</span></span><a class="headerlink" href="#ProcessType.MMPP2" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MPH">
+<span class="sig-name descname"><span class="pre">MPH</span></span><a class="headerlink" href="#ProcessType.MPH" title="Link to this definition"></a></dt>
+<dd><p>The MARKED families. A mark is a label carried by an event, and at a
+Source it selects the class of the arriving job (Source.setMarkedArrival,
+sn.markidx). MPH is the renewal special case of MMAP, obtained from a
+PH with K marked exits by D0 = S and D1k = s_k*alpha; MMAPT is MMAP with
+a piecewise-constant matrix schedule, and MPHT is the same lowering
+applied segment by segment. MPH keeps an id of its own rather than
+aliasing MMAP, so a solver that cannot honour a marked renewal process
+refuses it explicitly instead of inheriting MMAP’s support.</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.MPHT">
+<span class="sig-name descname"><span class="pre">MPHT</span></span><a class="headerlink" href="#ProcessType.MPHT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.NHPP">
+<span class="sig-name descname"><span class="pre">NHPP</span></span><a class="headerlink" href="#ProcessType.NHPP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.NNPP">
+<span class="sig-name descname"><span class="pre">NNPP</span></span><a class="headerlink" href="#ProcessType.NNPP" title="Link to this definition"></a></dt>
+<dd><p>nonstationary non-Poisson process, a Weibull renewal process of
+mean 1 and SCV C run in the majorizing mean-value space of a smooth
+(EPTMP) or piecewise-linear intensity and thinned back to it
+(Lewis-Shedler 1979 when C = 1, SCIATA of Liu et al. 2015 otherwise).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="lang.processes.html#NNPP" title="NNPP">NNPP</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.PARETO">
+<span class="sig-name descname"><span class="pre">PARETO</span></span><a class="headerlink" href="#ProcessType.PARETO" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.PH">
+<span class="sig-name descname"><span class="pre">PH</span></span><a class="headerlink" href="#ProcessType.PH" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.PHT">
+<span class="sig-name descname"><span class="pre">PHT</span></span><a class="headerlink" href="#ProcessType.PHT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.POISSON">
+<span class="sig-name descname"><span class="pre">POISSON</span></span><a class="headerlink" href="#ProcessType.POISSON" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.PRIOR">
+<span class="sig-name descname"><span class="pre">PRIOR</span></span><a class="headerlink" href="#ProcessType.PRIOR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.RAP">
+<span class="sig-name descname"><span class="pre">RAP</span></span><a class="headerlink" href="#ProcessType.RAP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.REPLAYER">
+<span class="sig-name descname"><span class="pre">REPLAYER</span></span><a class="headerlink" href="#ProcessType.REPLAYER" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.TRACE">
+<span class="sig-name descname"><span class="pre">TRACE</span></span><a class="headerlink" href="#ProcessType.TRACE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.UNIFORM">
+<span class="sig-name descname"><span class="pre">UNIFORM</span></span><a class="headerlink" href="#ProcessType.UNIFORM" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.WEIBULL">
+<span class="sig-name descname"><span class="pre">WEIBULL</span></span><a class="headerlink" href="#ProcessType.WEIBULL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ProcessType.ZIPF">
+<span class="sig-name descname"><span class="pre">ZIPF</span></span><a class="headerlink" href="#ProcessType.ZIPF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.fromId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.fromId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.fromText" title="Link to this definition"></a></dt>
+<dd><p>TIMMEDIATE = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.isBatch">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isBatch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.isBatch" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISBATCH(T)</p>
+<p>True when an EVENT of this process releases (or, as a service
+process, completes) a BATCH of jobs whose size the process itself
+carries in its blocks. This is the batch twin of
+isMarkedStationary and isMarkedSchedule, and the same rule
+applies: a procid test that should serve every batch family is a
+MEMBERSHIP test, never equality with BMAP.</p>
+<p>It is disjoint from sn.arrivalbatch, which is a SEPARATE
+batch-size law bolted onto a renewal stream by
+Source.setArrivalBatch. A process that is isBatch already carries
+its own sizes, so the two are mutually exclusive by construction.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.isMarked">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isMarked</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.isMarked" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISMARKED(T)</p>
+<p>True when the type carries PER-MARK arrival blocks, i.e. an event
+of this process is labelled and the label is meaningful to the
+model. At a Source the label selects the class of the arriving job
+(Source.setMarkedArrival, sn.markidx).</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.isMarkedSchedule">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isMarkedSchedule</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.isMarkedSchedule" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISMARKEDSCHEDULE(T)</p>
+<p>True when sn.proc holds the MARKED SCHEDULE slot
+{breakpoints, D0segs, D1aggsegs, cyclic, markSegs}. MPHt is stored
+lowered to MMAPt form segment by segment, so one walk serves both,
+exactly as one MAPt walk serves MAPt and PHt.</p>
+<p>BMMAPT IS INCLUDED, and its slot is that one with a SIXTH entry
+appended, so a consumer gated on this predicate reads a BMMAPt as
+the MMAPt it aggregates down to. That is right for anything
+time-blind or batch-blind and WRONG for anything that releases
+jobs: an arrival or service sampler must branch on isBatch as
+well, or it silently delivers one job per epoch.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.isMarkedStationary">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isMarkedStationary</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.isMarkedStationary" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISMARKEDSTATIONARY(T)</p>
+<p>True when sn.proc holds the STATIONARY marked cell, the M3A layout
+{D0, D1agg, D11, …, D1K}. MPH is the renewal special case of
+MMAP and lowers to exactly that cell (D0 = S, D1k = s_k*alpha), so
+every consumer that reads the M3A layout serves both and must gate
+on this predicate rather than on equality with MMAP.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.isMarkovian">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">isMarkovian</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.isMarkovian" title="Link to this definition"></a></dt>
+<dd><p>BOOL = ISMARKOVIAN(T)</p>
+<p>True when sn.proc carries an exact matrix representation of a
+process of type T: a genuine (D0,D1) pair, or its
+matrix-exponential analogue for ME/RAP.</p>
+<p>The distinction is about SN.PROC, not about what getProcess
+returns. getProcess hands back raw distribution PARAMETERS for
+several non-Markovian families – Gamma, Weibull, Lognormal,
+Pareto and Uniform return two scalars (Pareto {alpha,k}, Uniform
+{min,max}) – and refreshProcessRepresentations replaces those
+with convertToMAP = map_erlang(mean, n) before storing them in
+sn.proc, where n = ceil(1/SCV) capped at 100 (n = 20 when
+SCV &lt; CoarseTol). That fit matches the mean, and matches the SCV
+only when SCV &lt;= 1: Pareto with SCV 64 gives n = 1, a single
+exponential of SCV 1. So for these types sn.proc is an
+approximation, not the law that was requested, and nothing on the
+cell says so – the only signal is sn.procid.</p>
+<p>Solvers that read sn.proc as if it were the exact law must gate on
+this predicate. It is the procid-level counterpart of the JAR’s
+Distribution.isMarkovian(), i.e. of the Markovian class hierarchy,
+so the two lists must stay in step.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ProcessType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">t</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ProcessType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="PollingType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">PollingType</span></span><a class="headerlink" href="#PollingType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of polling service types</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingType.DECREMENTING">
+<span class="sig-name descname"><span class="pre">DECREMENTING</span></span><a class="headerlink" href="#PollingType.DECREMENTING" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingType.EXHAUSTIVE">
+<span class="sig-name descname"><span class="pre">EXHAUSTIVE</span></span><a class="headerlink" href="#PollingType.EXHAUSTIVE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingType.GATED">
+<span class="sig-name descname"><span class="pre">GATED</span></span><a class="headerlink" href="#PollingType.GATED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingType.GLIMITED">
+<span class="sig-name descname"><span class="pre">GLIMITED</span></span><a class="headerlink" href="#PollingType.GLIMITED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingType.KLIMITED">
+<span class="sig-name descname"><span class="pre">KLIMITED</span></span><a class="headerlink" href="#PollingType.KLIMITED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingType.fromName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingType.fromName" title="Link to this definition"></a></dt>
+<dd><p>ID = FROMNAME(NAME) - Inverse of toName.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingType.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingType.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingType.toName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingType.toName" title="Link to this definition"></a></dt>
+<dd><p>NAME = TONAME(TYPE) - Canonical name used on the JSON wire.
+The numeric ids agree with the Java enum but not with the Python
+one, which assigns them via auto(), so names are used to
+interchange polling types across codebases.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="NodeType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">NodeType</span></span><a class="headerlink" href="#NodeType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of node types.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Cache">
+<span class="sig-name descname"><span class="pre">Cache</span></span><a class="headerlink" href="#NodeType.Cache" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.ClassSwitch">
+<span class="sig-name descname"><span class="pre">ClassSwitch</span></span><a class="headerlink" href="#NodeType.ClassSwitch" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Delay">
+<span class="sig-name descname"><span class="pre">Delay</span></span><a class="headerlink" href="#NodeType.Delay" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Fork">
+<span class="sig-name descname"><span class="pre">Fork</span></span><a class="headerlink" href="#NodeType.Fork" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Join">
+<span class="sig-name descname"><span class="pre">Join</span></span><a class="headerlink" href="#NodeType.Join" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Logger">
+<span class="sig-name descname"><span class="pre">Logger</span></span><a class="headerlink" href="#NodeType.Logger" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Place">
+<span class="sig-name descname"><span class="pre">Place</span></span><a class="headerlink" href="#NodeType.Place" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Queue">
+<span class="sig-name descname"><span class="pre">Queue</span></span><a class="headerlink" href="#NodeType.Queue" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Region">
+<span class="sig-name descname"><span class="pre">Region</span></span><a class="headerlink" href="#NodeType.Region" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Router">
+<span class="sig-name descname"><span class="pre">Router</span></span><a class="headerlink" href="#NodeType.Router" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Sink">
+<span class="sig-name descname"><span class="pre">Sink</span></span><a class="headerlink" href="#NodeType.Sink" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Source">
+<span class="sig-name descname"><span class="pre">Source</span></span><a class="headerlink" href="#NodeType.Source" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="NodeType.Transition">
+<span class="sig-name descname"><span class="pre">Transition</span></span><a class="headerlink" href="#NodeType.Transition" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="NodeType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">nodetype</span></em><span class="sig-paren">)</span><a class="headerlink" href="#NodeType.toText" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="MetricType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">MetricType</span></span><a class="headerlink" href="#MetricType" title="Link to this definition"></a></dt>
+<dd><p>An output metric of a Solver, such as a performance index</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.ArvR">
+<span class="sig-name descname"><span class="pre">ArvR</span></span><a class="headerlink" href="#MetricType.ArvR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.DropRate">
+<span class="sig-name descname"><span class="pre">DropRate</span></span><a class="headerlink" href="#MetricType.DropRate" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.FCRMemOcc">
+<span class="sig-name descname"><span class="pre">FCRMemOcc</span></span><a class="headerlink" href="#MetricType.FCRMemOcc" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.FCRWeight">
+<span class="sig-name descname"><span class="pre">FCRWeight</span></span><a class="headerlink" href="#MetricType.FCRWeight" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.FJQLen">
+<span class="sig-name descname"><span class="pre">FJQLen</span></span><a class="headerlink" href="#MetricType.FJQLen" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.FJRespT">
+<span class="sig-name descname"><span class="pre">FJRespT</span></span><a class="headerlink" href="#MetricType.FJRespT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.QLen">
+<span class="sig-name descname"><span class="pre">QLen</span></span><a class="headerlink" href="#MetricType.QLen" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.QueueT">
+<span class="sig-name descname"><span class="pre">QueueT</span></span><a class="headerlink" href="#MetricType.QueueT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.ResidT">
+<span class="sig-name descname"><span class="pre">ResidT</span></span><a class="headerlink" href="#MetricType.ResidT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.RespT">
+<span class="sig-name descname"><span class="pre">RespT</span></span><a class="headerlink" href="#MetricType.RespT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.RespTSink">
+<span class="sig-name descname"><span class="pre">RespTSink</span></span><a class="headerlink" href="#MetricType.RespTSink" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.SysQLen">
+<span class="sig-name descname"><span class="pre">SysQLen</span></span><a class="headerlink" href="#MetricType.SysQLen" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.SysRespT">
+<span class="sig-name descname"><span class="pre">SysRespT</span></span><a class="headerlink" href="#MetricType.SysRespT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.SysTard">
+<span class="sig-name descname"><span class="pre">SysTard</span></span><a class="headerlink" href="#MetricType.SysTard" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.SysTput">
+<span class="sig-name descname"><span class="pre">SysTput</span></span><a class="headerlink" href="#MetricType.SysTput" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.Tard">
+<span class="sig-name descname"><span class="pre">Tard</span></span><a class="headerlink" href="#MetricType.Tard" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.Tput">
+<span class="sig-name descname"><span class="pre">Tput</span></span><a class="headerlink" href="#MetricType.Tput" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.TputSink">
+<span class="sig-name descname"><span class="pre">TputSink</span></span><a class="headerlink" href="#MetricType.TputSink" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.TranQLen">
+<span class="sig-name descname"><span class="pre">TranQLen</span></span><a class="headerlink" href="#MetricType.TranQLen" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.TranRespT">
+<span class="sig-name descname"><span class="pre">TranRespT</span></span><a class="headerlink" href="#MetricType.TranRespT" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.TranTput">
+<span class="sig-name descname"><span class="pre">TranTput</span></span><a class="headerlink" href="#MetricType.TranTput" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.TranUtil">
+<span class="sig-name descname"><span class="pre">TranUtil</span></span><a class="headerlink" href="#MetricType.TranUtil" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="MetricType.Util">
+<span class="sig-name descname"><span class="pre">Util</span></span><a class="headerlink" href="#MetricType.Util" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="MetricType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">metricId</span></em><span class="sig-paren">)</span><a class="headerlink" href="#MetricType.toText" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="JoinStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">JoinStrategy</span></span><a class="headerlink" href="#JoinStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of join strategy types.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="JoinStrategy.PARTIAL">
+<span class="sig-name descname"><span class="pre">PARTIAL</span></span><a class="headerlink" href="#JoinStrategy.PARTIAL" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="JoinStrategy.STD">
+<span class="sig-name descname"><span class="pre">STD</span></span><a class="headerlink" href="#JoinStrategy.STD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="JoinStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#JoinStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="JobClassType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">JobClassType</span></span><a class="headerlink" href="#JobClassType" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="lang.html#NetworkElement" title="NetworkElement"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">NetworkElement</span></code></a></p>
+<p>An abstract class for a collection of indistinguishable jobs</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="JobClassType.CLOSED">
+<span class="sig-name descname"><span class="pre">CLOSED</span></span><a class="headerlink" href="#JobClassType.CLOSED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="JobClassType.DISABLED">
+<span class="sig-name descname"><span class="pre">DISABLED</span></span><a class="headerlink" href="#JobClassType.DISABLED" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="JobClassType.OPEN">
+<span class="sig-name descname"><span class="pre">OPEN</span></span><a class="headerlink" href="#JobClassType.OPEN" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="JobClassType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">classType</span></em><span class="sig-paren">)</span><a class="headerlink" href="#JobClassType.toText" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ImpatienceType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ImpatienceType</span></span><a class="headerlink" href="#ImpatienceType" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of customer impatience types.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ImpatienceType.BALKING">
+<span class="sig-name descname"><span class="pre">BALKING</span></span><a class="headerlink" href="#ImpatienceType.BALKING" title="Link to this definition"></a></dt>
+<dd><p>Customer refuses to join based on queue state</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ImpatienceType.RENEGING">
+<span class="sig-name descname"><span class="pre">RENEGING</span></span><a class="headerlink" href="#ImpatienceType.RENEGING" title="Link to this definition"></a></dt>
+<dd><p>Customer abandons after joining the queue (timer-based)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ImpatienceType.RETRIAL">
+<span class="sig-name descname"><span class="pre">RETRIAL</span></span><a class="headerlink" href="#ImpatienceType.RETRIAL" title="Link to this definition"></a></dt>
+<dd><p>Customer moves to orbit and retries after delay</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ImpatienceType.fromId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ImpatienceType.fromId" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMID(ID)</p>
+<p>Convert numeric ID to impatience type constant</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ImpatienceType.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ImpatienceType.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+<p>Convert impatience type constant to numeric ID</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ImpatienceType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ImpatienceType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+<p>Convert impatience type constant to text description</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">HeteroSchedPolicy</span></span><a class="headerlink" href="#HeteroSchedPolicy" title="Link to this definition"></a></dt>
+<dd><p>HeteroSchedPolicy Enumeration of scheduling policies for heterogeneous multiserver queues</p>
+<p>HeteroSchedPolicy defines constants for scheduling policies that determine
+how jobs are assigned to server types in heterogeneous multiserver queues.
+These policies are used when a job’s class is compatible with multiple
+server types.</p>
+<p>&#64;brief Scheduling policies for heterogeneous server assignment</p>
+<p>Available policies:
+- ORDER: Assign to first available compatible server type (in definition order)
+- ALIS: Assign Longest Idle Server (round-robin with busy servers at back)
+- ALFS: Assign Least Flexible Server (prefer the type that serves fewest classes)
+- FAIRNESS: Fair distribution across compatible server types
+- FSF: Fastest Server First (based on expected service time)
+- RAIS: Random Available Idle Server</p>
+<p>Example:
+&#64;code
+queue = Queue(model, ‘HeteroQueue’, SchedStrategy.FCFS);
+st1 = ServerType(‘Fast’, 2);
+queue.addServerType(st1);
+queue.setHeteroSchedPolicy(HeteroSchedPolicy.FSF);
+&#64;endcode</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.ALFS">
+<span class="sig-name descname"><span class="pre">ALFS</span></span><a class="headerlink" href="#HeteroSchedPolicy.ALFS" title="Link to this definition"></a></dt>
+<dd><p>ALFS - Assign Least Flexible Server (prefer least-flexible compatible type)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.ALIS">
+<span class="sig-name descname"><span class="pre">ALIS</span></span><a class="headerlink" href="#HeteroSchedPolicy.ALIS" title="Link to this definition"></a></dt>
+<dd><p>ALIS - Assign Longest Idle Server (round-robin)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.FAIRNESS">
+<span class="sig-name descname"><span class="pre">FAIRNESS</span></span><a class="headerlink" href="#HeteroSchedPolicy.FAIRNESS" title="Link to this definition"></a></dt>
+<dd><p>FAIRNESS - Fair distribution across compatible server types</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.FSF">
+<span class="sig-name descname"><span class="pre">FSF</span></span><a class="headerlink" href="#HeteroSchedPolicy.FSF" title="Link to this definition"></a></dt>
+<dd><p>FSF - Fastest Server First (minimum expected service time)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.ORDER">
+<span class="sig-name descname"><span class="pre">ORDER</span></span><a class="headerlink" href="#HeteroSchedPolicy.ORDER" title="Link to this definition"></a></dt>
+<dd><p>ORDER - First available compatible server type in definition order (default)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.RAIS">
+<span class="sig-name descname"><span class="pre">RAIS</span></span><a class="headerlink" href="#HeteroSchedPolicy.RAIS" title="Link to this definition"></a></dt>
+<dd><p>RAIS - Random Available Idle Server</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.fromText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">text</span></em><span class="sig-paren">)</span><a class="headerlink" href="#HeteroSchedPolicy.fromText" title="Link to this definition"></a></dt>
+<dd><p>FROMTEXT Convert text to HeteroSchedPolicy constant</p>
+<p>policy = FROMTEXT(text) converts a string to the corresponding
+HeteroSchedPolicy constant value.</p>
+<p>&#64;param text String representation of the policy
+&#64;return policy The corresponding HeteroSchedPolicy constant</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.toJMTText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toJMTText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">policy</span></em><span class="sig-paren">)</span><a class="headerlink" href="#HeteroSchedPolicy.toJMTText" title="Link to this definition"></a></dt>
+<dd><p>TOJMTTEXT Convert HeteroSchedPolicy to JMT’s descriptive string</p>
+<p>JMT’s CommonConstants.STATION_SCHEDULING_POLICY_* expects long
+human-readable identifiers (e.g. “ALIS (Assign Longest Idle
+Server)”). The bare names returned by toText do not match those
+constants, so when writing JSIM XML use this method.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="HeteroSchedPolicy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">policy</span></em><span class="sig-paren">)</span><a class="headerlink" href="#HeteroSchedPolicy.toText" title="Link to this definition"></a></dt>
+<dd><p>TOTEXT Convert HeteroSchedPolicy constant to text</p>
+<p>text = TOTEXT(policy) converts a HeteroSchedPolicy constant
+to its string representation.</p>
+<p>&#64;param policy The HeteroSchedPolicy constant
+&#64;return text String representation of the policy</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="EventType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">EventType</span></span><a class="headerlink" href="#EventType" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="io.html#Copyable" title="Copyable"><code class="xref mat mat-class docutils literal notranslate"><span class="pre">Copyable</span></code></a></p>
+<p>Types of events</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.ARV">
+<span class="sig-name descname"><span class="pre">ARV</span></span><a class="headerlink" href="#EventType.ARV" title="Link to this definition"></a></dt>
+<dd><p>job arrival</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.DELAYOFF">
+<span class="sig-name descname"><span class="pre">DELAYOFF</span></span><a class="headerlink" href="#EventType.DELAYOFF" title="Link to this definition"></a></dt>
+<dd><p>a station server’s delay-off clock moves a phase or expires, turning it OFF</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.DEP">
+<span class="sig-name descname"><span class="pre">DEP</span></span><a class="headerlink" href="#EventType.DEP" title="Link to this definition"></a></dt>
+<dd><p>job departure</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.DROP">
+<span class="sig-name descname"><span class="pre">DROP</span></span><a class="headerlink" href="#EventType.DROP" title="Link to this definition"></a></dt>
+<dd><p>an arriving job is lost (full buffer or region, balking); simulation event logs only</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.ENABLE">
+<span class="sig-name descname"><span class="pre">ENABLE</span></span><a class="headerlink" href="#EventType.ENABLE" title="Link to this definition"></a></dt>
+<dd><p>enable mode</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.FAILURE">
+<span class="sig-name descname"><span class="pre">FAILURE</span></span><a class="headerlink" href="#EventType.FAILURE" title="Link to this definition"></a></dt>
+<dd><p>the server of a station breaks down (goes from up to down)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.FIRE">
+<span class="sig-name descname"><span class="pre">FIRE</span></span><a class="headerlink" href="#EventType.FIRE" title="Link to this definition"></a></dt>
+<dd><p>fire mode</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.INIT">
+<span class="sig-name descname"><span class="pre">INIT</span></span><a class="headerlink" href="#EventType.INIT" title="Link to this definition"></a></dt>
+<dd><p>model is initialized (time t=0)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.LOCAL">
+<span class="sig-name descname"><span class="pre">LOCAL</span></span><a class="headerlink" href="#EventType.LOCAL" title="Link to this definition"></a></dt>
+<dd><p>dummy event</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.PHASE">
+<span class="sig-name descname"><span class="pre">PHASE</span></span><a class="headerlink" href="#EventType.PHASE" title="Link to this definition"></a></dt>
+<dd><p>service advances to next phase, without departure</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.POST">
+<span class="sig-name descname"><span class="pre">POST</span></span><a class="headerlink" href="#EventType.POST" title="Link to this definition"></a></dt>
+<dd><p>produce to a place or queue buffer</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.PRE">
+<span class="sig-name descname"><span class="pre">PRE</span></span><a class="headerlink" href="#EventType.PRE" title="Link to this definition"></a></dt>
+<dd><p>consume from a place or queue buffer (no side-effects on server)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.PREEMPT">
+<span class="sig-name descname"><span class="pre">PREEMPT</span></span><a class="headerlink" href="#EventType.PREEMPT" title="Link to this definition"></a></dt>
+<dd><p>a job holding a server is pushed back into the buffer (tag on an ARV arc)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.READ">
+<span class="sig-name descname"><span class="pre">READ</span></span><a class="headerlink" href="#EventType.READ" title="Link to this definition"></a></dt>
+<dd><p>read cache item</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.RENEGE">
+<span class="sig-name descname"><span class="pre">RENEGE</span></span><a class="headerlink" href="#EventType.RENEGE" title="Link to this definition"></a></dt>
+<dd><p>a waiting job abandons the queue (impatience)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.REPAIR">
+<span class="sig-name descname"><span class="pre">REPAIR</span></span><a class="headerlink" href="#EventType.REPAIR" title="Link to this definition"></a></dt>
+<dd><p>the server of a station is repaired (goes from down to up)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.RETRY">
+<span class="sig-name descname"><span class="pre">RETRY</span></span><a class="headerlink" href="#EventType.RETRY" title="Link to this definition"></a></dt>
+<dd><p>an orbiting job retries entry into a retrial station</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.SETUP">
+<span class="sig-name descname"><span class="pre">SETUP</span></span><a class="headerlink" href="#EventType.SETUP" title="Link to this definition"></a></dt>
+<dd><p>a station server’s setup clock moves a phase or completes (Queue.setDelayOff)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.STAGE">
+<span class="sig-name descname"><span class="pre">STAGE</span></span><a class="headerlink" href="#EventType.STAGE" title="Link to this definition"></a></dt>
+<dd><p>random environment stage change</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.START">
+<span class="sig-name descname"><span class="pre">START</span></span><a class="headerlink" href="#EventType.START" title="Link to this definition"></a></dt>
+<dd><p>a job begins or resumes holding a server (tag on an ARV/DEP arc)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="EventType.SWITCH">
+<span class="sig-name descname"><span class="pre">SWITCH</span></span><a class="headerlink" href="#EventType.SWITCH" title="Link to this definition"></a></dt>
+<dd><p>the server of a polling station advances its switchover timer</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="EventType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#EventType.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="DropStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">DropStrategy</span></span><a class="headerlink" href="#DropStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of drop policies in stations.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.BAS">
+<span class="sig-name descname"><span class="pre">BAS</span></span><a class="headerlink" href="#DropStrategy.BAS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.BBS">
+<span class="sig-name descname"><span class="pre">BBS</span></span><a class="headerlink" href="#DropStrategy.BBS" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.DROP">
+<span class="sig-name descname"><span class="pre">DROP</span></span><a class="headerlink" href="#DropStrategy.DROP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.Queue">
+<span class="sig-name descname"><span class="pre">Queue</span></span><a class="headerlink" href="#DropStrategy.Queue" title="Link to this definition"></a></dt>
+<dd><p>job waits when region is full</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Alias for WAITQ (waiting queue)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.RETRIAL">
+<span class="sig-name descname"><span class="pre">RETRIAL</span></span><a class="headerlink" href="#DropStrategy.RETRIAL" title="Link to this definition"></a></dt>
+<dd><p>Job moves to orbit and retries after delay (unlimited attempts)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.RETRIAL_WITH_LIMIT">
+<span class="sig-name descname"><span class="pre">RETRIAL_WITH_LIMIT</span></span><a class="headerlink" href="#DropStrategy.RETRIAL_WITH_LIMIT" title="Link to this definition"></a></dt>
+<dd><p>Job retries up to max attempts, then drops</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.RSRD">
+<span class="sig-name descname"><span class="pre">RSRD</span></span><a class="headerlink" href="#DropStrategy.RSRD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DropStrategy.WAITQ">
+<span class="sig-name descname"><span class="pre">WAITQ</span></span><a class="headerlink" href="#DropStrategy.WAITQ" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="DropStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#DropStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="DepartureDiscipline">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">DepartureDiscipline</span></span><a class="headerlink" href="#DepartureDiscipline" title="Link to this definition"></a></dt>
+<dd><p>Departure disciplines for the depository of a queueing place (QPN semantics).</p>
+<p>A queueing place serves tokens in its embedded queue and, on service
+completion, moves them to a depository from which they become available to
+the output transitions. The departure discipline governs the order in which
+depository tokens become available.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="DepartureDiscipline.FIFO">
+<span class="sig-name descname"><span class="pre">FIFO</span></span><a class="headerlink" href="#DepartureDiscipline.FIFO" title="Link to this definition"></a></dt>
+<dd><p>Tokens available in their order of arrival to the depository</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="DepartureDiscipline.NORMAL">
+<span class="sig-name descname"><span class="pre">NORMAL</span></span><a class="headerlink" href="#DepartureDiscipline.NORMAL" title="Link to this definition"></a></dt>
+<dd><p>Tokens available immediately upon service completion (standard QPN)</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="DepartureDiscipline.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#DepartureDiscipline.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="CallType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">CallType</span></span><a class="headerlink" href="#CallType" title="Link to this definition"></a></dt>
+<dd><div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="CallType.ASYNC">
+<span class="sig-name descname"><span class="pre">ASYNC</span></span><a class="headerlink" href="#CallType.ASYNC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="CallType.FWD">
+<span class="sig-name descname"><span class="pre">FWD</span></span><a class="headerlink" href="#CallType.FWD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="CallType.SYNC">
+<span class="sig-name descname"><span class="pre">SYNC</span></span><a class="headerlink" href="#CallType.SYNC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="CallType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">callType</span></em><span class="sig-paren">)</span><a class="headerlink" href="#CallType.toText" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="BalkingStrategy">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">BalkingStrategy</span></span><a class="headerlink" href="#BalkingStrategy" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of balking strategies.</p>
+<p>BalkingStrategy defines how customers decide whether to balk (refuse
+to join a queue):</p>
+<blockquote>
+<div><p>QUEUE_LENGTH - Balk based on current queue length ranges
+EXPECTED_WAIT - Balk based on expected waiting time
+COMBINED - Balk if either condition is met (OR logic)</p>
+</div></blockquote>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="BalkingStrategy.COMBINED">
+<span class="sig-name descname"><span class="pre">COMBINED</span></span><a class="headerlink" href="#BalkingStrategy.COMBINED" title="Link to this definition"></a></dt>
+<dd><p>Both conditions (OR logic)</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="BalkingStrategy.EXPECTED_WAIT">
+<span class="sig-name descname"><span class="pre">EXPECTED_WAIT</span></span><a class="headerlink" href="#BalkingStrategy.EXPECTED_WAIT" title="Link to this definition"></a></dt>
+<dd><p>Balk based on expected waiting time</p>
+</dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="BalkingStrategy.QUEUE_LENGTH">
+<span class="sig-name descname"><span class="pre">QUEUE_LENGTH</span></span><a class="headerlink" href="#BalkingStrategy.QUEUE_LENGTH" title="Link to this definition"></a></dt>
+<dd><p>Balk based on queue length ranges with probability</p>
+</dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="BalkingStrategy.fromId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">id</span></em><span class="sig-paren">)</span><a class="headerlink" href="#BalkingStrategy.fromId" title="Link to this definition"></a></dt>
+<dd><p>TYPE = FROMID(ID)</p>
+<p>Convert numeric ID to balking strategy constant</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="BalkingStrategy.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#BalkingStrategy.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+<p>Convert balking strategy constant to numeric ID</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="BalkingStrategy.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#BalkingStrategy.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+<p>Convert balking strategy constant to text description</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">ActivityPrecedenceType</span></span><a class="headerlink" href="#ActivityPrecedenceType" title="Link to this definition"></a></dt>
+<dd><p>Activity Precedence types.</p>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.POST_AND">
+<span class="sig-name descname"><span class="pre">POST_AND</span></span><a class="headerlink" href="#ActivityPrecedenceType.POST_AND" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.POST_CACHE">
+<span class="sig-name descname"><span class="pre">POST_CACHE</span></span><a class="headerlink" href="#ActivityPrecedenceType.POST_CACHE" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.POST_LOOP">
+<span class="sig-name descname"><span class="pre">POST_LOOP</span></span><a class="headerlink" href="#ActivityPrecedenceType.POST_LOOP" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.POST_OR">
+<span class="sig-name descname"><span class="pre">POST_OR</span></span><a class="headerlink" href="#ActivityPrecedenceType.POST_OR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.POST_SEQ">
+<span class="sig-name descname"><span class="pre">POST_SEQ</span></span><a class="headerlink" href="#ActivityPrecedenceType.POST_SEQ" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.PRE_AND">
+<span class="sig-name descname"><span class="pre">PRE_AND</span></span><a class="headerlink" href="#ActivityPrecedenceType.PRE_AND" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.PRE_OR">
+<span class="sig-name descname"><span class="pre">PRE_OR</span></span><a class="headerlink" href="#ActivityPrecedenceType.PRE_OR" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.PRE_SEQ">
+<span class="sig-name descname"><span class="pre">PRE_SEQ</span></span><a class="headerlink" href="#ActivityPrecedenceType.PRE_SEQ" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="ActivityPrecedenceType.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">precedence</span></em><span class="sig-paren">)</span><a class="headerlink" href="#ActivityPrecedenceType.toText" title="Link to this definition"></a></dt>
+<dd><p>TXT = TOTEXT(PRECEDENCE)
+Convert numeric ID to string label</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+<dl class="mat class">
+<dt class="sig sig-object mat" id="PollingOrder">
+<em class="property"><span class="pre">class</span> </em><span class="sig-name descname"><span class="pre">PollingOrder</span></span><a class="headerlink" href="#PollingOrder" title="Link to this definition"></a></dt>
+<dd><p>Enumeration of polling visit-ordering rules</p>
+<dl class="simple">
+<dt>CYCLIC     the server visits the buffers in a fixed order: the cyclic</dt><dd><p>order 1..R, or the polling table set by Queue.setPollingTable.</p>
+</dd>
+<dt>SKIPEMPTY  load dependent: at the end of a visit the server goes to the</dt><dd><p>next non-empty buffer in cyclic order, the buffer just left
+being examined last (Haverkort section 16.2.4).</p>
+</dd>
+<dt>LQF        load dependent: longest queue first, ties broken in cyclic</dt><dd><p>order after the buffer just left.</p>
+</dd>
+<dt>THRESHOLD  load dependent: the threshold priority policy of Lee and</dt><dd><p>Sengupta (Haverkort section 16.2.4). The priority class is
+served whenever its buffer holds more than L jobs; otherwise
+the server proceeds as under SKIPEMPTY.</p>
+</dd>
+</dl>
+<p>Copyright (c) 2012-2026, Imperial College London
+All rights reserved.</p>
+<div class="members docutils container">
+<dl>
+<dt>Property Summary</dt><dd><dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingOrder.CYCLIC">
+<span class="sig-name descname"><span class="pre">CYCLIC</span></span><a class="headerlink" href="#PollingOrder.CYCLIC" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingOrder.LQF">
+<span class="sig-name descname"><span class="pre">LQF</span></span><a class="headerlink" href="#PollingOrder.LQF" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingOrder.SKIPEMPTY">
+<span class="sig-name descname"><span class="pre">SKIPEMPTY</span></span><a class="headerlink" href="#PollingOrder.SKIPEMPTY" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="mat attribute">
+<dt class="sig sig-object mat" id="PollingOrder.THRESHOLD">
+<span class="sig-name descname"><span class="pre">THRESHOLD</span></span><a class="headerlink" href="#PollingOrder.THRESHOLD" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd>
+<dt>Method Summary</dt><dd><dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingOrder.fromName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">fromName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">name</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingOrder.fromName" title="Link to this definition"></a></dt>
+<dd><p>ID = FROMNAME(NAME) - Inverse of toName.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingOrder.toId">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toId</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingOrder.toId" title="Link to this definition"></a></dt>
+<dd><p>ID = TOID(TYPE)</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingOrder.toName">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toName</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingOrder.toName" title="Link to this definition"></a></dt>
+<dd><p>NAME = TONAME(TYPE) - Canonical name used on the JSON wire.</p>
+</dd></dl>
+
+<dl class="mat staticmethod">
+<dt class="sig sig-object mat" id="PollingOrder.toText">
+<em class="property"><span class="pre">static</span> </em><span class="sig-name descname"><span class="pre">toText</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">type</span></em><span class="sig-paren">)</span><a class="headerlink" href="#PollingOrder.toText" title="Link to this definition"></a></dt>
+<dd><p>TEXT = TOTEXT(TYPE)</p>
+</dd></dl>
+
+</dd>
+</dl>
+</div>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="lang.%2BState.html" class="btn btn-neutral float-left" title="lang.+State" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="lang.lal.html" class="btn btn-neutral float-right" title="lang.lal" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2025, Imperial College London.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

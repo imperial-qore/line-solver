@@ -1,0 +1,11 @@
+<map id="line::qn::Marginal&lt; T &gt;" name="line::qn::Marginal&lt; T &gt;">
+<area shape="rect" id="Node000001" title="What State.toMarginal returns for one station and one state row." alt="" coords="5,308,179,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="113,5,151,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="128,45,113,113,99,198,95,260,94,308,89,308,89,260,93,197,107,112,123,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="109,197,283,237"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="135,44,138,83,148,126,165,164,185,196,180,199,160,166,143,128,133,84,130,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="226,101,355,127"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="165,35,272,99,270,103,162,40"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="169,249,106,310,102,306,165,245"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="272,139,216,199,212,195,268,135"/>
+</map>

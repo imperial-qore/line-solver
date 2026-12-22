@@ -1,0 +1,7 @@
+io.+pybridge
+============
+
+.. mat:automodule:: io.+pybridge
+   :members:
+   :undoc-members:
+   :show-inheritance:

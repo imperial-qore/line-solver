@@ -1,0 +1,5 @@
+<map id="line::sym::SageRestEngine" name="line::sym::SageRestEngine">
+<area shape="rect" id="Node000001" title="Client of the line&#45;sage&#45;rest service." alt="" coords="5,79,200,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1sym_1_1SymEngine.html" title="A computer algebra backend." alt="" coords="21,5,184,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,44,105,79,100,79,100,44"/>
+</map>

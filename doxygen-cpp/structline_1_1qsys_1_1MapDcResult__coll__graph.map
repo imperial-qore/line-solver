@@ -1,0 +1,9 @@
+<map id="line::qsys::MapDcResult&lt; T &gt;" name="line::qsys::MapDcResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of qsys_mapdc, mirroring the MATLAB result struct." alt="" coords="5,251,221,276"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="13,95,51,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="28,134,23,179,26,203,36,225,49,239,66,248,63,253,45,243,31,228,21,205,18,179,22,133"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="151,95,238,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="196,134,189,180,180,205,167,228,154,242,139,253,136,248,151,238,163,225,175,203,183,179,191,133"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="125,5,264,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="197,59,197,94,192,94,192,59"/>
+</map>

@@ -1,0 +1,49 @@
+<map id="include/line/api/sim/sim_vonneumann.h" name="include/line/api/sim/sim_vonneumann.h">
+<area shape="rect" id="Node000001" title="Von Neumann ratio test for randomness of a sequence." alt="" coords="351,5,506,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="745,262,808,287"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="507,31,635,46,784,72,854,90,916,111,965,136,983,150,996,165,1004,187,996,209,930,233,822,264,820,259,928,228,992,205,999,187,992,168,979,154,962,141,914,116,853,95,783,78,634,51,506,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,262,76,287"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="352,36,281,50,204,74,165,91,129,112,96,138,68,168,57,187,50,208,44,249,38,248,45,207,52,185,64,165,93,134,126,108,163,86,202,69,280,44,351,31"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="257,93,320,119"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="396,48,323,89,320,84,394,43"/>
+<area shape="rect" id="Node000005" href="$sim__dist_8h.html" title="Normal and Student t quantiles used by the output&#45;analysis routines." alt="" coords="344,93,513,119"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="431,46,431,79,426,79,426,46"/>
+<area shape="rect" id="Node000009" href="$error_8h.html" title="The exception types the port throws." alt="" coords="78,174,195,199"/>
+<area shape="poly" id="edge28_Node000001_Node000009" title=" " alt="" coords="360,48,303,68,246,96,198,130,159,166,155,162,194,126,243,91,301,63,358,43"/>
+<area shape="rect" id="Node000013" href="$sim__types_8h.html" title="Shared arithmetic helpers for the templated simulation output&#45;analysis port." alt="" coords="622,93,803,119"/>
+<area shape="poly" id="edge14_Node000001_Node000013" title=" " alt="" coords="497,43,659,87,657,92,496,48"/>
+<area shape="rect" id="Node000015" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="1057,174,1201,199"/>
+<area shape="poly" id="edge27_Node000001_Node000015" title=" " alt="" coords="506,26,636,32,791,43,937,62,995,75,1039,91,1063,105,1084,124,1115,161,1111,164,1080,127,1059,110,1037,96,994,81,936,68,791,49,636,37,506,31"/>
+<area shape="poly" id="edge5_Node000005_Node000002" title=" " alt="" coords="371,121,321,135,277,154,262,165,253,178,252,190,260,205,278,211,322,220,455,238,732,266,731,272,454,243,321,225,277,217,256,209,247,192,248,176,258,162,275,150,320,130,370,116"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="617,174,675,199"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="467,116,606,164,610,166,608,171,604,169,465,121"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="271,167,421,207"/>
+<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="418,121,378,159,374,155,415,117"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="446,167,593,207"/>
+<area shape="poly" id="edge8_Node000005_Node000008" title=" " alt="" coords="444,117,489,156,485,160,440,121"/>
+<area shape="poly" id="edge9_Node000005_Node000009" title=" " alt="" coords="387,121,193,173,191,168,386,116"/>
+<area shape="poly" id="edge10_Node000009_Node000003" title=" " alt="" coords="125,202,66,254,62,250,122,198"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="100,262,187,287"/>
+<area shape="poly" id="edge11_Node000009_Node000010" title=" " alt="" coords="140,199,144,248,139,248,135,200"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="486,262,545,287"/>
+<area shape="poly" id="edge12_Node000009_Node000011" title=" " alt="" coords="184,197,215,204,473,262,472,267,213,209,183,202"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="211,262,271,287"/>
+<area shape="poly" id="edge13_Node000009_Node000012" title=" " alt="" coords="152,197,218,251,214,255,149,202"/>
+<area shape="poly" id="edge15_Node000013_Node000002" title=" " alt="" coords="720,118,770,248,765,250,715,120"/>
+<area shape="poly" id="edge16_Node000013_Node000003" title=" " alt="" coords="716,119,713,163,705,188,689,209,666,223,638,235,569,249,487,254,398,254,222,249,146,250,88,257,79,260,77,255,87,252,146,245,222,244,398,249,487,249,568,244,637,230,664,219,686,205,700,185,708,162,711,119"/>
+<area shape="poly" id="edge17_Node000013_Node000006" title=" " alt="" coords="705,121,667,165,663,162,701,117"/>
+<area shape="poly" id="edge26_Node000013_Node000009" title=" " alt="" coords="622,121,258,169,210,177,209,171,258,164,621,116"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="801,167,982,207"/>
+<area shape="poly" id="edge18_Node000013_Node000014" title=" " alt="" coords="740,116,837,159,835,164,738,121"/>
+<area shape="poly" id="edge19_Node000013_Node000015" title=" " alt="" coords="774,116,1055,169,1054,174,773,121"/>
+<area shape="poly" id="edge20_Node000015_Node000002" title=" " alt="" coords="1079,202,848,257,822,264,821,259,847,252,1078,197"/>
+<area shape="poly" id="edge21_Node000015_Node000011" title=" " alt="" coords="1057,201,559,270,558,265,1056,195"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="859,255,1014,295"/>
+<area shape="poly" id="edge22_Node000015_Node000016" title=" " alt="" coords="1104,202,993,251,990,247,1102,197"/>
+<area shape="rect" id="Node000017" title=" " alt="" coords="1038,255,1193,295"/>
+<area shape="poly" id="edge23_Node000015_Node000017" title=" " alt="" coords="1130,200,1123,241,1118,241,1124,199"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="1217,255,1416,295"/>
+<area shape="poly" id="edge24_Node000015_Node000018" title=" " alt="" coords="1155,197,1264,247,1262,251,1153,202"/>
+<area shape="rect" id="Node000019" title=" " alt="" coords="1439,255,1589,295"/>
+<area shape="poly" id="edge25_Node000015_Node000019" title=" " alt="" coords="1181,197,1427,251,1425,256,1180,202"/>
+</map>

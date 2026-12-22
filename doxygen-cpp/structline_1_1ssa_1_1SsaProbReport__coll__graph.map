@@ -1,0 +1,12 @@
+<map id="line::ssa::SsaProbReport" name="line::ssa::SsaProbReport">
+<area shape="rect" id="Node000001" title="The four probabilities &#45;a prob reports, over one requested state." alt="" coords="26,331,205,356"/>
+<area shape="rect" id="Node000002" href="$structline_1_1ssa_1_1SsaProbResult.html" title="One probability query: the estimate, and whether the state occurred at all." alt="" coords="5,101,183,127"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="99,140,117,330,112,330,94,141"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="185,199,345,239"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="127,132,235,196,232,201,124,136"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="232,250,131,332,128,328,229,246"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="207,101,336,127"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="272,141,269,199,263,198,267,140"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="252,5,291,31"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="274,45,274,101,269,101,269,45"/>
+</map>

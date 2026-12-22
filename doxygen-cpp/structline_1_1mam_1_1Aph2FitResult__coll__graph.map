@@ -1,0 +1,10 @@
+<map id="line::mam::Aph2FitResult&lt; T &gt;" name="line::mam::Aph2FitResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Result of aph2_fit." alt="" coords="5,308,229,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="45,197,190,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="120,251,120,308,115,308,115,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="98,5,137,31"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="117,45,112,101,113,153,117,197,112,197,108,153,107,101,112,44"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="190,101,319,127"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="147,36,239,99,236,103,144,41"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="229,137,145,199,142,195,226,133"/>
+</map>

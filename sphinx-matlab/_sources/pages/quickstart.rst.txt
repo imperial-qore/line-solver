@@ -1,0 +1,62 @@
+Quick Start Guide
+=================
+
+This guide will help you get started with LINE Solver for MATLAB.
+
+Creating a Simple Model
+-----------------------
+
+Here's a simple M/M/1 queue example:
+
+.. code-block:: matlab
+
+    model = Network('M/M/1 Queue');
+    
+    % Create nodes
+    source = Source(model, 'Source');
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS);
+    sink = Sink(model, 'Sink');
+    
+    % Create job class
+    jobclass = OpenClass(model, 'Class1');
+    
+    % Set service process
+    queue.setService(jobclass, Exp(1.0));
+    
+    % Set arrival process
+    source.setArrival(jobclass, Exp(0.5));
+    
+    % Link nodes
+    model.link(Network.serialRouting(source, queue, sink));
+    
+    % Solve
+    solver = MVA(model);
+    result = solver.getAvgTable();
+    disp(result);
+
+Available Solvers
+-----------------
+
+LINE provides nine native solvers for Network models:
+
+- **AG**: Agent-based (RCAT/INAP) decomposition solver
+- **BA**: Bound Analysis solver (asymptotic, balanced, LP/QRF bounds)
+- **CTMC**: Continuous-Time Markov Chain solver
+- **FLD**: Fluid/Mean-Field ODE solver (alias ``SolverFluid``)
+- **LDES**: LINE Discrete-Event Simulation engine
+- **MAM**: Matrix Analytic Methods solver
+- **MVA**: Mean Value Analysis solver
+- **NC**: Normalizing Constant analyzer
+- **SSA**: Stochastic Simulation Algorithm solver
+
+Meta-solvers for automatic selection, composite models, and uncertainty quantification include:
+
+- **AUTO**: Automatic Solver Selection (aliases ``LINE``, ``SolverAuto``)
+- **ENV**: Random Environment solver
+- **LN**: Layered Network solver
+- **UQ**: Uncertainty Quantification / Posterior solver (alias ``POST``)
+
+Wrappers for external solvers include:
+
+- **JMT**: Wrapper for Java Modelling Tools
+- **LQNS**: Wrapper for the Layered Queueing Network Solver; on a flat Network its ``qns.*`` methods run the qnsolver utility of LQNS

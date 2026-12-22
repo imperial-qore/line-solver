@@ -1,0 +1,16 @@
+<map id="include/line/util/population.h" name="include/line/util/population.h">
+<area shape="rect" id="Node000001" title="Population&#45;vector enumeration and combinatorics." alt="" coords="7,5,213,31"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,152,76,177"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,32,85,54,68,80,56,110,48,139,43,138,51,108,64,77,80,51,97,29"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="79,79,141,104"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="113,31,113,65,107,65,107,31"/>
+<area shape="rect" id="Node000004" href="$error_8h.html" title="The exception types the port throws." alt="" coords="166,79,283,104"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="130,28,196,69,193,74,127,33"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="196,107,85,149,83,144,194,102"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="100,152,187,177"/>
+<area shape="poly" id="edge5_Node000004_Node000005" title=" " alt="" coords="213,106,169,145,165,141,210,102"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="211,152,270,177"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="230,104,238,138,233,139,225,105"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="295,152,355,177"/>
+<area shape="poly" id="edge7_Node000004_Node000007" title=" " alt="" coords="242,102,299,142,296,146,239,106"/>
+</map>

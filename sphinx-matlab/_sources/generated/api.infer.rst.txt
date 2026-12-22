@@ -1,0 +1,7 @@
+api.infer
+=========
+
+.. mat:automodule:: api.infer
+   :members:
+   :undoc-members:
+   :show-inheritance:

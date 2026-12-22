@@ -1,0 +1,33 @@
+<map id="include/line/api/trace/trace_bicov.h" name="include/line/api/trace/trace_bicov.h">
+<area shape="rect" id="Node000001" title="Bicovariance of a trace on a lag grid." alt="" coords="203,5,361,45"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,343,76,368"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="211,48,162,68,116,95,72,134,44,170,26,213,11,270,9,282,11,294,27,330,22,332,6,295,4,282,6,269,21,211,39,167,68,130,112,91,160,63,209,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="617,269,680,295"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="325,43,413,91,476,135,536,181,627,258,624,262,533,185,473,139,410,96,322,48"/>
+<area shape="rect" id="Node000004" href="$trace__joint_8h.html" title="Joint moments of a trace, E[X_i^{k_1} X_{i+l_2}^{k_2} ...]." alt="" coords="155,93,299,133"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="272,47,249,83,244,80,268,44"/>
+<area shape="rect" id="Node000006" href="$trace__types_8h.html" title="Shared declarations for the empirical trace statistics domain." alt="" coords="265,181,409,221"/>
+<area shape="poly" id="edge19_Node000001_Node000006" title=" " alt="" coords="294,45,314,92,333,167,328,168,309,94,289,47"/>
+<area shape="rect" id="Node000009" href="$number_8h.html" title="Number&#45;type abstraction for the templated API port." alt="" coords="449,269,593,295"/>
+<area shape="poly" id="edge20_Node000001_Node000009" title=" " alt="" coords="310,43,384,100,425,138,464,180,491,218,512,255,507,258,487,221,460,183,422,142,380,104,307,47"/>
+<area shape="rect" id="Node000015" href="$error_8h.html" title="The exception types the port throws." alt="" coords="30,269,147,295"/>
+<area shape="poly" id="edge21_Node000001_Node000015" title=" " alt="" coords="217,48,178,67,145,95,121,134,105,178,96,221,92,256,87,255,91,220,100,177,116,132,141,92,176,63,215,43"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="182,136,140,157,95,187,53,225,35,247,20,270,16,285,17,300,28,330,23,332,12,301,11,284,16,268,30,244,49,221,91,183,137,153,180,131"/>
+<area shape="poly" id="edge6_Node000004_Node000003" title=" " alt="" coords="300,128,379,150,463,179,550,220,620,260,617,264,547,225,461,184,378,155,299,134"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="171,269,257,295"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="228,134,219,256,213,256,223,133"/>
+<area shape="poly" id="edge7_Node000004_Node000006" title=" " alt="" coords="253,132,303,171,300,175,250,136"/>
+<area shape="poly" id="edge17_Node000004_Node000009" title=" " alt="" coords="300,129,361,149,422,179,470,218,506,257,502,261,466,221,419,184,359,154,299,134"/>
+<area shape="poly" id="edge18_Node000004_Node000015" title=" " alt="" coords="213,135,109,261,105,257,209,132"/>
+<area shape="poly" id="edge10_Node000006_Node000002" title=" " alt="" coords="330,223,307,261,290,280,270,297,226,321,178,337,131,347,90,353,89,348,130,342,177,332,224,316,267,292,286,276,302,257,325,220"/>
+<area shape="poly" id="edge12_Node000006_Node000003" title=" " alt="" coords="410,218,604,267,603,272,408,223"/>
+<area shape="poly" id="edge8_Node000006_Node000005" title=" " alt="" coords="308,224,245,264,242,260,306,219"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="401,343,464,368"/>
+<area shape="poly" id="edge9_Node000006_Node000007" title=" " alt="" coords="343,221,354,256,372,293,389,314,408,332,404,336,385,318,368,296,349,258,338,222"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="382,269,425,295"/>
+<area shape="poly" id="edge11_Node000006_Node000008" title=" " alt="" coords="355,220,387,257,383,260,351,223"/>
+<area shape="poly" id="edge13_Node000006_Node000009" title=" " alt="" coords="382,219,482,261,480,266,380,224"/>
+<area shape="poly" id="edge15_Node000006_Node000015" title=" " alt="" coords="278,224,139,268,137,263,276,219"/>
+<area shape="poly" id="edge14_Node000009_Node000007" title=" " alt="" coords="508,297,459,336,456,332,505,293"/>
+<area shape="poly" id="edge16_Node000015_Node000002" title=" " alt="" coords="83,297,58,333,54,330,79,294"/>
+</map>

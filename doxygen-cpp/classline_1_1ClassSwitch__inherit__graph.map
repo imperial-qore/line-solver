@@ -1,0 +1,5 @@
+<map id="line::ClassSwitch" name="line::ClassSwitch">
+<area shape="rect" id="Node000001" title="ClassSwitch(model, name, C)." alt="" coords="5,79,137,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1Node.html" title="A node of the model: the index it was given, and the model that owns it." alt="" coords="27,5,115,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="74,44,74,79,69,79,69,44"/>
+</map>

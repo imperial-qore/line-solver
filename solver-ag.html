@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - AG (G-networks and cooperating agents) Documentation" />
+	<meta name="keywords" content="LINE solver, G-networks, RCAT, INAP" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>AG (G-networks and cooperating agents) - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+			// Auto-expand Solvers menu on solver pages
+			$('.sidebar-nav .expandable').addClass('open');
+
+			// Copy button functionality
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					// Fallback for older browsers
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			// Apply syntax highlighting
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="index.html#solvers">Solvers</a> | <a href="tutorials.html">Tutorials</a></p>
+	
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li class="active"><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<!-- Reference tables: doc/LINE-METHODS.md and doc/LINE-CONFIGS.md; MATLAB defaults checked 2026-09-14. -->
+	<h2>AG (Cooperating agents)</h2>
+
+	<p class="solver-nav"><a href="#methods">Methods</a> &middot; <a href="#configuration">Configuration</a> &middot; <a href="solver-options.html">Shared options</a> &middot; <a href="index.html#solvers">All solvers</a></p>
+	<p class="solver-subtitle">The AG solver decomposes a queueing network into cooperating agents using the Reversed Compound Agent Theorem (RCAT). It iterates the reversed rates of synchronizing actions, including signals.</p>
+	<div class="solver-section" id="methods">
+	<h3>Methods</h3>
+	<p>The method names and defaults below describe the MATLAB version. Use <code>solver.listValidMethods()</code> to inspect the names available for your specific model.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>AG methods and aliases</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>default</code></th><td>Runs <code>inap</code>.</td><td>-</td></tr>
+	<tr><th scope="row"><code>exact</code></th><td>Compatibility alias: warns and resolves to <code>inap</code>; it does not select a separate exact algorithm.</td><td>-</td></tr>
+	<tr><th scope="row"><code>inap</code></th><td>INAP fixed point for cooperating processes; exact when the RCAT product-form conditions hold.</td><td><a class="ref-link" href="bibliography.html#ref-MarinB09">[83]</a></td></tr>
+	<tr><th scope="row"><code>inaprc</code></th><td>The INAP solution with the reversed rate estimated by rate conservation instead (as used in the AutoCAT method).</td><td><a class="ref-link" href="bibliography.html#ref-CasH13">[23]</a></td></tr>
+	<tr><th scope="row"><code>inapinf</code></th><td>INAP fixed point based on matrix-geometric decomposition of the cooperating processes on the infinite state space.</td><td><a class="ref-link" href="bibliography.html#ref-MarinRB12">[84]</a>, <a class="ref-link" href="bibliography.html#ref-Neu81">[94]</a></td></tr>
+	</tbody>
+	</table>
+	<p>A finite LAL <code>Composition</code> (LINE Agent Language) is solved by the methods below, listed by <code>SolverAG.listLALMethods()</code>. On a Composition, <code>default</code> enumerates the exact CTMC and, when that exceeds <code>lal_ctmc_max_states</code>, falls back to <code>inaprc</code> where its structural conditions hold and to <code>meanfield</code> otherwise; <code>inap</code> and <code>inaprc</code> also apply. These methods are not offered on a Network.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>AG methods for LAL Compositions</caption>
+	<thead><tr><th scope="col">Method</th><th scope="col">Algorithm and applicability</th><th scope="col">Reference</th></tr></thead>
+	<tbody>
+	<tr><th scope="row"><code>ctmc</code></th><td>Exact stationary solution of the labelled CTMC the finite Composition compiles to, up to <code>lal_ctmc_max_states</code> reachable states.</td><td><a class="ref-link" href="bibliography.html#ref-BolGMT06">[16]</a></td></tr>
+	<tr><th scope="row"><code>rcat</code></th><td>RCAT product form verified in exact rational arithmetic on the <code>inaprc</code> fixed point; refused when the certificate fails.</td><td>-</td></tr>
+	<tr><th scope="row"><code>meanfield</code></th><td>Independent agent marginals with event rates averaged over the other participants.</td><td>-</td></tr>
+	<tr><th scope="row"><code>grouped</code></th><td>Exact joint chain within each agent group, mean-field coupling across groups; each group must stay within <code>group_max_states</code>.</td><td>-</td></tr>
+	</tbody>
+	</table>
+	<p>The Composition methods read three top-level options (fields of <code>options</code>, not of <code>options.config</code>): <code>groups</code> (default <code>{}</code>, a cell of agent-name lists; empty means one group per agent), <code>group_max_states</code> (default <code>256</code>, the joint-state limit of each group) and <code>lal_ctmc_max_states</code> (default <code>1000</code>, the reachable-state limit of the exact CTMC tried by <code>default</code> and <code>ctmc</code>).</p>
+	</div>
+
+	<div class="solver-section" id="configuration">
+	<h3>Configuration options</h3>
+	<p>The solver-specific fields below belong to <code>options.config</code>. Set them on an options struct, for example <code>opt.config.name = value</code>, and pass that struct to the solver constructor. See <a href="solver-options.html">shared solver options</a> for all top-level fields, shared configuration, defaults and usage. Options apply only to the methods and model features that consume them.</p>
+	<p>Relevant top-level options: <a href="solver-options.html#option-iter_max"><code>iter_max</code></a>, <a href="solver-options.html#option-iter_tol"><code>iter_tol</code></a>.</p>
+	<p>AG defaults to <code>iter_max=100</code>. Execution is selected with <code>config.exec</code>, independently of the INAP method. <code>inapinf</code> handles the infinite tail and does not use <code>maxStates</code> to truncate an open agent. It supports <code>serial</code> and <code>parallel</code> execution; <code>cluster</code> is refused for this method.</p>
+	<table class="algorithm-table solver-reference">
+	<caption>Solver-specific configuration</caption>
+	<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Description and values</th></tr></thead>
+	<tbody>
+	<tr id="config-endpoints"><th scope="row"><code>endpoints</code></th><td><code>{}</code></td><td><code>'cluster'</code> execution: worker endpoints as a cell array of <code>'host:port'</code> strings.</td></tr>
+	<tr id="config-exec"><th scope="row"><code>exec</code></th><td><code>'serial'</code></td><td>Execution backend of the fixed point: <code>'serial'</code> (reference), <code>'parallel'</code>/<code>'para'</code> (parfor pool), <code>'cluster'</code> (remote workers).</td></tr>
+	<tr id="config-maxStates"><th scope="row"><code>maxStates</code></th><td><code>100</code></td><td>Truncation level of the queue-length dimension of an open component; a closed class uses its own population instead.</td></tr>
+	<tr id="config-nworkers"><th scope="row"><code>nworkers</code></th><td><code>0</code></td><td><code>'parallel'</code>: pool size, 0 lets MATLAB choose the default pool.</td></tr>
+	<tr id="config-worker_timeout"><th scope="row"><code>worker_timeout</code></th><td><code>30</code></td><td><code>'cluster'</code>: seconds to wait on a worker before solving its agents locally.</td></tr>
+	</tbody>
+	</table>
+	</div>
+
+	<div class="example-section">
+	<h3>Example</h3>
+	<p>This example solves a two-queue open tandem network using the RCAT/INAP fixed-point iteration of the AG solver.</p>
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+model = Network('AG Example')
+source = Source(model, 'source')
+queue1 = Queue(model, 'queue1', SchedStrategy.FCFS)
+queue2 = Queue(model, 'queue2', SchedStrategy.FCFS)
+sink = Sink(model, 'sink')
+
+jobclass = OpenClass(model, 'jobs')
+source.setArrival(jobclass, Exp.fitMean(1 / 0.6))
+queue1.setService(jobclass, Exp.fitMean(1.0))
+queue2.setService(jobclass, Exp.fitMean(1 / 1.2))
+
+R = model.initRoutingMatrix()
+R.set(jobclass, jobclass, source, queue1, 1.0)
+R.set(jobclass, jobclass, queue1, queue2, 1.0)
+R.set(jobclass, jobclass, queue2, sink, 1.0)
+model.link(R)
+
+solver = AG(model, method='inap')
+print(solver.avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">model = Network('AG Example');
+source = Source(model, 'source');
+queue1 = Queue(model, 'queue1', SchedStrategy.FCFS);
+queue2 = Queue(model, 'queue2', SchedStrategy.FCFS);
+sink = Sink(model, 'sink');
+jobclass = OpenClass(model, 'jobs');
+source.setArrival(jobclass, Exp.fitMean(1/0.6));
+queue1.setService(jobclass, Exp.fitMean(1.0));
+queue2.setService(jobclass, Exp.fitMean(1/1.2));
+R = model.initRoutingMatrix();
+R.set(jobclass, jobclass, source, queue1, 1.0);
+R.set(jobclass, jobclass, queue1, queue2, 1.0);
+R.set(jobclass, jobclass, queue2, sink, 1.0);
+model.link(R);
+
+opt = SolverAG.defaultOptions();
+opt.method = 'inap';
+opt.config.exec = 'serial';
+solver = SolverAG(model, opt);
+solver.getAvgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Network model = new Network("AG Example");
+Source source = new Source(model, "source");
+Queue queue1 = new Queue(model, "queue1", SchedStrategy.FCFS);
+Queue queue2 = new Queue(model, "queue2", SchedStrategy.FCFS);
+Sink sink = new Sink(model, "sink");
+
+OpenClass jobclass = new OpenClass(model, "jobs");
+source.setArrival(jobclass, Exp.fitMean(1.0 / 0.6));
+queue1.setService(jobclass, Exp.fitMean(1.0));
+queue2.setService(jobclass, Exp.fitMean(1.0 / 1.2));
+
+RoutingMatrix R = model.initRoutingMatrix();
+R.set(jobclass, jobclass, source, queue1, 1.0);
+R.set(jobclass, jobclass, queue1, queue2, 1.0);
+R.set(jobclass, jobclass, queue2, sink, 1.0);
+model.link(R);
+
+new AG(model, "inap").getAvgTable().print();</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include &lt;cstdio&gt;
+#include "line/lang/qn/network_builder.h"
+#include "line/lang/qn/nodes.h"
+#include "line/lang/distributions.h"
+#include "line/solvers/solver.h"
+#include "line/solvers/ag/ag_dispatch.h"
+using namespace line;
+using namespace lang;
+
+// AG has no Network solver class in C++: the RCAT/INAP fixed point is called
+// on the NetworkStruct of the model through ag::solver_ag_run_analyzer.
+int main() {
+    Network model("AG Example");
+    Source source(model, "source");
+    Queue queue1(model, "queue1", SchedStrategy::FCFS);
+    Queue queue2(model, "queue2", SchedStrategy::FCFS);
+    Sink sink(model, "sink");
+
+    OpenClass jobclass(model, "jobs");
+    source.set_arrival(jobclass, Exp::fit_mean(1.0 / 0.6));
+    queue1.set_service(jobclass, Exp::fit_mean(1.0));
+    queue2.set_service(jobclass, Exp::fit_mean(1.0 / 1.2));
+
+    model.link(model.serial_routing({source, queue1, queue2, sink}));
+
+    ag::AgOptions opt;
+    opt.method = "inap";
+    const auto&amp; sn = model.get_struct();
+    const mva::AvgResult&lt;double&gt; r = ag::solver_ag_run_analyzer(sn, opt);
+    for (std::size_t i = 0; i &lt; sn.nstations; ++i)
+        std::printf("%-8s QLen=%.4f Util=%.4f RespT=%.4f Tput=%.4f\n",
+                    sn.stations[i].name.c_str(), r.QN(i, 0), r.UN(i, 0), r.RN(i, 0), r.TN(i, 0));
+    return 0;
+}</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="back-link">
+		<a href="index.html#solvers">&larr; Back to Solvers</a>
+	</div>
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

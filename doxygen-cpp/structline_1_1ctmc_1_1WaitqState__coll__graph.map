@@ -1,0 +1,9 @@
+<map id="line::ctmc::WaitqState&lt; T &gt;" name="line::ctmc::WaitqState&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One augmented state: the network state, plus the token FIFO of every region." alt="" coords="5,328,208,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="19,217,194,257"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="109,271,109,328,104,328,104,271"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="42,101,171,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="109,141,109,217,104,217,104,141"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="87,5,126,31"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="109,45,109,101,104,101,104,45"/>
+</map>

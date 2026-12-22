@@ -1,0 +1,17 @@
+<map id="line::sym::CtmcSolution" name="line::sym::CtmcSolution">
+<area shape="rect" id="Node000001" title="Symbolic stationary distribution of a CTMC." alt="" coords="95,328,273,353"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="91,212,277,237"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="187,251,187,328,181,328,181,251"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="31,116,118,141"/>
+<area shape="poly" id="edge6_Node000001_Node000003" title=" " alt="" coords="61,155,45,194,42,216,48,236,69,267,98,292,129,311,157,326,154,330,126,316,95,296,66,270,43,238,37,216,39,193,56,153"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="92,151,124,186,161,210,158,214,121,190,88,154"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,144,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="77,59,77,116,72,116,72,59"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="151,116,281,141"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="210,155,190,213,185,211,205,153"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="301,212,440,237"/>
+<area shape="poly" id="edge8_Node000007_Node000005" title=" " alt="" coords="274,144,315,163,343,186,364,210,360,213,339,190,312,168,272,148"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="197,13,235,38"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="219,52,219,116,213,116,213,52"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="342,247,204,330,202,326,339,242"/>
+</map>

@@ -1,0 +1,5 @@
+<map id="line::workflow::WorkflowActivity&lt; T &gt;" name="line::workflow::WorkflowActivity&lt; T &gt;">
+<area shape="rect" id="Node000001" title="A computational activity." alt="" coords="5,5,185,45"/>
+<area shape="rect" id="Node000002" href="$classline_1_1workflow_1_1WorkflowActivity.html" title=" " alt="" coords="5,116,185,156"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="98,59,98,116,93,116,93,59"/>
+</map>

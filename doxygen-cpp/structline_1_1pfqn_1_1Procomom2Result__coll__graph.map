@@ -1,0 +1,11 @@
+<map id="line::pfqn::Procomom2Result&lt; T &gt;" name="line::pfqn::Procomom2Result&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_procomom2, mirroring [pk, lG, G, T, F, B]." alt="" coords="5,308,253,333"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="150,5,189,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="166,45,150,113,136,198,132,260,132,308,126,308,127,260,131,197,145,112,160,43"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="145,197,284,237"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="174,44,185,126,209,196,204,198,180,127,168,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="263,101,393,127"/>
+<area shape="poly" id="edge5_Node000004_Node000002" title=" " alt="" coords="202,35,310,99,307,103,199,40"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="192,250,141,310,137,306,188,246"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="307,138,238,199,234,195,303,134"/>
+</map>

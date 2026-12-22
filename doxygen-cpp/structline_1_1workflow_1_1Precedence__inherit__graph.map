@@ -1,0 +1,5 @@
+<map id="line::workflow::Precedence&lt; T &gt;" name="line::workflow::Precedence&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One precedence of the activity graph." alt="" coords="5,5,239,31"/>
+<area shape="rect" id="Node000002" href="$structline_1_1workflow_1_1Precedence.html" title=" " alt="" coords="25,101,219,141"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="125,45,125,101,119,101,119,45"/>
+</map>

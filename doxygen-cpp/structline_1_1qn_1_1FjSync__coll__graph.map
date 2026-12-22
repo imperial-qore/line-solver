@@ -1,0 +1,13 @@
+<map id="line::qn::FjSync&lt; T &gt;" name="line::qn::FjSync&lt; T &gt;">
+<area shape="rect" id="Node000001" title="One fork firing synchronization: sn.fjsync{k}." alt="" coords="55,368,213,393"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="41,225,227,250"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="137,264,137,368,131,368,131,264"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="69,101,199,127"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="137,140,137,225,131,225,131,140"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="252,217,427,257"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="199,128,246,148,291,181,325,215,321,219,287,185,243,153,197,133"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,5,44,31"/>
+<area shape="poly" id="edge6_Node000001_Node000004" title=" " alt="" coords="22,45,17,86,13,140,17,199,31,256,49,291,74,322,121,366,117,370,70,325,45,294,26,258,12,200,8,140,11,86,17,44"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="50,38,122,99,119,103,47,42"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="317,270,280,309,233,346,206,360,178,370,177,365,204,355,230,342,276,305,313,266"/>
+</map>

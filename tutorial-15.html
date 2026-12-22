@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="css/line-solver.css" />
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<meta name="description" content="LINE Solver - Tutorial 15: A loss network" />
+	<meta name="keywords" content="LINE solver, tutorials, queueing networks, loss network, finite capacity region, blocking, Erlang fixed-point" />
+	<meta name="author" content="Giuliano Casale" />
+	<title>Tutorial 15: A loss network - LINE Solver Documentation</title>
+	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" />
+	<script type="text/javascript" src="js/jquery-1.11.0.min.js"></script>
+	<script type="text/javascript" src="js/line-solver.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-matlab.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+	<script type="text/javascript">
+		$(document).ready(function(){
+
+			$('.sidebar-nav .expandable > a').click(function(e){
+				e.preventDefault();
+				var parent = $(this).parent();
+				parent.toggleClass('open');
+			});
+
+			$('.copy-button').click(function(){
+				var button = $(this);
+				var codeBlock = button.siblings('pre').find('code').length > 0
+					? button.siblings('pre').find('code').text()
+					: button.siblings('pre').text();
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(codeBlock).then(function() {
+						button.text('Copied!').addClass('copied');
+						setTimeout(function(){
+							button.text('Copy').removeClass('copied');
+						}, 2000);
+					});
+				} else {
+					var textArea = document.createElement("textarea");
+					textArea.value = codeBlock;
+					document.body.appendChild(textArea);
+					textArea.select();
+					document.execCommand('copy');
+					document.body.removeChild(textArea);
+					button.text('Copied!').addClass('copied');
+					setTimeout(function(){
+						button.text('Copy').removeClass('copied');
+					}, 2000);
+				}
+			});
+
+			Prism.highlightAll();
+		});
+	</script>
+</head>
+<body>
+<div id="wrap">
+
+<div id="header">
+	<p id="toplinks"><a href="index.html">Home</a> | <a href="tutorials.html">Tutorials</a> | <a href="index.html#solvers">Solvers</a></p>
+
+	<h1><a href="index.html">LINE Solver</a></h1>
+	<p id="slogan">Simulation and algorithms for queueing theory</p>
+</div>
+
+<div id="sidebar">
+<div id="sidebar-content">
+<h2>Navigate</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html">Home</a></li>
+<li><a href="index.html#overview">Overview</a></li>
+<li><a href="index.html#solvers">Solvers</a></li>
+<li><a href="algorithms.html">Algorithms</a></li>
+<li><a href="statistics.html">Statistics</a></li>
+</ul>
+
+<h2>Documentation</h2>
+<ul class="sidebar-nav">
+<li><a href="index.html#docs">Manuals</a></li>
+<li class="active"><a href="tutorials.html">Tutorials</a></li>
+<li><a href="interop.html">Interoperability</a></li>
+<li><a href="mcp.html">MCP</a></li>
+<li><a href="bibliography.html">Bibliography</a></li>
+</ul>
+
+<h2>Support</h2>
+<ul class="sidebar-links">
+<li><a href="https://sourceforge.net/projects/line-solver/" target="_blank">Sourceforge site</a></li>
+<li><a href="https://github.com/imperial-qore/line-solver" target="_blank">Github repo</a></li>
+<li><a href="https://pypi.org/project/line-solver/" target="_blank">PyPI package</a></li>
+</ul>
+
+<h2>News</h2>
+<ul class="sidebar-news">
+<li><strong>2026</strong> - <a href="https://sourceforge.net/projects/line-solver/files/latest/download">LINE 3.0.11</a> is out!</li>
+<li><strong>2025</strong> - First release of LINE 3.0.0</li>
+<li><strong>2019</strong> - First release of LINE 2.0.0</li>
+<li><strong>2016</strong> - First release of LINE 1.0.0</li>
+</ul>
+</div>
+</div>
+
+<div id="content">
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html" selected="selected">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-14.html">&larr; Prev: Tutorial 14</a></span><span class="nav-next"><a href="tutorial-16.html">Next: Tutorial 16 &rarr;</a></span></div>
+	</div>
+
+	<div id="tutorial-15" class="tutorial-section">
+	<h2>Tutorial 15: A loss network</h2>
+	<p class="tutorial-subtitle">A loss network models a system in which an arriving job (a call or connection) is admitted only if enough resources are free; otherwise it is blocked and lost rather than queued. Such models arise in circuit-switched telephony and in multirate broadband networks, where each class of call requires a fixed number of circuits on each link along its route.</p>
+
+	<p>In LINE a loss network is expressed as an open model whose stations sit inside a finite capacity region (FCR) with the DROP policy: when the region is full, arriving jobs are dropped. The stationary distribution is of product form, and the quantities of interest are the per-class blocking probabilities and the normalization constant g(C). Here two classes of calls share an infinite-server Delay station. Class 1 offers load 0.3 and class 2 offers 0.2 (arrival rate over service rate). The region admits at most 5 calls in total and at most 3 of each class.</p>
+
+	<div class="network-diagram">
+		<img src="img/tut15_lossn_network.png" alt="Loss Network Diagram" style="max-width: 420px; display: block; margin: 15px auto;">
+	</div>
+
+	<div class="example-section">
+	<div class="language-tabs">
+		<button class="language-tab active" data-lang="python">Python</button>
+		<button class="language-tab" data-lang="matlab">MATLAB</button>
+		<button class="language-tab" data-lang="java">Java</button>
+		<button class="language-tab" data-lang="cpp">C++</button>
+	</div>
+
+	<div class="language-content" data-lang="matlab">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-matlab">model = Network('LossNetwork');
+% Block 1: nodes
+source = Source(model, 'Source');
+delay  = Delay(model, 'Delay');
+sink   = Sink(model, 'Sink');
+% Block 2: classes
+class1 = OpenClass(model, 'Class1');
+class2 = OpenClass(model, 'Class2');
+source.setArrival(class1, Exp(0.3));
+source.setArrival(class2, Exp(0.2));
+delay.setService(class1, Exp(1.0));
+delay.setService(class2, Exp(0.8));
+% Block 3: topology
+P = model.initRoutingMatrix();
+P.set(class1, class1, source, delay, 1.0);
+P.set(class1, class1, delay, sink, 1.0);
+P.set(class2, class2, source, delay, 1.0);
+P.set(class2, class2, delay, sink, 1.0);
+model.link(P);
+% Block 4: finite capacity region with dropping
+fcr = model.addRegion({delay});
+fcr.setGlobalMaxJobs(5);
+fcr.setClassMaxJobs(class1, 3);
+fcr.setClassMaxJobs(class2, 3);
+fcr.setDropRule(class1, true);
+fcr.setDropRule(class2, true);
+% Block 5: solution
+% Exact loss-network transform (lossn.exact), the default
+AvgTable = SolverNC(model).avgTable()
+% Monte Carlo summation (Ross-Wang): also estimates the normalizing constant
+ncmci = SolverNC(model, 'method', 'mci', 'samples', 1e5, 'seed', 23000);
+AvgTableMCI = ncmci.avgTable()
+lG = ncmci.result.Prob.logNormConstAggr
+% Simulation cross-check: LDES simulates the DROP region directly
+AvgTableLDES = SolverLDES(model, 'seed', 23000, 'samples', 1e5).avgTable()</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="java">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-java">Network model = new Network("LossNetwork");
+// Block 1: nodes
+Source source = new Source(model, "Source");
+Delay delay = new Delay(model, "Delay");
+Sink sink = new Sink(model, "Sink");
+// Block 2: classes
+OpenClass class1 = new OpenClass(model, "Class1", 0);
+OpenClass class2 = new OpenClass(model, "Class2", 0);
+source.setArrival(class1, new Exp(0.3));
+source.setArrival(class2, new Exp(0.2));
+delay.setService(class1, new Exp(1.0));
+delay.setService(class2, new Exp(0.8));
+// Block 3: topology
+RoutingMatrix P = model.initRoutingMatrix();
+P.set(class1, class1, source, delay, 1.0);
+P.set(class1, class1, delay, sink, 1.0);
+P.set(class2, class2, source, delay, 1.0);
+P.set(class2, class2, delay, sink, 1.0);
+model.link(P);
+// Block 4: finite capacity region with dropping
+model.addRegion(Collections.singletonList(delay));
+Region fcr = model.getRegions().get(0);
+fcr.setGlobalMaxJobs(5);
+fcr.setClassMaxJobs(class1, 3);
+fcr.setClassMaxJobs(class2, 3);
+fcr.setDropRule(class1, true);
+fcr.setDropRule(class2, true);
+// Block 5: solution
+// Exact loss-network transform (lossn.exact), the default
+new SolverNC(model).avgTable().print();
+// Monte Carlo summation (Ross-Wang): also estimates the normalizing constant
+SolverNC ncMci = new SolverNC(model, "method", "mci");
+ncMci.options.samples = 100000;
+ncMci.options.seed = 23000;
+ncMci.avgTable().print();
+// Simulation cross-check: LDES simulates the DROP region directly
+SolverLDES ldes = new SolverLDES(model, "seed", 23000);
+ldes.options.samples = 100000;
+ldes.avgTable().print();</code></pre>
+		</div>
+	</div>
+
+
+	<div class="language-content active" data-lang="python">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-python">from line_solver import *
+
+model = Network('LossNetwork')
+# Block 1: nodes
+source = Source(model, 'Source')
+delay = Delay(model, 'Delay')
+sink = Sink(model, 'Sink')
+# Block 2: classes
+class1 = OpenClass(model, 'Class1')
+class2 = OpenClass(model, 'Class2')
+source.set_arrival(class1, Exp(0.3))
+source.set_arrival(class2, Exp(0.2))
+delay.set_service(class1, Exp(1.0))
+delay.set_service(class2, Exp(0.8))
+# Block 3: topology
+P = model.init_routing_matrix()
+P.set(class1, class1, source, delay, 1.0)
+P.set(class1, class1, delay, sink, 1.0)
+P.set(class2, class2, source, delay, 1.0)
+P.set(class2, class2, delay, sink, 1.0)
+model.link(P)
+# Block 4: finite capacity region with dropping
+fcr = model.add_region(delay)
+fcr.set_global_max_jobs(5)
+fcr.set_class_max_jobs(class1, 3)
+fcr.set_class_max_jobs(class2, 3)
+fcr.set_drop_rule(class1, True)
+fcr.set_drop_rule(class2, True)
+# Block 5: solution
+# Exact loss-network transform (lossn.exact), the default
+print(SolverNC(model).avg_table())
+# Monte Carlo summation (Ross-Wang): also estimates the normalizing constant
+print(SolverNC(model, method='mci', samples=100000, seed=23000).avg_table())
+# Simulation cross-check: LDES simulates the DROP region directly
+print(SolverLDES(model, seed=23000, samples=100000).avg_table())</code></pre>
+		</div>
+	</div>
+
+	<div class="language-content" data-lang="cpp">
+		<div class="code-block">
+		<button class="copy-button">Copy</button>
+		<pre><code class="language-cpp">#include "line/solvers/nc/solver_nc_runner.h"
+#include "line/solvers/wrappers/ldes/solver_ldes.h"
+
+Network model("LossNetwork");
+Source source(model, "Source");
+Delay delay(model, "Delay");
+Sink sink(model, "Sink");
+OpenClass class1(model, "Class1");
+OpenClass class2(model, "Class2");
+source.set_arrival(class1, Exp(0.3));
+source.set_arrival(class2, Exp(0.2));
+delay.set_service(class1, Exp(1.0));
+delay.set_service(class2, Exp(0.8));
+
+Routing P;
+P.set(class1, class1, source, delay, 1.0);
+P.set(class1, class1, delay, sink, 1.0);
+P.set(class2, class2, source, delay, 1.0);
+P.set(class2, class2, delay, sink, 1.0);
+model.link(P);
+
+model.add_region(std::vector&lt;std::size_t&gt;{delay},
+                 std::vector&lt;double&gt;{3.0, 3.0},
+                 5.0,
+                 std::vector&lt;DropStrategy&gt;{DropStrategy::DROP,
+                                           DropStrategy::DROP});
+
+nc::NcSolverOptions exactOptions;
+const mva::AvgResult&lt;double&gt; exact =
+    nc::solver_nc_run_analyzer(model.get_struct(), exactOptions);
+nc::NcSolverOptions mciOptions;
+mciOptions.method = "mci";
+mciOptions.samples = 100000;
+const mva::AvgResult&lt;double&gt; monteCarlo =
+    nc::solver_nc_run_analyzer(model.get_struct(), mciOptions);
+
+// Simulation cross-check: LDES simulates the DROP region directly
+ldes::LdesOptions simOptions;
+simOptions.seed = 23000;
+simOptions.samples = 100000;
+const ldes::LdesResult simulated =
+    ldes::solver_ldes(model.get_struct(), simOptions);</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="output-block">
+		<h4>Expected Output</h4>
+		<p>SolverNC recognizes the single-Delay DROP region as a loss network and offers five methods: <code>exact</code> (the default exact loss-network transform; the default falls back to <code>rec</code> when the constraints are not integral), <code>mci</code> (Monte Carlo summation, Ross-Wang), <code>rec</code> (a recursion over the admission constraints), <code>asy</code> (asymptotic) and <code>erlangfp</code> (the Erlang fixed point). The <code>exact</code>, <code>rec</code> and <code>mci</code> methods also return the log-normalization constant log g(C). All three solutions agree closely, confirming the product-form result against simulation:</p>
+		<div class="code-block">
+		<pre><code class="language-none">AvgTable =                          % SolverNC, lossn.exact (default)
+    Station    JobClass     QLen       Util      RespT    ResidT     ArvR       Tput
+     Delay      Class1     0.29898    0.29898       1         1     0.29898    0.29898
+     Delay      Class2     0.24947    0.24947    1.25      1.25     0.19958    0.19958
+AvgTableMCI =                       % SolverNC, mci (Ross-Wang)
+     Delay      Class1      0.299      0.299       1         1      0.299      0.299
+     Delay      Class2     0.2495     0.2495     1.25      1.25     0.1996     0.1996
+lG = 0.5494                         % log-normalization constant log g(C)
+AvgTableLDES =                      % SolverLDES simulation
+     Delay      Class1     0.29825    0.29932    0.99645    0.99645    0.29961    0.29932
+     Delay      Class2     0.24917      0.249     1.2506     1.2506    0.19941     0.1992</code></pre>
+		</div>
+	</div>
+	</div>
+
+	<div class="tutorial-nav">
+		<a href="tutorials.html">&larr; All Tutorials</a>
+		<span class="tutorial-jump"><label for="tut-jump">Jump to:</label><select class="tutorial-select" aria-label="Jump to tutorial"><option value="tutorial-01.html">Tutorial 01: M/M/1 Queue</option><option value="tutorial-02.html">Tutorial 02: Multiclass M/G/1 Queue</option><option value="tutorial-03.html">Tutorial 03: Machine Interference Problem</option><option value="tutorial-04.html">Tutorial 04: Round-Robin Load Balancing</option><option value="tutorial-05.html">Tutorial 05: Reentrant Line Modeling</option><option value="tutorial-06.html">Tutorial 06: Queueing Network with Caching</option><option value="tutorial-07.html">Tutorial 07: Delayed-hit Caches</option><option value="tutorial-08.html">Tutorial 08: Response Time Distribution</option><option value="tutorial-09.html">Tutorial 09: Optimizing Performance Metrics</option><option value="tutorial-10.html">Tutorial 10: Departure Process Analysis</option><option value="tutorial-11.html">Tutorial 11: Basic Layered Queueing Network</option><option value="tutorial-12.html">Tutorial 12: Random Environments</option><option value="tutorial-13.html">Tutorial 13: Posterior Analysis</option><option value="tutorial-14.html">Tutorial 14: Open Cluster</option><option value="tutorial-15.html" selected="selected">Tutorial 15: A Loss Network</option><option value="tutorial-16.html">Tutorial 16: A Queueing Petri Net</option><option value="tutorial-17.html">Tutorial 17: Colored Generalized Stochastic Petri Net</option><option value="tutorial-18.html">Tutorial 18: Bound Analysis</option></select></span>
+		<div><span class="nav-prev"><a href="tutorial-14.html">&larr; Prev: Tutorial 14</a></span><span class="nav-next"><a href="tutorial-16.html">Next: Tutorial 16 &rarr;</a></span></div>
+	</div>
+
+</div>
+
+<div id="footer">
+	<p><a href="mailto:g.casale@imperial.ac.uk">Contact us</a> | <a href="https://sourceforge.net/projects/line-solver/">Project site</a> | <a href="https://sourceforge.net/p/line-solver/code/feed">RSS</a> | <a href="#header">Back to top</a><br />
+	&copy; 2012-2026 <a href="https://www.imperial.ac.uk/">Imperial College London</a> | <a href="license.html">BSD-3 License</a> | Design by <a href="http://andreasviklund.com/">AV</a></p>
+</div>
+
+</div>
+</body>
+</html>

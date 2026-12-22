@@ -1,0 +1,10 @@
+<map id="line::pfqn::BkResult&lt; T &gt;" name="line::pfqn::BkResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="Return value of pfqn_bk, mirroring [G, lG, X, U, A, B]." alt="" coords="5,333,192,359"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="79,5,118,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="101,45,101,333,96,333,96,45"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="129,101,258,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="122,38,184,99,180,103,118,42"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="115,217,301,243"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="189,255,112,335,108,331,185,251"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="199,140,209,217,204,217,194,141"/>
+</map>

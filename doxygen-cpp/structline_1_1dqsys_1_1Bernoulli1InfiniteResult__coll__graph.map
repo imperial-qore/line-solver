@@ -1,0 +1,9 @@
+<map id="line::dqsys::Bernoulli1InfiniteResult&lt; T &gt;" name="line::dqsys::Bernoulli1InfiniteResult&lt; T &gt;">
+<area shape="rect" id="Node000001" title="The reference&#39;s unbounded&#45;buffer branch (L = Inf), bernoulli1_infinite: the Geo/Geo/1 closed form und..." alt="" coords="10,391,220,431"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="12,95,50,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="26,134,15,180,8,240,9,273,13,305,21,336,35,365,46,378,60,388,57,393,42,382,30,368,16,338,7,306,3,273,3,240,10,179,21,132"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="156,95,242,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="205,134,208,180,207,240,196,306,186,338,172,368,150,392,146,388,168,365,181,336,191,304,201,240,203,180,200,134"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="130,5,268,45"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="202,59,202,94,196,94,196,59"/>
+</map>

@@ -1,0 +1,7 @@
+io.+jlinebridge
+===============
+
+.. mat:automodule:: io.+jlinebridge
+   :members:
+   :undoc-members:
+   :show-inheritance:

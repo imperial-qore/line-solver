@@ -1,0 +1,7 @@
+lang.lal
+========
+
+.. mat:automodule:: lang.lal
+   :members:
+   :undoc-members:
+   :show-inheritance:

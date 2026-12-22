@@ -1,0 +1,5 @@
+<map id="line::SolverMVA" name="line::SolverMVA">
+<area shape="rect" id="Node000001" title=" " alt="" coords="19,79,143,104"/>
+<area shape="rect" id="Node000002" href="$classline_1_1NetworkSolver.html" title="The shared surface of every solver, Python&#39;s NetworkSolver." alt="" coords="5,5,156,31"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="83,44,83,79,78,79,78,44"/>
+</map>
